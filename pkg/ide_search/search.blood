@@ -1,0 +1,256 @@
+namespace ide_search
+
+/// What the user searches for.
+@derive(Eq, Show)
+pub struct Query {
+    pub text: str = ""
+    pub match_case: bool = false
+    pub whole_word: bool = false
+    pub regex: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct Found {
+    pub start: ide_text.Position
+    pub end: ide_text.Position
+}
+
+@derive(Eq, Show)
+pub struct SearchError { pub why: str }
+
+/// One pass over a document, from the top. It works in short steps, so a window can draw in between, and
+/// must start over when the text changes.
+pub struct Search {
+    priv matcher: regex.PcreMatcher
+    priv scratch: regex.PcreScratch
+    priv whole_word: bool
+    /// The pattern can match a line break, so the lines are searched as one text.
+    priv across: bool
+    /// The text being searched, kept while a step stopped in the middle of it.
+    priv text: Option<str> = .None
+    priv line: u64 = 0
+    /// Where the next match may start, in bytes of the line or of the whole text.
+    priv at: u64 = 0
+    /// Where `line` starts in the whole text.
+    priv line_start: u64 = 0
+    pub done: bool = false
+    /// Time spent so far.
+    priv spent: u64 = 0
+}
+
+/// A search that takes longer than this in all is given up. Ordinary ones need well under a second.
+const MAX_SEARCH_NS: u64 = 5_000_000_000u64
+
+const TOO_SLOW: str = "it takes too long on this text"
+
+/// A regular expression that matches exactly `text`.
+pub fn escape(text: str) -> str {
+    let out = ""
+    let kept = 0u64
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        if b == '\\' || b == '^' || b == '$' || b == '.' || b == '[' || b == ']' || b == '|' || b == '(' || b == ')' || b == '?' || b == '*' || b == '+' || b == '{' || b == '}' {
+            out.push(text[kept..i])
+            out.push("\\")
+            kept = i
+        }
+    }
+    out.push(text[kept..])
+    out
+}
+
+fn inside_char(b: u8) -> bool { b >= 0x80u8 && b < 0xC0u8 }
+
+/// Whether a regular expression names a line break.
+fn names_newline(pattern: str) -> bool {
+    let i = 0u64
+    while i + 1u64 < pattern.len() {
+        if pattern.byte(i) == '\\' {
+            if pattern.byte(i + 1u64) == 'n' { return true }
+            i += 1u64
+        }
+        i += 1u64
+    }
+    pattern.contains("\n")
+}
+
+fn is_char_edge(text: str, at: u64) -> bool { at >= text.len() || !inside_char(text.byte(at)) }
+
+fn is_word(b: u8) -> bool { b >= 0x80u8 || b == '_' || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
+
+/// Whether the text has no word that crosses `at`.
+fn is_edge(text: str, at: u64) -> bool { at == 0u64 || at >= text.len() || !is_word(text.byte(at - 1u64)) || !is_word(text.byte(at)) }
+
+/// Fails when a regular expression is not valid.
+pub fn Search.new(q: Query) -> Search fails { SearchError } {
+    let pattern = if q.regex { q.text.clone() } else { escape(q.text) }
+    let s = try {
+        let matcher = regex.compile_pcre_with(pattern, regex.PcreOptions { case_insensitive: !q.match_case, multi_line: true })?
+        let scratch = matcher.scratch()
+        Search { matcher: move matcher, scratch: move scratch, whole_word: q.whole_word, across: if q.regex { names_newline(q.text) } else { q.text.contains("\n") } }
+    } catch { regex.Refused { why, .. } => fail SearchError { why } }
+    // It moves the start of the match, and then its groups could not be found again.
+    if s.matcher.has_reset_start() { fail SearchError { why: "\\K is not supported" } }
+    s
+}
+
+/// Finds the next match in `text` from `at` on, and moves `at` past it.
+fn Search.next(mut s: Search, text: str, mut at: u64) -> Option<(u64, u64)> fails { SearchError } {
+    while at <= text.len() {
+        let hit = try { s.matcher.try_find_at_scratch(text, at, mut s.scratch)? } catch { regex.MatchLimitExceeded { .. } => fail SearchError { why: TOO_SLOW } }
+        let .Some(m) = hit else { break }
+        at = m.hi
+        if m.hi <= m.lo {
+            at = m.lo + 1u64
+            while at < text.len() && inside_char(text.byte(at)) { at += 1u64 }
+        }
+        // `(?-u)` can match a part of a character.
+        if !is_char_edge(text, m.lo) || !is_char_edge(text, m.hi) { continue }
+        if s.whole_word && !(is_edge(text, m.lo) && is_edge(text, m.hi)) { continue }
+        return .Some((m.lo, m.hi))
+    }
+    at = text.len() + 1u64
+    .None
+}
+
+/// Searches on for about `for_ns` and adds what it finds to `out`, in order. `done` tells when it is over.
+/// Only a single match attempt can take longer than that.
+pub fn Search.step(mut s: Search, b: ide_text.TextBuffer, for_ns: u64, mut out: Vec<Found>) fails { SearchError } {
+    let start = std.perf.now_ns()
+    let end = start + for_ns
+    loop {
+        if !s.across && s.line >= b.line_count() { s.done = true; break }
+        // Not read again for every step, because a line can be as long as the file.
+        let text = std.mem.take(mut s.text) ?? (if s.across { b.text() } else { b.line(s.line) })
+        let at = s.at
+        let late = false
+        while !late {
+            let .Some((lo, hi)) = s.next(text, mut at)? else { break }
+            if s.across {
+                let from = s.position(b, lo)
+                out.push(Found { start: from, end: s.position(b, hi) })
+            } else { out.push(Found { start: ide_text.Position { line: s.line, col: lo }, end: ide_text.Position { line: s.line, col: hi } }) }
+            late = std.perf.now_ns() >= end
+        }
+        s.at = at
+        if at <= text.len() { s.text = .Some(move text) } else if s.across { s.done = true; break } else { s.line += 1u64; s.at = 0u64 }
+        if late || std.perf.now_ns() >= end { break }
+    }
+    s.spent += std.perf.now_ns() - start
+    if !s.done && s.spent > MAX_SEARCH_NS { fail SearchError { why: TOO_SLOW } }
+}
+
+/// Position of a byte of the whole text. Only goes forward.
+priv fn Search.position(mut s: Search, b: ide_text.TextBuffer, at: u64) -> ide_text.Position {
+    while s.line + 1u64 < b.line_count() && at > s.line_start + b.line_len(s.line) { s.line_start += b.line_len(s.line) + 1u64; s.line += 1u64 }
+    ide_text.Position { line: s.line, col: at - s.line_start }
+}
+
+/// Every match at once.
+pub fn find_all(q: Query, b: ide_text.TextBuffer) -> Vec<Found> fails { SearchError } {
+    let s = Search.new(q)?
+    let out: Vec<Found> = []
+    while !s.done { s.step(b, MAX_SEARCH_NS, mut out)? }
+    out
+}
+
+/// What takes the place of the match at `m`. In a regular expression `$1` stands for the first group, `$0` or
+/// `$&` for the whole match and `$$` for a dollar sign, and `\n` and `\t` for a line break and a tab.
+pub fn replacement(q: Query, b: ide_text.TextBuffer, m: Found, template: str) -> str fails { SearchError } {
+    if !q.regex { return template.clone() }
+    let s = Search.new(q)?
+    let text = if s.across { b.text() } else { b.line(m.start.line).clone() }
+    let at = m.start.col
+    if s.across { for i in 0u64..m.start.line { at += b.line_len(i) + 1u64 } }
+    s.expand(text, at, template)?
+}
+
+priv fn Search.expand(mut s: Search, text: str, at: u64, template: str) -> str fails { SearchError } {
+    let hit = try { s.matcher.try_captures_at_scratch(text, at, mut s.scratch)? } catch { regex.MatchLimitExceeded { .. } => fail SearchError { why: TOO_SLOW } }
+    let groups = hit.unwrap_or([])
+    let out = ""
+    let i = 0u64
+    let kept = 0u64
+    while i + 1u64 < template.len() {
+        let b = template.byte(i)
+        let c = template.byte(i + 1u64)
+        let used = 0u64
+        let put = ""
+        if b == '\\' && (c == 'n' || c == 't' || c == '\\') {
+            put = if c == 'n' { "\n" } else if c == 't' { "\t" } else { "\\" }
+            used = 2u64
+        } else if b == '$' && c == '$' { put = "$"; used = 2u64 } else if b == '$' && c == '&' { put = group(groups, text, 0u64); used = 2u64 } else if b == '$' && c >= '0' && c <= '9' {
+            let n = (c - '0').to_u64()
+            used = 2u64
+            // `$12` is group 12 only when there are that many.
+            if i + 2u64 < template.len() {
+                let d = template.byte(i + 2u64)
+                if d >= '0' && d <= '9' {
+                    let two = n * 10u64 + (d - '0').to_u64()
+                    if two > 0u64 && two < groups.len() { n = two; used = 3u64 }
+                }
+            }
+            if n < groups.len() { put = group(groups, text, n) } else { used = 0u64 }
+        }
+        if used == 0u64 { i += 1u64; continue }
+        out.push(template[kept..i])
+        out.push(put)
+        i += used
+        kept = i
+    }
+    out.push(template[kept..])
+    out
+}
+
+fn group(groups: Vec<Option<regex.Span>>, text: str, i: u64) -> str {
+    if i >= groups.len() { return "" }
+    let .Some(g) = groups[i] else { return "" }
+    if is_char_edge(text, g.lo) && is_char_edge(text, g.hi) { text[g.lo..g.hi].clone() } else { "" }
+}
+
+/// The whole text with every match replaced.
+pub struct Replaced {
+    pub text: str
+    pub count: u64
+    /// Where the places in `keep` went, as bytes of the new text.
+    pub kept: Vec<u64>
+}
+
+/// Replaces every match. `keep` are places whose new position the caller wants to know.
+pub fn replace_all(q: Query, b: ide_text.TextBuffer, template: str, keep: [ide_text.Position]) -> Replaced fails { SearchError } {
+    let found = find_all(q, b)?
+    let s = Search.new(q)?
+    let text = b.text()
+    let old: Vec<u64> = []
+    for p in keep {
+        let at = p.col
+        for i in 0u64..p.line { at += b.line_len(i) + 1u64 }
+        old.push(at)
+    }
+    let kept = old.clone()
+    let out = ""
+    let from = 0u64
+    let line = 0u64
+    let line_start = 0u64
+    let line_text = if q.regex && !s.across { b.line(0u64) } else { "" }
+    let end = std.perf.now_ns() + MAX_SEARCH_NS
+    for m in found {
+        let first = line
+        while line < m.start.line { line_start += b.line_len(line) + 1u64; line += 1u64 }
+        if line > first && q.regex && !s.across { line_text = b.line(line) }
+        let lo = line_start + m.start.col
+        out.push(text[from..lo])
+        let new_lo = out.len()
+        if !q.regex { out.push(template) } else {
+            out.push(if s.across { s.expand(text, lo, template)? } else { s.expand(line_text, m.start.col, template)? })
+            if std.perf.now_ns() > end { fail SearchError { why: TOO_SLOW } }
+        }
+        while line < m.end.line { line_start += b.line_len(line) + 1u64; line += 1u64 }
+        from = line_start + m.end.col
+        for i in 0u64..old.len() {
+            if old[i] >= from { kept[i] = old[i] - from + out.len() } else if old[i] > lo { kept[i] = new_lo }
+        }
+    }
+    out.push(text[from..])
+    Replaced { text: move out, count: found.len(), kept: move kept }
+}

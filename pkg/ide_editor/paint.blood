@@ -67,6 +67,7 @@ priv fn fill_range<Msg>(mut v: ui.View<Msg>, p: Place, mut pen: Pen, r: Range, l
     let x0 = pen.x_at(p, text, part.from)
     if x0 >= p.width { return }
     let x1 = pen.x_at(p, text, part.to) + (if part.past_end { p.char_w / 2.0 } else { 0.0 })
+    if x1 <= 0.0 { return }
     let border = match outline { .Some(c) => paint_color(c), .None => ui.Color.clear() }
     let _ = v.paint_rect(ui.PaintRect {
         at: ui.Rect.new(x0.to_f32(), y.to_f32(), (x1 - x0).to_f32(), p.line_h.to_f32()),
@@ -211,6 +212,8 @@ pub fn draw_document<Msg>(
                 let i = next_match
                 let pen = Pen {}
                 while i < d.matches.len() && d.matches[i].start.line <= line {
+                    // A long line can have thousands of matches right of what is visible.
+                    if d.matches[i].start.line == line && pen.x_at(p, text, d.matches[i].start.col) >= p.width { break }
                     if d.current_match == .Some(i) {
                         fill_range(mut v, p, mut pen, d.matches[i], line, y, text, t.editor_find_match_current, .Some(t.accent_fg))
                     } else {

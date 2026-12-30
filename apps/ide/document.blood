@@ -292,7 +292,9 @@ fn Document.history(mut d: Document, redo: bool) {
 /// draw anyway and call again on the next frame.
 fn Document.prepare(mut d: Document) {
     d.colored = d.cache.advance(mut d.buffer, d.vp, LEX_BUDGET_NS)
-    d.decorations.selection = d.selection()
+    d.mark_match()
+    // The selected match has its own color.
+    d.decorations.selection = if d.decorations.current_match is .Some(_) { .None } else { d.selection() }
     if d.stale && d.colored {
         d.decorations.brackets = ide_editor.match_bracket(mut d.cache, d.buffer, d.caret)
         d.stale = false

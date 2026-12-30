@@ -313,6 +313,32 @@ fn bench(name: str, target_lines: u64, target_bytes: u64, typing_iters: u64, scr
     let upd_v = if !gate_find { "INFO" } else if upd_ok { "PASS" } else { "FAIL" }
     say("FIND_NEXT dataset=${name} iters=${find_iters} p95_ms=${ms2(upd_p95)} budget_ms=50.00 verdict=${upd_v}")
 
+    // --- what the find bar does: every match in the file, for plain text and for a regular expression ---
+    // The larger files are only for information, so a few rounds will do.
+    let rounds = if gate_find { find_iters } else { 5u64 }
+    let regex = ide_search.Query { text: "\\b(needle)_\\w+_(end)\\b", regex: true }
+    for q in [ide_search.Query { text: "needle_at_end" }, regex.clone()] {
+        let kind = if q.regex { "regex" } else { "literal" }
+        let times = Vec.with_capacity<u64>(rounds)
+        let hits = 0u64
+        for _ in 0..rounds {
+            let q0 = std.perf.now_ns()
+            hits = (ide_search.find_all(q, doc.buffer) ?? []).len()
+            times.push(std.perf.now_ns() - q0)
+        }
+        times.sort()
+        let p95 = pct(times, 0.95)
+        let ok = hits > 0u64 && p95 <= 50_000_000u64
+        if gate_find && !ok { passed = false }
+        say("FIND_ALL dataset=${name} kind=${kind} matches=${hits} iters=${rounds} p95_ms=${ms2(p95)} budget_ms=50.00 verdict=${if !gate_find { "INFO" } else if ok { "PASS" } else { "FAIL" }}")
+    }
+    let r0 = std.perf.now_ns()
+    let replaced = ide_search.replace_all(regex, doc.buffer, "$2_$1", []) ?? ide_search.Replaced { text: "", count: 0u64, kept: [] }
+    let r1 = std.perf.now_ns()
+    let replaced_ok = replaced.count > 0u64 && replaced.text.contains("end_needle")
+    if !replaced_ok { passed = false }
+    say("REPLACE_ALL dataset=${name} count=${replaced.count} ms=${ms2(r1 - r0)} verdict=${if replaced_ok { "PASS" } else { "FAIL" }}")
+
     // --- viewport jumps (cold line ranges): every frame until the target is fully colored ---
     let jump_times = Vec.with_capacity<u64>(scroll_iters)
     let settle = 0u64

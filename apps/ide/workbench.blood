@@ -1,7 +1,7 @@
 namespace ide
 
 @derive(Copy, Eq, Show)
-enum Pane { Editor, Terminal, Tree }
+enum Pane { Editor, Terminal, Tree, Find }
 
 enum Msg {
     SelectTab { index: u64 }
@@ -45,6 +45,7 @@ enum Msg {
     CloseMenu
     EditName { change: ui.FieldChange }
     EndEdit { keep: bool }
+    Find { act: FindAct }
     FocusPane { pane: Pane }
     /// The keyboard has moved there, for example with Tab.
     TookFocus { pane: Pane }
@@ -88,6 +89,7 @@ struct App {
     terminal_open: bool = false
     sidebar_open: bool = false
     tree: Tree = Tree {}
+    find: Find = Find {}
     /// The path that `Question.Delete` asks about.
     deleting: str = ""
     terminal_name: str = ""
@@ -160,6 +162,7 @@ fn pane_id(pane: Pane) -> ui.Id {
         .Editor => main_id().child(EDITOR_KEY)
         .Terminal => main_id().child("panel").child(TERMINAL_KEY)
         .Tree => ui.key("window").child("root").child("middle").child("sidebar").child(TREE_KEY)
+        .Find => find_field_id(false)
     }
 }
 
@@ -175,6 +178,7 @@ fn App.new(move docs: Vec<Document>) -> App {
 fn App.focus_id(s: App) -> ui.Id {
     if s.question is .Some(q) { return default_button_id(q) }
     if s.tree.menu is .Some(_) { return ui.key("window").child(MENU_KEY).child("panel") }
+    if s.focus == .Find && s.find.in_with { return find_field_id(true) }
     let id = pane_id(s.focus)
     if s.focus == .Tree && s.tree.edit is .Some(_) { return id.child("edit").child(NAME_KEY) }
     if s.focus == .Terminal && s.terminal_asks { id.child(ANSWER_KEY) } else { id }
@@ -356,6 +360,7 @@ fn App.select_tab(mut s: App, index: u64) {
 }
 
 fn App.type_text(mut s: App, text: str) {
+    s.find.jump = .None
     let i = s.active
     s.docs[i].decorations.preedit = ""
     s.docs[i].replace_selection(text)
@@ -406,6 +411,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 /// Leaves the active document ready to draw.
 fn App.settle(mut s: App) {
     s.after_drop()
+    s.find_work()
     let i = s.active
     // An edit makes a preview an ordinary tab.
     if s.docs[i].preview && s.docs[i].buffer.is_modified() { s.docs[i].preview = false }
@@ -430,7 +436,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -439,6 +445,8 @@ fn App.behind_question(s: App, msg: Msg) -> bool {
 }
 
 fn editor_input(mut s: App, msg: Msg) {
+    // Going on in the editor calls off a search that has not got to its match yet.
+    if msg is .EditorKey { .. } || msg is .EditorDown { .. } { s.find.jump = .None }
     match msg {
         .NewFile => { s.finish_composing(); s.add_document(Document.new("", "")); s.refocus = true }
         .OpenFile => { s.finish_composing(); s.requests.push(.Open) }
@@ -452,6 +460,7 @@ fn editor_input(mut s: App, msg: Msg) {
         .MenuKey { key } => s.menu_key(key)
         .EndEdit { keep } => { s.focus = .Tree; if keep { s.end_edit(true) } else { s.status = ""; s.drop_edit() } }
         .TreeDown { y, clicks } => { s.finish_composing(); s.tree_down(y, clicks) }
+        .Find { act } => s.find_act(act)
         .Save { rename } => {
             s.finish_composing()
             s.requests.push(.Save { id: s.docs[s.active].id, how: if rename { .Rename } else { .Plain }, closing: false })

@@ -23,6 +23,14 @@ nothing is deleted, and Windows itself asks about a file that is too large for i
 Open files follow a rename, and keep unsaved text when they are deleted. Deleting and showing files works on
 Windows only so far.
 
+`Ctrl+F` finds in the open file while you type, and `Ctrl+H` also replaces. On macOS that is `Cmd+F` and `Cmd+Option+F`.
+`Enter` or `F3` goes to the next match and `Shift` with either to the one before; `Up` and `Down` bring back the last ten
+terms, `Tab` goes to the replacement and `Escape` closes the bar. `Alt+C`, `Alt+W` and `Alt+R` (with `Cmd` on macOS) switch
+matching capitals, whole words and regular expressions. In a regular expression `$1` in the replacement is the first group,
+`$0` the whole match, and `\n` and `\t` a line break and a tab. `Enter` in the replacement replaces one match,
+`Ctrl+Alt+Enter` (`Cmd+Enter` on macOS) replaces all, and one undo brings them all back. At most about 500,000 matches are shown;
+Replace All has no limit.
+
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
 Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
 common one is used throughout. A file that another program changed is only
@@ -37,8 +45,8 @@ keeps the new line endings, and a file that is rewritten very often loses its un
 Unsaved text is copied about once a second to a private folder: `%LOCALAPPDATA%\Bloody Code\Backups` on Windows,
 `~/Library/Application Support/Bloody Code/Backups` on macOS and `~/.local/state/bloody-code/backups` on Linux.
 After a crash the next start offers to restore it. Windows may not wait for an answer when you sign out or shut
-down; the text is then offered at the next start too. The file dialogs work on Windows only. The tree
-cannot create, rename or delete files yet. There is also no search or settings, and painted text is not exposed to screen readers.
+down; the text is then offered at the next start too. The file dialogs work on Windows only. There is no search
+across files and there are no settings yet, and painted text is not exposed to screen readers.
 
 ## Measuring typing
 
@@ -55,6 +63,7 @@ keyboard, the operating system's input handling or the display. Leave the window
 
 - `app.blood`: the loop that feeds the terminal, serves the clipboard and draws.
 - `workbench.blood`: state, messages, keys and the mouse. `document.blood`: one open file.
+- `find.blood`: the find bar. The search itself is `pkg/ide_search`.
 - `disk.blood`: noticing files that other programs change.
 - `files.blood`: opening, saving and closing files.
 - `view.blood`: what is drawn. `terminal_input.blood`: window events as terminal input.

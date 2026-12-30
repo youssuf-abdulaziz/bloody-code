@@ -128,7 +128,7 @@ fn edit_name(move change: ui.FieldChange) -> Msg { .EditName { change: move chan
 fn draw_name_field(s: App, r: TreeRow, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let .Some(e) = s.tree.edit else { return }
     let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
-    let look = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(if e.failed { t.error } else { t.border_strong })), radius: 2.0, pad: ui.Insets.xy(3.0, 1.0) })
+    let look = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if e.field.value.len() == 0u64 { t.text_muted } else { t.text_primary })), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(if e.failed { t.error } else { t.border_strong })), radius: 2.0, pad: ui.Insets.xy(3.0, 1.0) })
     v.row("edit", ui.Box { w: .Fill, h: .Fixed { pt: TREE_ROW_H }, align: .Center, pad: ui.Insets { left: 6.0 + 12.0 * r.depth.to_f32(), top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
         v.text_box("arrow", if r.folder { "▸" } else { "" }, .Fixed { pt: 13.0 }, .Hug, text)
         v.text_field(NAME_KEY, "Name", e.field, ui.FieldSpec { h: .Fixed { pt: 20.0 }, style: look }, edit_name)
@@ -314,6 +314,12 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     v.key(.Char { ch: 'b' }, ctrl, .ToggleSidebar)
     v.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true }, .ShowTree)
     v.key(.Char { ch: 'w' }, ctrl, .CloseTab { id: .None })
+    v.key(.Char { ch: 'f' }, ctrl, .Find { act: .Open { replace: false } })
+    // Cmd+H hides the app on macOS.
+    if std.os.target() is .MacOs { v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Find { act: .Open { replace: true } }) } else { v.key(.Char { ch: 'h' }, ctrl, .Find { act: .Open { replace: true } }) }
+    v.key(.F { n: 3u8 }, ui.Mods {}, .Find { act: .Next })
+    v.key(.F { n: 3u8 }, ui.Mods { shift: true }, .Find { act: .Previous })
+    if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
     let root = v.style(ui.Style { bg: .Some(color(t.canvas)) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
@@ -354,6 +360,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
             }
             draw_status(s, t, mut v)
         }
+        if s.find.open { draw_find(s, t, mut v) }
         if s.tree.menu is .Some(m) { draw_menu(m, t, mut v) }
         if s.question is .Some(q) { draw_question(s, q, t, mut v) }
     }
