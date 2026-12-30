@@ -147,7 +147,7 @@ fn App.open_files(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
 fn App.add_document(mut s: App, move d: Document) {
     let first = s.docs[0]
     let blank = s.docs.len() == 1u64 && first.path.len() == 0u64 && !first.buffer.is_modified()
-    if blank { s.docs.clear() }
+    if blank { s.drop_backup(0u64); s.docs.clear() }
     s.next_id += 1u64
     d.id = s.next_id
     s.docs.push(move d)
@@ -179,11 +179,14 @@ enum Question {
 @derive(Copy, Eq, Show)
 enum Answer { Save, Discard, Cancel }
 
+/// Whether closing the tab would lose text.
+fn Document.holds_unsaved(d: Document) -> bool { d.buffer.is_modified() || d.gone }
+
 /// Documents that closing would lose, by id: those with changes, and those whose file is gone.
 fn App.unsaved(s: App) -> Vec<u64> {
     let out: Vec<u64> = []
     let .Some(what) = s.closing else { return out }
-    for d in s.docs { if (d.buffer.is_modified() || d.gone) && (what == .Window || what == .Tab { id: d.id }) { out.push(d.id) } }
+    for d in s.docs { if d.holds_unsaved() && (what == .Window || what == .Tab { id: d.id }) { out.push(d.id) } }
     out
 }
 

@@ -59,6 +59,8 @@ struct Document {
     reloaded: u64 = 0
     /// Revision of the text that crash recovery has a copy of.
     backed_up: Option<u64> = .None
+    /// Whether there may be a copy, even an older one.
+    has_backup: bool = false
     /// The file was deleted.
     gone: bool = false
     path: str

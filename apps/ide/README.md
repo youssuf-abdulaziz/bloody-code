@@ -21,8 +21,10 @@ version appears, and undo brings the old one back. With unsaved changes a bar as
 A deleted file is marked on its tab, closing it asks first, and saving makes it again. Undoing a reload
 keeps the new line endings, and a file that is rewritten very often loses its undo history now and then.
 
-There is no crash recovery yet: changes that were not saved are lost if the app
-is killed, and Windows may not wait for an answer when you sign out or shut down. The file dialogs work on Windows only. There is also no
+Unsaved text is copied about once a second to a private folder: `%LOCALAPPDATA%\Bloody Code\Backups` on Windows,
+`~/Library/Application Support/Bloody Code/Backups` on macOS and `~/.local/state/bloody-code/backups` on Linux.
+After a crash the next start offers to restore it. Windows may not wait for an answer when you sign out or shut
+down; the text is then offered at the next start too. The file dialogs work on Windows only. There is also no
 file explorer, search or settings, and painted text is not exposed to screen readers.
 
 ## Measuring typing

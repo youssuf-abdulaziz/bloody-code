@@ -77,7 +77,7 @@ struct App {
     jobs: Vec<Job> = []
     /// Unsaved text of apps that died, until the user says what to do with it, and the folders it is in.
     recovered: Vec<Snapshot> = []
-    old_backups: Vec<str> = []
+    old_backups: Vec<OldBackup> = []
     /// When to look for changed files again.
     next_check: u64 = 0
     requests: Vec<Request> = []

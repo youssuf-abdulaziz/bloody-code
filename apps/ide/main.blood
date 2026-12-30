@@ -19,7 +19,7 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
     let term: Vec<ide_terminal.Session> = []
     let opened = open_window(mut r, mut s, mut term)
     if opened {
-        let jobs: std.sync.Channel<Job> = std.sync.Channel.new(16u64)
+        let jobs: std.sync.Channel<Job> = std.sync.Channel.new(1u64)
         let failed: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
         scope {
             let writer = fork { write_backups(jobs, failed) }
@@ -29,7 +29,8 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
                 s.send_jobs(jobs, failed)
             }
             // The system can close the window without an answer about unsaved text.
-            if !s.quit { s.back_up() }
+            // After a normal exit the whole folder goes away.
+            if s.quit { s.drop_copies() } else { s.back_up() }
             b.forget_old(s)
             for job in move std.mem.take(mut s.jobs) { let _ = jobs.send(move job) }
             jobs.close()
