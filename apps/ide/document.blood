@@ -230,11 +230,13 @@ fn Document.replace_selection(mut d: Document, text: str) {
     let at = match d.selection() { .Some(r) => r.start, .None => d.caret }
     let was = (d.caret, d.anchor)
     let count = d.selected_text().len()
+    let rest = if text.contains("\n") { [] } else { d.closers_after(d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }, text.len()) }
     if (count > 0u64 || text.len() > 0u64) && d.buffer.replace(at.line, at.col, count, text) {
         d.buffer.set_selected(was.0, was.1)
         at = end_of(at, text)
     }
     d.edited(at)
+    d.closers = move rest
 }
 
 /// Bytes of indentation one step of `size` spaces to the left removes from a line.
@@ -272,6 +274,7 @@ fn Document.indent(mut d: Document, left: bool) {
     if d.buffer.replace(r.start.line, 0u64, old, out) { d.buffer.set_selected(was.0, was.1) }
     d.edited(caret)
     d.anchor = anchor
+    d.buffer.set_selects(caret, anchor)
 }
 
 fn Document.step_left(d: Document) -> ide_text.Position {
@@ -322,7 +325,10 @@ fn Document.word_at(d: Document, at: ide_text.Position) -> ide_editor.Range {
 fn Document.history(mut d: Document, redo: bool) {
     let done = if redo { d.buffer.redo() } else { d.buffer.undo() }
     if done {
+        let rest: Vec<Closer> = []
+        if d.buffer.history_change() is .Some((at, out, into)) { rest = d.closers_after(ide_editor.Range { start: at, end: pos(at.line, at.col + out) }, into) }
         d.edited(d.buffer.history_caret())
+        d.closers = move rest
         d.anchor = d.buffer.history_anchor()
     }
 }

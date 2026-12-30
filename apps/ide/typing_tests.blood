@@ -297,3 +297,41 @@ test "random typing, deleting and undoing always comes back to the start" {
         assert b.text() == first && !b.s.docs[0].buffer.is_modified()
     }
 }
+
+test "closing characters outlive pasting and undoing between them" {
+    let b = typing("|", "f(")
+    b.s.paste_text("x")
+    b.keys(")")
+    assert b.seen() == "f(x)|"
+    let b = typing("|", "f(ab")
+    b.key(.Char { ch: 'z' }, CTRL)
+    b.keys("cd)")
+    assert b.seen() == "f(cd)|"
+    // Only a pair that belongs together goes with one Backspace.
+    let b = typing("|", "(x")
+    b.key(.Left, ui.Mods {})
+    b.keys("(")
+    b.key(.Delete, ui.Mods {})
+    b.key(.Backspace, ui.Mods {})
+    assert b.seen() == "(|)"
+}
+
+test "redo selects again what an edit left selected" {
+    let b = typing("|a\nb\n", "")
+    b.key(.Down, SHIFT)
+    b.key(.Down, SHIFT)
+    b.key(.Tab, ui.Mods {})
+    b.key(.Char { ch: 'z' }, CTRL)
+    b.key(.Char { ch: 'y' }, CTRL)
+    b.key(.Tab, SHIFT)
+    assert b.text() == "a\nb\n"
+}
+
+test "strings over several lines know where they end" {
+    for (text, keys, want) in [
+        ("\"\"\"\ndoc |\n\"\"\"", "(", "\"\"\"\ndoc (|\n\"\"\""), ("\"\"\"\n  doc|\n\"\"\"", "\n", "\"\"\"\n  doc\n|\n\"\"\""),
+        ("\"\"\"\ndoc\"\"\"|", "(", "\"\"\"\ndoc\"\"\"(|)"),
+    ] { assert typing_in("a.py", text, keys).seen() == want }
+    assert typing_in("a.rs", "fn f<|>", "'a").seen() == "fn f<'a|>"
+    assert typing_in("a.sql", "-----|", "\n").seen() == "-----\n|"
+}

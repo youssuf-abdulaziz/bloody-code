@@ -18,6 +18,8 @@ pub struct Edit {
     pub carets: Option<(Position, Position)> = .None
     /// The caret and the other end of the selection before the edit, for undoing.
     pub selected: Option<(Position, Position)> = .None
+    /// The same after the edit, for redoing.
+    pub selects: Option<(Position, Position)> = .None
 }
 
 /// UTF-8 text stored as lines without their trailing `\n`. A trailing newline yields a final empty line.
@@ -33,6 +35,8 @@ pub struct TextBuffer {
     dirty: Option<DirtyLines> = .None
     history_caret: Position = Position { line: 0, col: 0 }
     history_anchor: Position = Position { line: 0, col: 0 }
+    /// Where the last `undo` or `redo` changed the text, and how many bytes it took out and put in.
+    history_change: Option<(Position, u64, u64)> = .None
     /// The last undo entry is typing that may still grow.
     typing: bool = false
     /// Undo entries behind the text that was last loaded or saved. `.None` once that text can no longer
@@ -462,6 +466,20 @@ pub fn TextBuffer.set_selected(mut b: TextBuffer, caret: Position, anchor: Posit
     if b.undo.len() > 0 { b.undo[b.undo.len() - 1].selected = .Some((caret, anchor)) }
 }
 
+/// Says what the last edit left selected, so that redoing it selects that again.
+pub fn TextBuffer.set_selects(mut b: TextBuffer, caret: Position, anchor: Position) {
+    if b.undo.len() > 0 { b.undo[b.undo.len() - 1].selects = .Some((caret, anchor)) }
+}
+
+/// Where the last `undo` or `redo` changed the text, and how many bytes it took out and put in. `.None`
+/// when line breaks were among them.
+pub fn TextBuffer.history_change(b: TextBuffer) -> Option<(Position, u64, u64)> { b.history_change }
+
+priv fn note_change(mut b: TextBuffer, edit: Edit, out: str, into: str) {
+    let lines = out.contains("\n") || into.contains("\n")
+    b.history_change = if lines { .None } else { .Some((Position { line: edit.line, col: edit.col }, out.len(), into.len())) }
+}
+
 /// The other end of the selection after the last `undo` or `redo`. The caret's place when nothing is selected.
 pub fn TextBuffer.history_anchor(b: TextBuffer) -> Position { b.history_anchor }
 
@@ -479,6 +497,7 @@ pub fn TextBuffer.undo(mut b: TextBuffer) -> bool {
     b.history_caret = if edit.carets is .Some(c) { c.0 } else { advance(b, edit.line, edit.col, edit.removed.len()) }
     b.history_anchor = b.history_caret
     if edit.selected is .Some(s) { b.history_caret = s.0; b.history_anchor = s.1 }
+    note_change(mut b, edit, edit.inserted, edit.removed)
     b.redo.push(move edit)
     true
 }
@@ -492,6 +511,8 @@ pub fn TextBuffer.redo(mut b: TextBuffer) -> bool {
     let _ = apply_replace(mut b, edit.line, edit.col, edit.removed.len(), edit.inserted)
     b.history_caret = if edit.carets is .Some(c) { c.1 } else { advance(b, edit.line, edit.col, edit.inserted.len()) }
     b.history_anchor = b.history_caret
+    if edit.selects is .Some(s) { b.history_caret = s.0; b.history_anchor = s.1 }
+    note_change(mut b, edit, edit.removed, edit.inserted)
     b.undo.push(move edit)
     true
 }

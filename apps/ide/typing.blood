@@ -66,18 +66,29 @@ fn Document.in_text(d: Document) -> bool {
     let inside = at.col < line.len() && d.cache.tone_at(at.line, at.col) == d.cache.tone_at(at.line, at.col - 1u64)
     match d.cache.tone_at(at.line, at.col - 1u64) {
         .Comment => inside || !(line[..at.col].ends_with("*/") || line[..at.col].ends_with("-->"))
-        .StringLit => inside || (at.col == line.len() && !d.string_ends(line))
+        .StringLit => {
+            if inside || at.col < line.len() { return inside }
+            if d.cache.is_open_before(at.line + 1u64) { return true }
+            // The end of a string that began on a line before.
+            if d.cache.is_open_before(at.line) && d.string_start(line) == 0u64 { return false }
+            !d.string_ends(line)
+        }
         _ => false
     }
 }
 
-/// Whether the string at the end of a line has its closing quote.
-fn Document.string_ends(d: Document, line: str) -> bool {
+/// Where the string at the end of a line starts.
+fn Document.string_start(d: Document, line: str) -> u64 {
     let from = line.len()
     while from > 0u64 && line.len() - from < 10_000u64 && d.cache.tone_at(d.caret.line, from - 1u64) == .StringLit { from -= 1u64 }
+    from
+}
+
+/// Whether the string at the end of a line has its closing quote.
+fn Document.string_ends(d: Document, line: str) -> bool {
     // The quote the string is still waiting for.
     let open = 0u8
-    let i = from
+    let i = d.string_start(line)
     while i < line.len() {
         let b = line.byte(i)
         if b == '\\' { i += 2u64; continue }
@@ -156,6 +167,8 @@ fn Document.wants_closer(d: Document, b: u8, next: u8) -> bool {
     if d.in_text() { return false }
     if !is_quote(b) { return true }
     if language_of(d.path).len() == 0u64 || comment_of(d.path).1 == " -->" { return false }
+    // Rust has lifetimes, such as `'a`.
+    if b == '\'' && language_of(d.path).lower() == "rs" { return false }
     let at = d.caret
     if at.col == 0u64 { return true }
     let before = d.buffer.line(at.line).byte(at.col - 1u64)
@@ -189,6 +202,7 @@ fn Document.wrap(mut d: Document, r: ide_editor.Range, open: str) {
     d.buffer.set_selected(d.caret, d.anchor)
     d.edited(if back { from } else { to })
     d.anchor = if back { to } else { from }
+    d.buffer.set_selects(d.caret, d.anchor)
 }
 
 /// Types a closing bracket at the start of a line and gives the line the indentation of the opening one.
@@ -234,7 +248,7 @@ fn Document.new_line(mut d: Document) {
         if mark.0 == "//" && n < head.len() && (head.byte(n) == '/' || head.byte(n) == '!') { n += 1u64 }
         let more = n < head.len() && head.byte(n) == ' '
         // Neither `#!/bin/sh` nor a line drawn with slashes is a text that goes on.
-        if more || n == head.len() || (head.byte(n) != '!' && head.byte(n) != '/' && head.byte(n) != '#') { add.push(head[indent.len()..n]) }
+        if more || n == head.len() || (head.byte(n) != '!' && head.byte(n) != '/' && head.byte(n) != '#' && head.byte(n) != '-') { add.push(head[indent.len()..n]) }
         if more { add.push(" ") }
     } else if in_text {
         // Spaces would become a part of a string.
@@ -282,7 +296,7 @@ fn Document.backspace(mut d: Document) {
     let at = d.caret
     if d.anchor == at && d.at_closer() && at.col > 0u64 {
         let line = d.buffer.line(at.line)
-        if closer_of(line.byte(at.col - 1u64)) == .Some(line.byte(at.col)) {
+        if d.closers[d.closers.len() - 1u64].open == at.col - 1u64 {
             let rest = d.closers_after(ide_editor.Range { start: pos(at.line, at.col - 1u64), end: pos(at.line, at.col + 1u64) }, 0u64)
             if d.buffer.replace(at.line, at.col - 1u64, 2u64, "") {
                 d.buffer.set_carets(at, pos(at.line, at.col - 1u64))
@@ -448,6 +462,7 @@ fn Document.toggle_comment(mut d: Document) {
     d.buffer.set_selected(d.caret, d.anchor)
     d.edited(caret)
     d.anchor = anchor
+    d.buffer.set_selects(caret, anchor)
 }
 
 /// Where a place in a line goes when `len` bytes at `at` and all from `end` on are cut out.
