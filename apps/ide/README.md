@@ -1,0 +1,27 @@
+# ide
+
+The Bloody Code app: tabs, the editor, the integrated terminal and a status bar in one window.
+
+    blood build --release apps/ide -o bloody-code.exe
+    bloody-code.exe FILE...
+
+`Ctrl+`` shows and hides the terminal. Selection, copy, cut, paste, undo and redo use the usual keys.
+
+It cannot save files yet, so edits are lost when it closes. There is also no file explorer, search or
+settings, and painted text is not exposed to screen readers.
+
+## Measuring typing
+
+    bloody-code.exe --measure-typing [SCREENSHOT.png]
+
+This opens a window, types 250 characters at 25 per second into 10k, 100k and 1M line files, and
+prints the time from the key entering the event queue to the GPU finishing the frame. It checks that
+no character was lost or reordered and exits 1 when over budget. The time does not include the
+keyboard, the operating system's input handling or the display. Leave the window alone while it runs.
+
+## Files
+
+- `app.blood`: the loop that feeds the terminal, serves the clipboard and draws.
+- `workbench.blood`: state, messages, keys and the mouse. `document.blood`: one open file.
+- `view.blood`: what is drawn. `terminal_input.blood`: window events as terminal input.
+- `measure.blood`: `--measure-typing`.

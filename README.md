@@ -41,14 +41,15 @@ Phase 0 ran six feasibility spikes on Windows 11 x64 with Blood `0.0.26`. Full r
 | S5 Build/test/package | Local pass; CI untested | 20 workspace tests pass; portable exe + zip built and launch-checked; CI workflow and license inventory exist; workflow has never run. [doc](docs/phase-0/s5-build-test-package.md) |
 | S6 Design + threat model | Delivered | Wireframes, Blood Dark/Light tokens with contrast ratios, interaction/accessibility rules, and a one-page threat model. [design](docs/phase-0/design.md) · [threat model](docs/phase-0/threat-model.md) |
 
-**Current workspace.** First-party packages:
+**Current workspace.** First-party code:
 
 | Package | What it does today |
 |---|---|
 | `pkg/ide_text` | Line-based text buffer with edits, undo/redo and find |
 | `pkg/ide_editor` | Viewport geometry, incremental highlighting, bracket matching, and the document renderer with selection, find, bracket, current-line and diagnostic decorations |
 | `pkg/ide_theme` | Blood Dark/Light tokens and the syntax color for each token kind |
-| `pkg/ide_terminal` | Integrated terminal session: shell choice, process lifetime, theme colors. Not connected to the window yet |
+| `pkg/ide_terminal` | Integrated terminal session: shell choice, process lifetime, theme colors |
+| `apps/ide` | The app: tabs, the editor and the terminal in one window. It cannot save files yet. [How to run it](apps/ide/README.md) |
 
 The feasibility probes under `spikes/` (`s1_shell`, `s2_editor`, `s3_collab`, `s4_ext_host`, `s5_live`) remain; `s2_editor` is also the CI performance gate. The portable Phase 0 exe/zip in the gitignored `dist/` directory is a spike artifact, not a product build.
 
