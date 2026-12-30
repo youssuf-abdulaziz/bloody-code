@@ -295,7 +295,6 @@ fn Document.tab(mut d: Document) {
 fn Document.backspace(mut d: Document) {
     let at = d.caret
     if d.anchor == at && d.at_closer() && at.col > 0u64 {
-        let line = d.buffer.line(at.line)
         if d.closers[d.closers.len() - 1u64].open == at.col - 1u64 {
             let rest = d.closers_after(ide_editor.Range { start: pos(at.line, at.col - 1u64), end: pos(at.line, at.col + 1u64) }, 0u64)
             if d.buffer.replace(at.line, at.col - 1u64, 2u64, "") {
