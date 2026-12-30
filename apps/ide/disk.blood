@@ -78,12 +78,17 @@ fn App.check_document(mut s: App, i: u64) -> bool needs { std.sys.Fs } {
         let stale = s.docs[i].unreadable || s.docs[i].conflict is .Some(_)
         s.docs[i].unreadable = false
         s.docs[i].conflict = .None
+        // Whatever comes next is new, even a version that was here before.
+        s.docs[i].seen = now
+        s.docs[i].checked = false
+        s.docs[i].restless = 0u8
         return changed || stale
     }
     if now != s.docs[i].seen {
         s.docs[i].seen = now
         s.docs[i].checked = false
-        s.docs[i].restless += 1u8
+        // Counts no further, because a locked file that keeps changing is never read.
+        if s.docs[i].restless < RESTLESS_LOOKS { s.docs[i].restless += 1u8 }
         // Another program may be halfway through writing it. A log never settles, so don't wait forever.
         if s.docs[i].restless < RESTLESS_LOOKS { return changed }
     }
@@ -158,5 +163,6 @@ fn App.resolve_conflict(mut s: App, id: u64, revert: bool) needs { std.sys.Fs } 
     }
     s.docs[i].conflict = .None
     s.docs[i].checked = false
+    s.saved = 0u64
     s.relayout()
 }

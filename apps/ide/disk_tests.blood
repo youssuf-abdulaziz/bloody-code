@@ -178,3 +178,40 @@ test "forgetting the history keeps the unsaved mark" {
     d.buffer.forget_history()
     assert !d.buffer.is_modified()
 }
+
+/// A disk where files can be looked at but not read, as when another program has them locked.
+layer Locked: std.sys.Fs needs { std.sys.Fs } {
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+    ..
+}
+
+test "a locked file that keeps changing does no harm" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened(["/a"])
+        provide { Locked } { for i in 0u64..300u64 { put("/a", "${i}"); b.look() } }
+        assert b.text() == "one"
+        b.look()
+        assert b.text() == "299"
+    }
+}
+
+test "a version that leaves and comes back is noticed again" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        put("/theirs", "theirs")
+        let b = opened(["/a"])
+        b.s.type_text("X")
+        std.sys.Fs.rename("/a", "/mine")?
+        std.sys.Fs.rename("/theirs", "/a")?
+        b.wait()
+        assert b.s.docs[0].conflict is .Some(_)
+        std.sys.Fs.rename("/a", "/theirs")?
+        std.sys.Fs.rename("/mine", "/a")?
+        b.wait()
+        assert b.s.docs[0].conflict is .None
+        std.sys.Fs.rename("/theirs", "/a")?
+        b.wait()
+        assert b.s.docs[0].conflict is .Some(_)
+    }
+}
