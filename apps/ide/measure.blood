@@ -1,8 +1,10 @@
 namespace ide
 
 // `--measure-typing [SCREENSHOT]`: types into the real window for ten seconds per file size and times
-// each key from the moment it enters the window's event queue until the GPU has finished the frame
-// showing it. The time before the queue (keyboard, OS) and after it (compositor, screen) is not included.
+// each key from the moment it is due to enter the window's event queue until the GPU has finished the
+// frame showing it. A key delayed by a stall counts from when it was due, so stalls show. On Linux
+// `ui` cannot wait for the GPU, so there the time ends when the frame is handed over. The time before
+// the queue (keyboard, OS) and after it (compositor, screen) is not included.
 
 const KEY_INTERVAL_NS: u64 = 40_000_000u64
 const KEYS: u64 = 250u64
@@ -51,6 +53,13 @@ fn frame_pending(mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
     waiting
 }
 
+/// Whether the graphics card accepted the last frame.
+fn frame_drawn(mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
+    let ok = false
+    let _ = r.with_window(ui.app.MAIN) { mut sh => ok = sh.last_gpu_us > 0u64 }
+    ok
+}
+
 fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>, size: Size) -> bool
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
 {
@@ -73,16 +82,18 @@ fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Ve
     let shown = 0u64
     let start = now()
     let refused = 0u64
+    let lost = 0u64
     while shown < KEYS && now() - start < KEYS * KEY_INTERVAL_NS + GIVE_UP_NS {
         if posted.len() < KEYS && now() >= start + posted.len() * KEY_INTERVAL_NS {
             let ch = TYPED.byte(posted.len() % TYPED.len())
-            posted.push(now())
+            posted.push(start + posted.len() * KEY_INTERVAL_NS)
             if !post_char(handle, ch) { refused += 1u64 }
         }
         // The turn draws the text as it is now, and only then takes new keys.
         let drawn = s.docs[0].buffer.revision() - base
         if !turn(mut r, mut s, mut term, if posted.len() > shown { 0u64 } else { 1u64 }) { return false }
         if drawn > shown && !frame_pending(mut r) {
+            if !frame_drawn(mut r) { lost += 1u64 }
             let sent = now()
             while ui.WindowHost.gpu_fence(handle, 0u64) != 0u64 {}
             let done = now()
@@ -100,8 +111,8 @@ fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Ve
     submitted.sort()
     let p95 = percentile(times, 95u64)
     let p99 = percentile(times, 99u64)
-    let ok = intact && p95 <= size.p95_ns && p99 <= size.p99_ns
-    say("${size.name}: keys=${times.len()}/${KEYS} text_intact=${intact} p50=${ms(percentile(times, 50u64))} p95=${ms(p95)} p99=${ms(p99)} max=${ms(percentile(times, 100u64))} ms, before_gpu_p95=${ms(percentile(submitted, 95u64))} ms, limits p95=${ms(size.p95_ns)} p99=${ms(size.p99_ns)}, ${if ok { "PASS" } else { "FAIL" }}")
+    let ok = intact && lost == 0u64 && p95 <= size.p95_ns && p99 <= size.p99_ns
+    say("${size.name}: keys=${times.len()}/${KEYS} text_intact=${intact} failed_frames=${lost} p50=${ms(percentile(times, 50u64))} p95=${ms(p95)} p99=${ms(p99)} max=${ms(percentile(times, 100u64))} ms, before_gpu_p95=${ms(percentile(submitted, 95u64))} ms, limits p95=${ms(size.p95_ns)} p99=${ms(size.p99_ns)}, ${if ok { "PASS" } else { "FAIL" }}")
     ok
 }
 
@@ -117,7 +128,7 @@ fn measure_typing(shot: str) -> u8 needs { ui.WindowHost, pty.PtySys, std.os.Lib
         return 2u8
     }
     let _ = turn(mut r, mut s, mut term, 0u64)
-    say("typing in a live window, key queued to GPU done; window ${s.width}x${s.height} at scale ${s.scale}")
+    say("typing in a live window, key due to ${if std.os.target() is .Linux { "frame handed over" } else { "GPU done" }}; window ${s.width}x${s.height} at scale ${s.scale}")
     let ok = true
     for size in [
         Size { name: "10k lines", lines: 10_000, p95_ns: 16_000_000, p99_ns: 33_000_000 },

@@ -35,11 +35,16 @@ fn language_of(path: str) -> str {
     path[dot..path.len()].clone()
 }
 
+/// Drops the byte order mark some Windows programs write, which would sit in the text as an invisible
+/// character.
+fn without_bom(text: str) -> str { if text.starts_with("\u{FEFF}") { text[3..].clone() } else { text.clone() } }
+
 fn Document.new(path: str, text: str) -> Document {
+    let clean = without_bom(text)
     Document {
         path: path.clone(),
         // The buffer splits on `\n` only, and a kept `\r` would show at the end of every line.
-        buffer: ide_text.TextBuffer.from_text(if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text.clone() }),
+        buffer: ide_text.TextBuffer.from_text(if clean.contains("\r\n") { clean.replace("\r\n", "\n") } else { clean }),
         cache: ide_editor.HighlightCache.new(language_of(path)),
         caret: pos(0, 0),
         anchor: pos(0, 0),
@@ -99,14 +104,43 @@ fn end_of(at: ide_text.Position, text: str) -> ide_text.Position {
 
 /// Types or pastes `text` over the selection.
 fn Document.replace_selection(mut d: Document, text: str) {
-    let at = d.caret
-    if d.selection() is .Some(r) {
-        let n = d.selected_text().len()
-        let _ = d.buffer.delete(r.start.line, r.start.col, n)
-        at = r.start
-    }
-    if d.buffer.insert(at.line, at.col, text) { at = end_of(at, text) }
+    let at = match d.selection() { .Some(r) => r.start, .None => d.caret }
+    if d.buffer.replace(at.line, at.col, d.selected_text().len(), text) { at = end_of(at, text) }
     d.edited(at)
+}
+
+/// Bytes of indentation one step to the left removes from a line.
+fn indent_len(text: str) -> u64 {
+    if text.len() > 0u64 && text.byte(0u64) == '\t' { return 1u64 }
+    let n = 0u64
+    while n < TAB_SIZE && n < text.len() && text.byte(n) == ' ' { n += 1u64 }
+    n
+}
+
+/// Moves the selected lines, or the caret's line, one step right or left as one undo entry.
+fn Document.indent(mut d: Document, left: bool) {
+    let r = d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }
+    // A selection that ends before the first character of a line does not include that line.
+    let last = if r.end.line > r.start.line && r.end.col == 0u64 { r.end.line - 1u64 } else { r.end.line }
+    let caret = d.caret
+    let anchor = d.anchor
+    let out = ""
+    let old = 0u64
+    for line in r.start.line..last + 1u64 {
+        let text = d.buffer.line(line)
+        let cut = if left { indent_len(text) } else { 0u64 }
+        let add = if left || text.len() == 0u64 { 0u64 } else { TAB_SIZE }
+        if line > r.start.line { out.push("\n"); old += 1u64 }
+        if add > 0u64 { out.push("    ") }
+        out.push(text[cut..])
+        old += text.len()
+        if caret.line == line { caret.col = caret.col + add - std.num.min<u64>(cut, caret.col) }
+        if anchor.line == line { anchor.col = anchor.col + add - std.num.min<u64>(cut, anchor.col) }
+    }
+    if out.len() == old { return }
+    let _ = d.buffer.replace(r.start.line, 0u64, old, out)
+    d.edited(caret)
+    d.anchor = anchor
 }
 
 fn Document.step_left(d: Document) -> ide_text.Position {
@@ -155,13 +189,9 @@ fn Document.word_at(d: Document, at: ide_text.Position) -> ide_editor.Range {
     ide_editor.Range { start: pos(at.line, from), end: pos(at.line, to) }
 }
 
-/// Undo and redo do not record a caret, so it stays where it was, clamped to the text.
 fn Document.history(mut d: Document, redo: bool) {
     let done = if redo { d.buffer.redo() } else { d.buffer.undo() }
-    if !done { return }
-    let line = std.num.min<u64>(d.caret.line, d.buffer.line_count() - 1u64)
-    let text = d.buffer.line(line)
-    d.edited(pos(line, text.floor_char_boundary(std.num.min<u64>(d.caret.col, text.len()))))
+    if done { d.edited(d.buffer.history_caret()) }
 }
 
 /// Finishes the work a frame needs. Leaves `colored` false while a far jump is still being colored:

@@ -3,7 +3,10 @@ Package {
     version: "0.1.0"
     entry: "ide.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-    ffi: Ffi {}
+    ffi: Ffi {
+        // Without this Windows opens a console window next to the app.
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
     deps: [
         Dep { name: "ide_editor" },
         Dep { name: "ide_terminal", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },

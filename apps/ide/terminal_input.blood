@@ -61,7 +61,8 @@ fn wants_paste(e: ui.InputEvent) -> bool {
 }
 
 /// A window event as the terminal's own kind of input, or `.None` when it has no use for it.
-fn terminal_input(e: ui.InputEvent, cells: ui.terminal.CellMetrics, size: vt.GridSize) -> Option<ui.terminal.PaneInput> {
+/// `wheel_lines` is how far a wheel event scrolls, down the page when positive.
+fn terminal_input(e: ui.InputEvent, cells: ui.terminal.CellMetrics, size: vt.GridSize, wheel_lines: i64) -> Option<ui.terminal.PaneInput> {
     let mods = terminal_mods(e.mods)
     let (col, row) = cells.hit_cell(e.x, e.y, size)
     match e.kind {
@@ -80,11 +81,10 @@ fn terminal_input(e: ui.InputEvent, cells: ui.terminal.CellMetrics, size: vt.Gri
         }
         .Up { button } => .Some(ui.terminal.PaneInput.PointerUp { button: mouse_button(button), col, row, x_pt: e.x, y_pt: e.y, mods })
         .Move => .Some(ui.terminal.PaneInput.PointerMove { col, row, x_pt: e.x, y_pt: e.y, mods })
-        .Wheel { dy, precise, .. } => {
-            let lines = if precise { dy / cells.cell_h } else { dy * WHEEL_LINES }
+        .Wheel { .. } => {
+            if wheel_lines == 0i64 { return .None }
             // The pane counts lines up into the scrollback; `ui` counts down the page.
-            let up = if lines > 0.0 { -std.f32.max(lines, 1.0).to_i64() } else if lines < 0.0 { std.f32.max(-lines, 1.0).to_i64() } else { return .None }
-            .Some(ui.terminal.PaneInput.Scroll { delta_lines: up, mods, col, row, x_pt: e.x, y_pt: e.y })
+            .Some(ui.terminal.PaneInput.Scroll { delta_lines: -wheel_lines, mods, col, row, x_pt: e.x, y_pt: e.y })
         }
         _ => .None
     }

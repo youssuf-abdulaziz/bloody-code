@@ -54,6 +54,8 @@ pub struct Decorations {
     pub current_match: Option<u64> = .None
     pub brackets: BracketMatch = .None
     pub diagnostics: Vec<Diagnostic> = []
+    /// Text an input method is still composing at the caret.
+    pub preedit: str = ""
 }
 
 /// Index of the first match that ends on or after `line`; a file can have thousands of matches, so

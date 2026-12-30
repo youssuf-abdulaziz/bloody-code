@@ -55,19 +55,23 @@ fn run_terminal(mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs {
             .Err(e) => {
                 terminal_failed(mut s, "The terminal could not start", e)
                 s.terminal_open = false
+                s.focus = .Editor
                 s.relayout()
             }
         }
         changed = true
     }
     let ended = false
+    let asks = false
     let out: Vec<ui.terminal.PaneAction> = []
     for t in mut term {
         try { let _ = t.pump(now(), mut out)? } catch { e => terminal_failed(mut s, "Terminal", e) }
         if t.pane.dirty { t.pane.dirty = false; changed = true }
+        asks = t.pane.overlay is .SafePaste(_)
         ended = !t.is_running() && (t.status == .Exited { code: 0u32 } || !s.terminal_open)
     }
     serve_pane(mut s, move out)
+    if asks != s.terminal_asks { s.terminal_asks = asks; s.refocus = true; changed = true }
     // A clean `exit` closes the panel; after a failure the screen stays until the panel is closed.
     if ended {
         close_terminals(std.mem.take(mut term))
@@ -96,8 +100,21 @@ fn serve_pane(mut s: App, move actions: Vec<ui.terminal.PaneAction>) {
     }
 }
 
-/// Does what `update` asked for. Returns true when that changed something on screen.
+/// Does what `update` asked for, then applies editor input that waited for a paste, in order. Returns
+/// true when that changed something on screen.
 fn serve_requests(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let any = serve_queue(mut r, mut s, mut term)
+    for msg in move std.mem.take(mut s.deferred) {
+        editor_input(mut s, msg)
+        // One of them can be another paste.
+        let _ = serve_queue(mut r, mut s, mut term)
+        any = true
+    }
+    if any { s.settle() }
+    any
+}
+
+fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
     let any = s.requests.len() > 0u64
     let out: Vec<ui.terminal.PaneAction> = []
     for q in move std.mem.take(mut s.requests) {
@@ -131,6 +148,34 @@ fn feed(mut s: App, mut term: Vec<ide_terminal.Session>, move input: ui.terminal
     }
 }
 
+/// Where the caret is in the window, for the input method's own windows.
+fn ime_cursor(s: App, term: Vec<ide_terminal.Session>) -> ui.ImeCursor {
+    if s.focus == .Editor {
+        let d = s.docs[s.active]
+        let cell = ide_editor.cell_at(d.buffer.line(d.caret.line), d.caret.col, TAB_SIZE)
+        let x = ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32()
+        let y = TAB_BAR_H + ide_editor.row_y(d.vp, d.caret.line, s.metrics).to_f32()
+        return ui.ImeCursor.at(ui.Rect.new(x, y, 2.0, s.metrics.line_height.to_f32()), 0u32, 0u32)
+    }
+    for t in term {
+        if t.pane.snap.cursor is .Visible { row, col, .. } {
+            let m = s.cells
+            let top = TAB_BAR_H + s.editor_height() + PANEL_HEAD_H
+            return ui.ImeCursor.at(ui.Rect.new(m.pad_x + col.to_f32() * m.cell_w, top + m.pad_y + row.to_f32() * m.cell_h, m.cell_w, m.cell_h), 0u32, 0u32)
+        }
+    }
+    ui.ImeCursor.inactive()
+}
+
+/// Tells the input method where the caret is. The window switches it off when the focus moves, so it
+/// is told again for two turns after any input.
+fn place_ime(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, term: Vec<ide_terminal.Session>) needs { ui.WindowHost } {
+    if s.ime_refresh == 0u8 { return }
+    s.ime_refresh -= 1u8
+    let at = ime_cursor(s, term)
+    let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_ime_cursor(at) }
+}
+
 /// One turn of the app: catch up on work, draw, then wait up to `wait_ms` for input and handle it.
 /// Returns false once the window is closed.
 fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>, wait_ms: u64) -> bool
@@ -150,7 +195,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_te
         redraw = true
         r.wake_now()
     }
-    if redraw { r.invalidate(ui.app.MAIN) }
+    if redraw { s.ime_refresh = 2u8; r.invalidate(ui.app.MAIN) }
     r.set_idle_wait_ms(if term.len() > 0u64 { std.num.min<u64>(wait_ms, TERMINAL_WAIT_MS) } else { wait_ms })
     let open = r.next(
         mut s,
@@ -158,8 +203,14 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_te
         |_id, s, mut v| draw(s, mut v, |mut v| { if term.len() > 0u64 { ui.terminal.view_pane(term[0].pane, mut v) } }),
         |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds),
     )
-    if open && had_focus != s.focus && s.focus == .Editor {
-        let _ = r.send(mut s, ui.app.MAIN, .FocusPane { pane: .Editor }, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
+    if open {
+        // The terminal only accepts an answer to its paste warning once the warning was on screen.
+        for t in mut term { t.pane.mark_presented() }
+        place_ime(mut r, mut s, term)
+    }
+    if open && (s.refocus || (had_focus != s.focus && s.focus == .Editor)) {
+        s.refocus = false
+        let _ = r.send(mut s, ui.app.MAIN, .FocusPane { pane: s.focus }, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
     }
     open
 }

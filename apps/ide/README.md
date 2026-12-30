@@ -12,11 +12,13 @@ settings, and painted text is not exposed to screen readers.
 
 ## Measuring typing
 
-    bloody-code.exe --measure-typing [SCREENSHOT.png]
+    bloody-code.exe --measure-typing [SCREENSHOT.png] | Out-Host
+
+The pipe matters in PowerShell: the app has no console of its own, so without it nothing is printed.
 
 This opens a window, types 250 characters at 25 per second into 10k, 100k and 1M line files, and
-prints the time from the key entering the event queue to the GPU finishing the frame. It checks that
-no character was lost or reordered and exits 1 when over budget. The time does not include the
+prints the time from when each key was due in the event queue to the GPU finishing the frame (on Linux,
+to handing the frame over). It checks that every frame was drawn and no character was lost or reordered and exits 1 when over budget. The time does not include the
 keyboard, the operating system's input handling or the display. Leave the window alone while it runs.
 
 ## Files

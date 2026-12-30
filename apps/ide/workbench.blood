@@ -7,6 +7,8 @@ enum Msg {
     SelectTab { index: u64 }
     EditorKey { key: ui.KeyIn, mods: ui.Mods }
     EditorText { text: str }
+    /// Text the input method is still composing; empty when it is done.
+    EditorComposing { text: str }
     EditorDown { x: f32, y: f32, clicks: u32, extend: bool }
     EditorDrag { x: f32, y: f32 }
     EditorUp
@@ -30,10 +32,20 @@ struct App {
     focus: Pane = .Editor
     terminal_open: bool = false
     terminal_name: str = ""
+    /// The terminal is asking whether to paste several lines. Its card blocks input to what it covers.
+    terminal_asks: bool = false
     /// The left button went down in the editor and is still held.
     dragging: bool = false
+    /// The keyboard must move to `focus_id` after the next frame.
+    refocus: bool = false
     status: str = ""
     requests: Vec<Request> = []
+    /// Editor input that arrived after a paste the clipboard has not answered yet.
+    deferred: Vec<Msg> = []
+    /// Part of a line the wheel has turned but not scrolled yet.
+    wheel_rest: f32 = 0.0
+    /// Turns left in which the input method must be told the caret position again.
+    ime_refresh: u8 = 0
     width: f32 = 0.0
     height: f32 = 0.0
     /// Backing scale the cell sizes below were measured at; 0 before the first measurement.
@@ -50,6 +62,7 @@ const PANEL_H: f32 = 260.0
 
 const EDITOR_KEY: str = "editor"
 const TERMINAL_KEY: str = "terminal"
+const ANSWER_KEY: str = "answer"
 
 fn pane_id(pane: Pane) -> ui.Id {
     match pane {
@@ -61,6 +74,12 @@ fn pane_id(pane: Pane) -> ui.Id {
 fn App.new(move docs: Vec<Document>) -> App {
     if docs.len() == 0u64 { docs.push(Document.new("", "")) }
     App { docs: move docs }
+}
+
+/// The node that takes the keyboard for the focused pane.
+fn App.focus_id(s: App) -> ui.Id {
+    let id = pane_id(s.focus)
+    if s.focus == .Terminal && s.terminal_asks { id.child(ANSWER_KEY) } else { id }
 }
 
 fn App.editor_height(s: App) -> f32 {
@@ -107,6 +126,15 @@ fn App.position_at(s: App, x: f32, y: f32) -> ide_text.Position {
     pos(line, ide_editor.column_at_x(d.vp, s.gutter(), x.to_f64(), s.metrics, d.buffer.line(line), TAB_SIZE))
 }
 
+/// Like `position_at`, but above the first visible line it gives the line before it, so dragging there
+/// scrolls up.
+fn App.drag_position(s: App, x: f32, y: f32) -> ide_text.Position {
+    let first = s.docs[s.active].vp.first_line
+    if y >= 0.0 || first == 0u64 { return s.position_at(x, y) }
+    let d = s.docs[s.active]
+    pos(first - 1u64, ide_editor.column_at_x(d.vp, s.gutter(), x.to_f64(), s.metrics, d.buffer.line(first - 1u64), TAB_SIZE))
+}
+
 /// Whether the editor handles this key. The rest go on to window shortcuts.
 fn editor_takes(key: ui.KeyIn, mods: ui.Mods) -> bool {
     if mods.opt || mods.ctrl { return false }
@@ -128,7 +156,9 @@ fn editor_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     let at = s.docs[i].caret
     match key {
         .Enter => s.docs[i].replace_selection("\n")
-        .Tab => s.docs[i].replace_selection("    ")
+        .Tab => {
+            if mods.shift || at.line != s.docs[i].anchor.line { s.docs[i].indent(mods.shift) } else { s.docs[i].replace_selection("    ") }
+        }
         .Space => s.docs[i].replace_selection(" ")
         .Backspace => { let to = s.docs[i].step_left(); s.docs[i].erase(to) }
         .Delete => { let to = s.docs[i].step_right(); s.docs[i].erase(to) }
@@ -175,43 +205,66 @@ fn editor_chord(mut s: App, ch: u32, shift: bool) {
 
 fn App.type_text(mut s: App, text: str) {
     let i = s.active
+    s.docs[i].decorations.preedit = ""
     s.docs[i].replace_selection(text)
     s.docs[i].colored = false
     s.reveal_caret()
 }
 
-/// Lines one notch of a mouse wheel scrolls.
-const WHEEL_LINES: f32 = 3.0
+/// Points a mouse wheel sends for one line. One notch is three lines: 40 points on macOS, and 24
+/// elsewhere, where Windows also applies the user's own lines-per-notch setting.
+fn wheel_points() -> f32 { if std.os.target() is .MacOs { 40.0 / 3.0 } else { 8.0 } }
+
+/// Whole lines a wheel event scrolls, down the page when positive. Keeps the remainder for the next.
+fn App.wheel_lines(mut s: App, dy: f32, precise: bool, line_h: f32) -> i64 {
+    if dy * s.wheel_rest < 0.0 { s.wheel_rest = 0.0 }
+    let total = s.wheel_rest + dy / (if precise { line_h } else { wheel_points() })
+    let whole = total.to_i64()
+    s.wheel_rest = total - whole.to_f32()
+    whole
+}
 
 fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
     let i = s.active
-    let lines = if precise { dy / s.metrics.line_height.to_f32() } else { dy * WHEEL_LINES }
-    // Small trackpad steps still have to move something.
-    let whole = if lines > 0.0 { std.f32.max(lines, 1.0).to_i64() } else if lines < 0.0 { std.f32.min(lines, -1.0).to_i64() } else { 0i64 }
+    let whole = s.wheel_lines(dy, precise, s.metrics.line_height.to_f32())
     let rows = s.docs[i].vp.rows
     let top = ide_editor.max_first_line(s.docs[i].buffer.line_count(), rows)
     let want = s.docs[i].vp.first_line.to_i64() + whole
     s.docs[i].vp.first_line = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), top) }
-    let step = if precise { dx.to_f64() } else { dx.to_f64() * s.metrics.char_width * 3.0 }
+    let step = if precise { dx.to_f64() } else { (dx / wheel_points()).to_f64() * s.metrics.char_width }
     s.docs[i].vp.scroll_x = std.f64.max(s.docs[i].vp.scroll_x + step, 0.0)
 }
 
 /// Handles one message, and leaves the document ready to draw: the window may draw right after this.
 fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    handle(mut s, move msg, mut cmds)
+    if (s.deferred.len() > 0u64 || s.pasting()) && is_editor_input(msg) { s.deferred.push(move msg) } else { handle(mut s, move msg, mut cmds) }
+    s.ime_refresh = 2u8
+    s.settle()
+}
+
+/// Leaves the active document ready to draw.
+fn App.settle(mut s: App) {
     let i = s.active
+    let top = ide_editor.max_first_line(s.docs[i].buffer.line_count(), s.docs[i].vp.rows)
+    // Clicks are placed from `first_line`, so it must be the line that is really drawn at the top.
+    s.docs[i].vp.first_line = std.num.min<u64>(s.docs[i].vp.first_line, top)
     s.docs[i].prepare()
 }
 
-fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    match move msg {
-        .SelectTab { index } => {
-            if index < s.docs.len() { s.active = index }
-            s.relayout()
-            cmds.focus(pane_id(.Editor))
-        }
+fn App.pasting(s: App) -> bool {
+    for q in s.requests { if q is .Paste { pane } { if pane == .Editor { return true } } }
+    false
+}
+
+fn is_editor_input(msg: Msg) -> bool {
+    msg is .EditorKey { .. } || msg is .EditorText { .. } || msg is .EditorDown { .. } || msg is .EditorDrag { .. } || msg is .EditorUp || msg is .EditorComposing { .. }
+}
+
+fn editor_input(mut s: App, msg: Msg) {
+    match msg {
         .EditorKey { key, mods } => editor_key(mut s, key, mods)
         .EditorText { text } => s.type_text(text)
+        .EditorComposing { text } => { let i = s.active; s.docs[i].decorations.preedit = text.clone() }
         .EditorDown { x, y, clicks, extend } => {
             let at = s.position_at(x, y)
             let i = s.active
@@ -226,29 +279,43 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .EditorUp => { s.dragging = false }
         .EditorDrag { x, y } => {
-            let at = s.position_at(x, y)
+            let at = s.drag_position(x, y)
             let i = s.active
             s.docs[i].move_to(at, true)
+        }
+        _ => {}
+    }
+}
+
+fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if is_editor_input(msg) { editor_input(mut s, msg); return }
+    match move msg {
+        .SelectTab { index } => {
+            if index < s.docs.len() { s.active = index }
+            s.relayout()
+            cmds.focus(pane_id(.Editor))
         }
         .EditorWheel { dx, dy, precise } => scroll_editor(mut s, dx, dy, precise)
         .TerminalEvent { event } => {
             if event.kind is .Focus { s.focus = .Terminal }
             if wants_paste(event) {
                 s.requests.push(.Paste { pane: .Terminal })
-            } else if terminal_input(event, s.cells, s.terminal_size()) is .Some(input) {
-                s.requests.push(.ToTerminal { input })
+                return
             }
+            let lines = if event.kind is .Wheel { dy, precise, .. } { s.wheel_lines(dy, precise, s.cells.cell_h) } else { 0i64 }
+            if terminal_input(event, s.cells, s.terminal_size(), lines) is .Some(input) { s.requests.push(.ToTerminal { input }) }
         }
         .ToggleTerminal => {
             s.terminal_open = !s.terminal_open
             s.relayout()
             s.focus = if s.terminal_open { .Terminal } else { .Editor }
-            cmds.focus(pane_id(s.focus))
+            cmds.focus(s.focus_id())
         }
         .FocusPane { pane } => {
             s.focus = pane
-            cmds.focus(pane_id(pane))
+            cmds.focus(s.focus_id())
         }
+        _ => {}
     }
 }
 
