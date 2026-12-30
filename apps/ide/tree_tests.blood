@@ -8,7 +8,7 @@ fn Bench.read_tree(mut b: Bench) needs { std.sys.Fs } {
     b.frame()
 }
 
-fn Bench.look_again(mut b: Bench) needs { std.sys.Fs } { b.s.tree.look_again(); b.read_tree() }
+fn Bench.look_again(mut b: Bench) needs { std.sys.Fs } { b.s.tree.look_again(false); b.read_tree() }
 
 fn names(s: App) -> str {
     let out = ""
@@ -24,8 +24,14 @@ fn Bench.tree_click(mut b: Bench, row: u64, clicks: u64) needs { std.sys.Fs, ide
         b.w.input_with(mut b.s, .Down { x: 100.0, y }, no_terminal, on)
         b.w.input_with(mut b.s, .Up { x: 100.0, y }, no_terminal, on)
     }
-    b.serve()
+    b.serve_all()
     b.read_tree()
+}
+
+/// Serves requests, and then the input that waited for them, as the app loop does.
+fn Bench.serve_all(mut b: Bench) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    b.serve()
+    for msg in move std.mem.take(mut b.s.deferred) { editor_input(mut b.s, msg); b.serve() }
 }
 
 fn project() needs { std.sys.Fs } {
@@ -167,5 +173,95 @@ test "a long folder draws and scrolls only what fits" {
         assert b.s.tree.selected == "/big/f299" && b.s.tree.first == 300u64 - b.s.tree_rows()
         b.s.tree_wheel(-240.0, false)
         assert b.s.tree.first < 300u64 - b.s.tree_rows()
+    }
+}
+
+test "a file that does not open leaves the keyboard in the tree" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/w") ?? ()
+        put("/w/a", "hello")
+        put("/w/b", "\0binary")
+        put("/w/c", "x".repeat(LARGE_FILE + 1u64))
+        let b = opened(["/w", "/w/a"])
+        b.read_tree()
+        b.tree_click(1u64, 2u64)
+        assert b.s.status.contains("binary") && b.s.focus == .Tree && b.s.docs.len() == 1u64
+        b.tree_click(2u64, 1u64)
+        assert b.s.status.contains("20 MB") && b.s.docs.len() == 1u64
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert b.s.docs.len() == 2u64 && b.s.focus == .Editor && b.s.status == ""
+        std.sys.Fs.remove("/w/a") ?? ()
+        b.s.open_from_tree("/w/gone", true)
+        assert b.s.status.contains("Could not open /w/gone") && b.s.docs.len() == 2u64
+    }
+}
+
+test "a double click opens the row that was clicked, also at the bottom and on a folder" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/w/dir") ?? ()
+        for i in 0u64..40u64 { put("/w/f${i}", "") }
+        let b = opened(["/w"])
+        b.read_tree()
+        let last = b.s.tree_rows()
+        let name = b.s.tree.rows[last].path.clone()
+        b.tree_click(last, 2u64)
+        assert b.s.docs[b.s.active].path == name && !b.s.docs[b.s.active].preview
+        b.s.tree.first = 0u64
+        b.tree_click(0u64, 2u64)
+        assert b.s.tree.rows[0].open
+    }
+}
+
+test "keys that follow a click in the tree wait for the file" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w", "/w/file2.txt"])
+        b.read_tree()
+        let y = TAB_BAR_H + 2.5 * TREE_ROW_H
+        b.w.input_with(mut b.s, .Move { x: 100.0, y }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x: 100.0, y }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x: 100.0, y }, no_terminal, on)
+        b.click_editor()
+        b.key(.Enter, ui.Mods {})
+        assert b.text() == "text of file2.txt"
+        b.serve_all()
+        assert b.text() == "te\nxt of File1.txt" && !b.s.docs[1].preview && b.s.docs[0].buffer.text() == "text of file2.txt"
+    }
+}
+
+test "the tree knows when it has the keyboard, and keys do nothing to a hidden row" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        b.read_tree()
+        b.w.input_with(mut b.s, .Focus { id: pane_id(.Tree) }, no_terminal, on)
+        assert b.s.focus == .Tree
+        b.w.input_with(mut b.s, .Focus { id: pane_id(.Editor) }, no_terminal, on)
+        assert b.s.focus == .Editor
+        b.s.tree.selected = "/w/src/main.blood"
+        b.w.input_with(mut b.s, .Focus { id: pane_id(.Tree) }, no_terminal, on)
+        b.key(.Enter, ui.Mods {})
+        assert !b.s.tree.rows[0].open && b.s.tree.selected == "/w/Docs"
+    }
+}
+
+test "Refresh reads folders whose time of change stays the same, and a lost root is reported once" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        b.read_tree()
+        b.look_again()
+        put("/w/zz", "")
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .RefreshTree, mut cmds)
+        b.read_tree()
+        assert names(b.s).ends_with("zz ")
+        std.sys.Fs.remove_tree("/w") ?? ()
+        b.look_again()
+        assert b.s.status.contains("Could not read /w")
+        b.s.status = "other"
+        b.look_again()
+        assert b.s.status == "other"
     }
 }

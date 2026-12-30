@@ -4,6 +4,10 @@ namespace ide
 // a large or a remote one can take long. The thread sends back what it found and `App` shows it.
 
 const LOOK_EVERY_NS: u64 = 2_000_000_000u64
+/// Every so many looks a folder is read even if its time of change is the same: some drives do not keep it.
+const FULL_LOOK_EVERY: u64 = 15u64
+/// A single click does not open a file larger than this, because reading it takes a while.
+const LARGE_FILE: u64 = 20_000_000u64
 /// What VS Code hides by default.
 const HIDDEN: Vec<str> = [".git", ".svn", ".hg", ".DS_Store", "Thumbs.db"]
 
@@ -24,6 +28,8 @@ struct Folder {
     /// `modified` was the same twice, so the entries belong to it. A file made within one tick of the
     /// clock would be missed otherwise.
     settled: bool = false
+    /// The user knows that it cannot be read.
+    told: bool = false
 }
 
 /// One line of the tree on screen.
@@ -49,6 +55,7 @@ struct Tree {
     asks: Vec<Look> = []
     waiting: u64 = 0
     next_look: u64 = 0
+    looks: u64 = 0
 }
 
 /// Asks to read a folder unless it still has the `known` time of change.
@@ -146,7 +153,8 @@ fn join_path(folder: str, name: str) -> str {
 }
 
 fn Tree.show(mut t: Tree, root: str) {
-    t = Tree { root: root.clone() }
+    // Answers about the folder before are still to come.
+    t = Tree { root: root.clone(), waiting: t.waiting }
     t.unfold(root)
 }
 
@@ -183,9 +191,10 @@ fn Tree.collapse(mut t: Tree) {
     t.build()
 }
 
-/// Every open folder that can be seen is read again when it changed.
-fn Tree.look_again(mut t: Tree) {
+/// Every open folder that can be seen is read again when it changed, or in any case with `all`.
+fn Tree.look_again(mut t: Tree, all: bool) {
     if t.root.len() == 0u64 { return }
+    if all { for i in 0u64..t.folders.len() { t.folders[i].settled = false } }
     let root = t.root.clone()
     t.ask(root)
     let paths: Vec<str> = []
@@ -200,6 +209,7 @@ fn Tree.hear(mut t: Tree, move seen: Seen) -> bool {
     if t.places.lookup(path) is .Some(i) {
         t.folders[i].settled = modified is .Some(_) && t.folders[i].modified == modified
         t.folders[i].modified = modified
+        t.folders[i].told = false
         if move entries is .Some(list) {
             changed = !t.folders[i].known || t.folders[i].entries != list
             t.folders[i].known = true
@@ -264,15 +274,18 @@ fn App.tree_key(mut s: App, key: ui.KeyIn) {
     let n = s.tree.rows.len()
     if n == 0u64 { return }
     let page = std.num.max<u64>(s.tree_rows(), 1u64)
-    let found = s.tree.row_of(s.tree.selected)
-    let i = found ?? 0u64
+    if key is .Home { s.tree.select(0u64, page); return }
+    if key is .End { s.tree.select(n - 1u64, page); return }
+    let .Some(i) = s.tree.row_of(s.tree.selected) else {
+        // The selected row is gone, so the key only selects one that is on screen.
+        s.tree.select(std.num.min<u64>(s.tree.first, n - 1u64), page)
+        return
+    }
     let last = n - 1u64
     let to = i
     match key {
         .Up => { if i > 0u64 { to = i - 1u64 } }
-        .Down => { if found is .Some(_) && i < last { to = i + 1u64 } }
-        .Home => { to = 0u64 }
-        .End => { to = last }
+        .Down => { if i < last { to = i + 1u64 } }
         .PageUp => { to = if i > page { i - page } else { 0u64 } }
         .PageDown => { to = std.num.min<u64>(i + page, last) }
         .Right => {
@@ -284,6 +297,7 @@ fn App.tree_key(mut s: App, key: ui.KeyIn) {
         _ => {}
     }
     s.tree.select(to, page)
+    s.tree.clamp(page)
 }
 
 /// Opens or closes a folder, or opens a file. `keep` is as in `Request.OpenFromTree`.
@@ -295,11 +309,16 @@ fn App.use_row(mut s: App, i: u64, keep: bool) {
 
 fn App.tree_down(mut s: App, y: f32, clicks: u32) {
     s.focus = .Tree
+    if clicks >= 2u32 {
+        // The first click may have moved the rows, and it has already opened or closed a folder.
+        if s.tree.row_of(s.tree.selected) is .Some(i) && !s.tree.rows[i].folder { s.use_row(i, true) }
+        return
+    }
     let i = s.tree.first + (std.f32.max(y, 0.0) / TREE_ROW_H).to_u64()
     if i >= s.tree.rows.len() { return }
     s.tree.select(i, s.tree_rows())
-    // The second click on a folder would close it again, so it counts like any other.
-    s.use_row(i, clicks >= 2u32)
+    s.use_row(i, false)
+    s.tree.clamp(s.tree_rows())
 }
 
 fn App.tree_wheel(mut s: App, dy: f32, precise: bool) {
@@ -325,22 +344,36 @@ fn App.choose_folder(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
 /// Opens a file from the tree. A preview takes the place of the one before it, and leaves the keyboard in the tree.
 fn App.open_from_tree(mut s: App, path: str, keep: bool) needs { std.sys.Fs } {
     let from = s.focus
-    if s.tab_of(path) is .Some(i) { s.select_tab(i); if keep { s.docs[i].preview = false } } else {
+    let shown = false
+    s.status = ""
+    if s.tab_of(path) is .Some(i) {
+        s.select_tab(i)
+        if keep { s.docs[i].preview = false }
+        shown = true
+    } else {
         try {
+            let .Some(file) = look_up(path)?.1 else { fail std.sys.IoError { kind: .NotFound, path: path.clone() } }
+            if !keep && file.len > LARGE_FILE {
+                s.status = "${file_name(path)} is ${file.len / 1_000_000u64} MB. Double-click it or press Enter to open it."
+                return
+            }
             let d = open_document(path)?
             d.preview = !keep
             s.show_from_tree(move d)
+            shown = true
         } catch {
             std.sys.IoError { kind, .. } => { s.status = "Could not open ${path}: ${kind.message()}" }
             std.Malformed { .. } => { s.status = "Could not open ${path}: it is binary, or not UTF-8 text" }
         }
     }
-    s.focus = if keep { .Editor } else { from }
+    // Keys must not reach another file when this one did not open.
+    s.focus = if keep && shown { .Editor } else { from }
     s.refocus = true
 }
 
 fn App.show_from_tree(mut s: App, move d: Document) {
     for i in 0u64..s.docs.len() {
+        if s.docs[i].buffer.is_modified() { s.docs[i].preview = false }
         if s.docs[i].preview && !s.docs[i].holds_unsaved() {
             s.drop_backup(i)
             s.next_id += 1u64
@@ -366,7 +399,8 @@ fn App.swap_folders(mut s: App, asks: std.sync.Channel<Look>, answers: std.sync.
         }
     }
     if s.tree.waiting == 0u64 && s.tree.asks.len() == 0u64 && now() >= s.tree.next_look {
-        if s.sidebar_open { s.tree.look_again() }
+        s.tree.looks += 1u64
+        if s.sidebar_open { s.tree.look_again(s.tree.looks % FULL_LOOK_EVERY == 0u64) }
         s.tree.next_look = now() + LOOK_EVERY_NS
     }
     for ask in move std.mem.take(mut s.tree.asks) {
@@ -376,11 +410,13 @@ fn App.swap_folders(mut s: App, asks: std.sync.Channel<Look>, answers: std.sync.
     changed
 }
 
-/// Takes one answer. A folder that cannot be read is reported only when the user has just opened it.
+/// Takes one answer. A folder that cannot be read is reported once.
 fn App.hear(mut s: App, move seen: Seen) -> bool {
     if seen.problem.len() > 0u64 {
-        let new = if s.tree.places.lookup(seen.path) is .Some(i) { !s.tree.folders[i].known } else { false }
-        if !new { return false }
+        let .Some(i) = s.tree.places.lookup(seen.path) else { return false }
+        // A folder that was deleted disappears from its parent.
+        if s.tree.folders[i].told || (s.tree.folders[i].known && seen.path != s.tree.root) { return false }
+        s.tree.folders[i].told = true
         s.status = "Could not read ${seen.path}: ${seen.problem}"
         if seen.path != s.tree.root { s.tree.close_folder(seen.path) }
         return true

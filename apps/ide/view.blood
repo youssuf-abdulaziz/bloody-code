@@ -7,6 +7,7 @@ fn editor_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
         .Key { key, .. } => if editor_takes(key, e.mods) { .Send(.EditorKey { key, mods: e.mods }) } else { .Pass }
         .Text { text } => .Send(.EditorText { text: text.clone() })
         .Composing { text, .. } => .Send(.EditorComposing { text: text.clone() })
+        .Focus => .Send(.TookFocus { pane: .Editor })
         .Blur => .Send(.EditorBlur)
         .Down { button, clicks } => {
             if button is .Left { .Send(.EditorDown { x: e.x, y: e.y, clicks, extend: e.mods.shift }) } else { .Take }
@@ -57,6 +58,7 @@ fn tree_reply(s: App, e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Key { key, .. } => if tree_takes(key, e.mods) { .Send(.TreeKey { key }) } else { .Pass }
         .Down { button, clicks } => if button is .Left { .Send(.TreeDown { y: e.y, clicks }) } else { .Take }
+        .Focus => .Send(.TookFocus { pane: .Tree })
         .Wheel { dy, precise, .. } => .Send(.TreeWheel { dy, precise })
         _ => .Pass
     }
@@ -71,6 +73,7 @@ fn draw_sidebar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TAB_BAR_H }, align: .Center, gap: 2.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
             v.text_box("title", if open { s.tree.name() } else { "EXPLORER" }, .Fill, .Hug, title)
             if open {
+                v.button_styled("open", "Open", button, .OpenFolder)
                 v.button_styled("refresh", "Refresh", button, .RefreshTree)
                 v.button_styled("collapse", "Collapse", button, .CollapseTree)
             }

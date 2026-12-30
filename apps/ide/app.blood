@@ -44,11 +44,12 @@ fn measure_cells(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: V
 fn terminal_failed(mut s: App, what: str, e: std.sys.IoError) { s.status = "${what}: ${e}" }
 
 /// Starts, feeds and ends the terminal. Returns true when it has something new to show.
-fn run_terminal(mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env } {
+fn run_terminal(mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, std.sys.Fs, pty.PtySys, std.os.Libc, std.sys.Env } {
     let changed = false
     if s.terminal_open && term.len() == 0u64 {
         let shells = ide_terminal.shell_candidates(ide_terminal.Platform.current(), "", std.sys.Env.var("SHELL"))
-        let started: Result<ide_terminal.Session, std.sys.IoError> = try { ide_terminal.Session.start(shells.view_of(), s.tree.root, s.terminal_size(), ide_theme.Theme.dark())? }
+        let folder = if is_folder(s.tree.root) { s.tree.root.clone() } else { "" }
+        let started: Result<ide_terminal.Session, std.sys.IoError> = try { ide_terminal.Session.start(shells.view_of(), folder, s.terminal_size(), ide_theme.Theme.dark())? }
         match move started {
             .Ok(t) => {
                 t.pane.set_metrics(s.cells, FONT_PT)

@@ -45,6 +45,8 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
             b.forget_old(s)
             for job in move std.mem.take(mut s.jobs) { let _ = jobs.send(move job) }
             jobs.close()
+            // Nobody needs the folders that were not read yet.
+            while asks.try_recv() is .Ok(_) {}
             asks.close()
             writer.join_ok()
             reader.join_ok()
