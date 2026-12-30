@@ -1,0 +1,6 @@
+Package {
+    name: "s4_ext_host"
+    version: "0.0.1"
+    entry: "s4_ext_host.main"
+    deps: []
+}

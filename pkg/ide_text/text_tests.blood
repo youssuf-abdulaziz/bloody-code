@@ -1,0 +1,135 @@
+﻿namespace ide_text
+
+test "round-trips empty, newline-terminated, CRLF and unicode text" {
+    let cases = ["", "a", "a\n", "\n", "a\nb", "a\r\nb\r\n", "hÃ©llo\nä¸–ç•Œ\n", "x\n\n\ny"]
+    for text in cases {
+        let b = TextBuffer.from_text(text)
+        assert b.text() == text
+        assert b.line_count() >= 1
+        let st = b.stats()
+        assert st.bytes == text.len()
+    }
+    let b = TextBuffer.from_text("a\nb\n")
+    assert b.line_count() == 3
+    assert b.line(0) == "a"
+    assert b.line(1) == "b"
+    assert b.line(2) == ""
+    assert b.byte_len() == 4
+}
+
+test "insert on one line shifts the tail and records undo" {
+    let b = TextBuffer.from_text("hello world")
+    assert b.insert(0, 5, ",")
+    assert b.text() == "hello, world"
+    assert b.line_count() == 1
+    assert b.undo()
+    assert b.text() == "hello world"
+    assert b.redo()
+    assert b.text() == "hello, world"
+    assert !b.redo()
+    assert b.revision() == 3
+}
+
+test "insert newlines splits lines and undo joins them" {
+    let b = TextBuffer.from_text("pub fn main() {}")
+    assert b.insert(0, 12, "{\n    let x = 1;\n}")
+    assert b.text() == "pub fn main({\n    let x = 1;\n}) {}"
+    assert b.line_count() == 3
+    assert b.undo()
+    assert b.text() == "pub fn main() {}"
+    assert b.redo()
+    assert b.text() == "pub fn main({\n    let x = 1;\n}) {}"
+}
+
+test "delete within and across lines" {
+    let b = TextBuffer.from_text("alpha\nbeta\ngamma")
+    assert b.delete(0, 2, 6)
+    assert b.text() == "alta\ngamma"
+    assert b.undo()
+    assert b.text() == "alpha\nbeta\ngamma"
+    assert b.delete(0, 5, 6)
+    assert b.text() == "alphagamma"
+    assert b.undo()
+    assert b.text() == "alpha\nbeta\ngamma"
+    assert !b.delete(0, 0, 100)
+    assert b.text() == "alpha\nbeta\ngamma"
+}
+
+test "offsets and positions agree at lines, newlines and ends" {
+    let b = TextBuffer.from_text("ab\ncd\n")
+    assert b.offset_of(0, 0) == 0
+    assert b.offset_of(0, 2) == 2
+    assert b.offset_of(1, 0) == 3
+    assert b.offset_of(1, 2) == 5
+    assert b.offset_of(2, 0) == 6
+    assert b.offset_of(9, 0) == 6
+    assert b.position_of(0) == Position { line: 0, col: 0 }
+    assert b.position_of(2) == Position { line: 0, col: 2 }
+    assert b.position_of(3) == Position { line: 1, col: 0 }
+    assert b.position_of(6) == Position { line: 2, col: 0 }
+    assert b.position_of(99) == Position { line: 2, col: 0 }
+    assert b.insert(1, 0, "XY")
+    assert b.byte_len() == 8
+    assert b.position_of(3) == Position { line: 1, col: 0 }
+    assert b.position_of(5) == Position { line: 1, col: 2 }
+    assert b.offset_of(2, 0) == 8
+    assert b.undo()
+}
+
+test "find stays line-local for single-line needles and finds multi-line needles" {
+    let b = TextBuffer.from_text("one two\none\nthree one")
+    assert b.find("one", 1) == .Some(8)
+    assert b.find("three", 0) == .Some(12)
+    assert b.find("nope", 0) == .None
+    assert b.find("two\none", 0) == .Some(4)
+    assert b.find("", 0) == .None
+    assert b.find("one", 999) == .None
+}
+
+test "replace_all updates every match and can be undone" {
+    let b = TextBuffer.from_text("foo bar foo\nfoo")
+    let n = b.replace_all("foo", "quux")
+    assert n == 3
+    assert b.text() == "quux bar quux\nquux"
+    assert b.undo()
+    assert b.text() == "quux bar quux\nfoo"
+    assert b.undo()
+    assert b.text() == "quux bar foo\nfoo"
+    assert b.undo()
+    assert b.text() == "foo bar foo\nfoo"
+}
+
+test "rejects out-of-range positions without changing text" {
+    let b = TextBuffer.from_text("abc")
+    assert !b.insert(1, 0, "x")
+    assert !b.insert(0, 4, "x")
+    assert !b.delete(0, 2, 2)
+    assert !b.undo()
+    assert !b.redo()
+    assert b.text() == "abc"
+    assert b.revision() == 0
+}
+
+test "a deterministic edit sequence matches a naive reference string" {
+    let b = TextBuffer.from_text("line0\nline1\nline2\n")
+    let ref: str = "line0\nline1\nline2\n"
+    // Insert "ab\ncd" at offset 2.
+    assert b.insert(0, 2, "ab\ncd")
+    ref = "liab\ncdne0\nline1\nline2\n"
+    assert b.text() == ref
+    // Delete the newline and "cd" at line 0 col 4: removes "\ncd".
+    assert b.delete(0, 4, 3)
+    ref = "liabne0\nline1\nline2\n"
+    assert b.text() == ref
+    // Append at the end (final empty line).
+    let last = b.line_count() - 1
+    assert b.insert(last, 0, "tail\n")
+    ref = "liabne0\nline1\nline2\ntail\n"
+    assert b.text() == ref
+    assert b.line_count() == 5
+    assert b.undo()
+    assert b.text() == "liabne0\nline1\nline2\n"
+    assert b.undo()
+    assert b.text() == "liab\ncdne0\nline1\nline2\n"
+}
+

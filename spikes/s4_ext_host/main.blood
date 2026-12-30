@@ -1,0 +1,88 @@
+namespace s4_ext_host
+
+// Phase 0 spike S4 (throwaway): Blood mock command registry driving a Node sidecar that loads a
+// real trivial VS Code extension. No production bridge code; only a feasibility probe.
+
+fn say(s: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out(s) ?? ()
+    let _ = std.sys.Stdio.write_out("\n") ?? ()
+}
+
+// Reads until `needle` appears in the accumulated sidecar stdout or the budget elapses.
+// Never fails: I/O timeouts are treated as "nothing yet" so the linear child stays owned here.
+fn read_until(mut child: std.sys.IoChild, mut rx: std.bytes.Bytes, needle: str, budget_ms: u64) -> bool {
+    let deadline = std.perf.now_ns() + budget_ms * 1_000_000u64
+    loop {
+        let text = std.text.from_utf8_lossy(rx.view_of())
+        if text.contains(needle) { return true }
+        let now = std.perf.now_ns()
+        if now >= deadline { return false }
+        let left_ms = (deadline - now) / 1_000_000u64
+        let wait_ms = if left_ms > 200u64 { 200u64 } else { left_ms }
+        let _ = try {
+            child.read_stdout_within(mut rx, wait_ms * 1_000_000u64)?
+        } catch {
+            std.sys.IoError { .. } => 0u64,
+        }
+    }
+}
+
+fn send_line(mut child: std.sys.IoChild, line: str) -> bool {
+    try {
+        child.write_all(std.bytes.of_str("${line}\n"))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        say("== S4 extension boundary probe (throwaway, not production code) ==")
+        let cmd = std.sys.command("node")
+        std.sys.arg(mut cmd, r#"spikes\s4_ext_host\sidecar.mjs"#)
+        std.sys.arg(mut cmd, r#"spikes\s4_ext_host\ext"#)
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let rx = std.bytes.Bytes.with_capacity(65536u64)
+
+        let ready = read_until(mut child, mut rx, "\"type\":\"ready\"", 5000u64)
+        let ready_text = std.text.from_utf8_lossy(rx.view_of())
+        let has_cmd = ready_text.contains("bloodIdeProbe.greet")
+        say("SIDECAR ready=${ready} registered_real_command=${has_cmd}")
+
+        // 1. Discover the command from the sidecar's ready frame, then invoke it through the
+        //    mock Blood command registry.
+        let invoke = r#"{"type":"invoke","id":1,"command":"bloodIdeProbe.greet","args":["Blood"]}"#
+        let sent = send_line(mut child, invoke)
+        let got_result = read_until(mut child, mut rx, "\"type\":\"result\"", 5000u64)
+        say("REGISTRY sent_invoke=${sent} got_result=${got_result}")
+        let after_invoke = std.text.from_utf8_lossy(rx.view_of())
+
+        // 2. Unknown command should fail in the sidecar, not crash it.
+        let invoke_unknown = r#"{"type":"invoke","id":2,"command":"bloodIdeProbe.missing","args":[]}"#
+        let sent_unknown = send_line(mut child, invoke_unknown)
+        let got_unknown = read_until(mut child, mut rx, "\"id\":2", 5000u64)
+        say("REGISTRY sent_unknown=${sent_unknown} got_error=${got_unknown}")
+
+        // 3. Deactivate and dispose subscriptions.
+        let sent_bye = send_line(mut child, r#"{"type":"deactivate"}"#)
+        let got_bye = read_until(mut child, mut rx, "\"type\":\"bye\"", 5000u64)
+        say("REGISTRY sent_deactivate=${sent_bye} got_bye=${got_bye}")
+
+        let all_text = std.text.from_utf8_lossy(rx.view_of())
+        say("SIDECAR bytes=${rx.len()}")
+        // Print the raw newline-delimited frames as evidence (trimmed to a readable size).
+        let limit = if all_text.len() > 2200u64 { 2200u64 } else { all_text.len() }
+        let cut = all_text.floor_char_boundary(limit)
+        let frame_text = all_text[0u64..cut].clone()
+        say("SIDECAR frames_begin")
+        say(frame_text.trim())
+        say("SIDECAR frames_end")
+        let has_greeting = after_invoke.contains("Hello, Blood!")
+        let has_ui = after_invoke.contains("showInformationMessage")
+        say("EVIDENCE result_frame_has_greeting=${has_greeting} ui_call_recorded=${has_ui}")
+
+        child.abort()
+        say("== S4 done ==")
+    }
+}

@@ -1,0 +1,11 @@
+Workspace {
+    toolchain: "0.0.26"
+    members: [
+        "pkg/ide_text",
+        "pkg/ide_editor",
+        "spikes/s1_shell",
+        "spikes/s2_editor",
+        "spikes/s3_collab",
+        "spikes/s4_ext_host",
+    ]
+}

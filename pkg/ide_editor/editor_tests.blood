@@ -1,0 +1,131 @@
+﻿namespace ide_editor
+
+test "visible range clamps first line and rows to the buffer" {
+    let vp = Viewport { first_line: 0, rows: 10, scroll_x: 0.0 }
+    assert visible_range(100, vp) == (0, 10)
+    let vp = Viewport { first_line: 95, rows: 10, scroll_x: 0.0 }
+    assert visible_range(100, vp) == (90, 100)
+    assert visible_range(3, vp) == (0, 3)
+    assert visible_range(0, vp) == (0, 0)
+    assert visible_range(100, Viewport { first_line: 0, rows: 0, scroll_x: 0.0 }) == (0, 0)
+}
+
+test "scroll_to_line moves the minimum and clamps" {
+    let vp = Viewport { first_line: 20, rows: 10, scroll_x: 0.0 }
+    vp.scroll_to_line(25, 100)
+    assert vp.first_line == 20
+    vp.scroll_to_line(29, 100)
+    assert vp.first_line == 20
+    vp.scroll_to_line(30, 100)
+    assert vp.first_line == 21
+    vp.scroll_to_line(5, 100)
+    assert vp.first_line == 5
+    vp.scroll_to_line(99, 100)
+    assert vp.first_line == 90
+    vp.scroll_to_line(99, 8)
+    assert vp.first_line == 0
+}
+
+test "geometry maps lines, columns, and caret rectangles" {
+    let m = Metrics {}
+    assert digits(0) == 1
+    assert digits(9) == 1
+    assert digits(10) == 2
+    assert digits(100000) == 6
+    assert gutter_width(100000, m) == 6.0 * 8.0 + 24.0
+    let vp = Viewport { first_line: 10, rows: 20, scroll_x: 0.0 }
+    let gutter = gutter_width(100000, m)
+    assert row_y(vp, 12, m) == 40.0
+    assert row_y(vp, 8, m) == -40.0
+    assert line_at_y(vp, 0.0, m) == 10
+    assert line_at_y(vp, 41.0, m) == 12
+    assert line_at_y(vp, 1000.0, m) == 60
+    assert caret_x(vp, gutter, 4, m) == gutter + 8.0 + 32.0
+    assert column_at_x(vp, gutter, gutter + 8.0 + 32.0, m, 10) == 4
+    assert column_at_x(vp, gutter, gutter + 8.0 + 35.0, m, 10) == 4
+    assert column_at_x(vp, gutter, gutter + 8.0 + 42.0, m, 10) == 5
+    assert column_at_x(vp, gutter, 0.0, m, 10) == 0
+    assert column_at_x(vp, gutter, 9999.0, m, 10) == 10
+    let cr = caret_rect(vp, gutter, 12, 3, m)
+    assert cr.y == 40.0 && cr.h == 20.0 && cr.w == 2.0
+    let sel = selection_rect(vp, gutter, 12, 2, 6, m)
+    assert sel.x == caret_x(vp, gutter, 2, m) && sel.w == 32.0
+}
+
+test "horizontal scroll keeps the caret in view" {
+    let m = Metrics {}
+    let gutter = 80.0
+    let vp = Viewport { first_line: 0, rows: 20, scroll_x: 0.0 }
+    vp.scroll_to_col(gutter, 40, 400.0, m)
+    let caret = caret_x(vp, gutter, 40, m)
+    assert caret <= 400.0 && caret >= gutter + 8.0
+    let vp2 = Viewport { first_line: 0, rows: 20, scroll_x: 0.0 }
+    vp2.scroll_to_col(gutter, 2, 400.0, m)
+    assert vp2.scroll_x == 0.0
+    vp.scroll_to_col(gutter, 0, 400.0, m)
+    assert vp.scroll_x == 0.0
+}
+
+test "highlight cache lexes visible lines lazily and updates on edits" {
+    let b = ide_text.TextBuffer.from_text("let alpha = 1\nlet beta = 2\nlet gamma = 3")
+    let c = HighlightCache.new("blood")
+    let vp = Viewport { first_line: 0, rows: 2, scroll_x: 0.0 }
+    let (first, end) = c.visible_lines(mut b, vp)
+    assert first == 0 && end == 2
+    assert c.line_count() == 3
+    assert c.valid_lines() == 2
+    assert c.span_count(2) == 0
+    assert c.span_count(0) > 0 && c.span_count(1) > 0
+    assert c.tone_at(0, 0) == .Keyword
+    let num = b.line(0).find("1") ?? 0
+    assert c.tone_at(0, num) == .Number
+
+    // One-line edit on a cached line: only that line re-lexes, later cache stays valid.
+    assert b.insert(1, 0, "// note\n")
+    c.sync(mut b)
+    assert b.line_count() == 4
+    assert b.line(1) == "// note"
+    assert c.valid_lines() == 1
+    let (_, end2) = c.visible_lines(mut b, Viewport { first_line: 0, rows: 4, scroll_x: 0.0 })
+    assert end2 == 4
+    assert c.valid_lines() == 4
+    assert c.tone_at(1, 3) == .Comment
+    assert c.tone_at(2, 0) == .Keyword
+
+    // Undo restores the old line count; the cache rebuilds lazily from the dirty line.
+    assert b.undo()
+    c.sync(mut b)
+    assert b.line_count() == 3
+    assert c.valid_lines() == 1
+    let _ = c.visible_lines(mut b, vp)
+    assert c.valid_lines() == 2
+    assert c.tone_at(1, 0) == .Keyword
+
+    // A same-line edit stops re-lexing once the checkpoint matches.
+    assert b.insert(1, 3, "_x")
+    c.sync(mut b)
+    assert c.valid_lines() == 2
+    assert b.line(1) == "let_x beta = 2"
+}
+
+test "multi-line lexer state carries across lines and through edits" {
+    let b = ide_text.TextBuffer.from_text("/* start\nstill comment\n*/ let x = 1\nlet y = 2")
+    let c = HighlightCache.new("rust")
+    let (_, end) = c.visible_lines(mut b, Viewport { first_line: 0, rows: 10, scroll_x: 0.0 })
+    assert end == 4
+    assert c.valid_lines() == 4
+    assert c.tone_at(0, 4) == .Comment
+    assert c.tone_at(1, 0) == .Comment
+    assert c.tone_at(2, 0) == .Comment
+    let kw = b.line(2).find("let") ?? 0
+    assert c.tone_at(2, kw) == .Keyword
+
+    // Removing the closing marker turns the rest of the file into a comment.
+    assert b.delete(2, 0, 2)
+    let (_, _) = c.visible_lines(mut b, Viewport { first_line: 0, rows: 10, scroll_x: 0.0 })
+    let kw2 = b.line(2).find("let") ?? 0
+    assert c.tone_at(2, kw2) == .Comment
+    assert c.tone_at(3, 0) == .Comment
+}
+
+

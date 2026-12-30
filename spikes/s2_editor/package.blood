@@ -1,0 +1,11 @@
+﻿Package {
+    name: "s2_editor"
+    version: "0.0.1"
+    entry: "s2_editor.main"
+    deps: [
+        Dep { name: "ide_text" },
+        Dep { name: "ide_editor" },
+        Dep { name: "syntax", source: .Blood },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+    ]
+}

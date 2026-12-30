@@ -1,0 +1,796 @@
+﻿namespace s1_shell
+
+// Phase 0 spike S1: VS Code-style workbench shell.
+//
+// A single window with title bar, activity bar, Explorer sidebar, tab strip, custom editor rows
+// rendered from ide_text + ide_editor, bottom panel, status bar, and a command-palette overlay with
+// a ui.TextField. The same State/Msg/draw/update drives `ui.app.run` and the headless tests.
+
+enum Msg {
+    Noop
+    OpenFile { index: u64 }
+    ActivateTab { index: u64 }
+    ClickEditor { line: u64, col: u64 }
+    TogglePanel
+    ToggleSidebar
+    Activity { index: u64 }
+    TypeChar { ch: u32 }
+    Enter
+    Tab
+    Backspace
+    Delete
+    Left
+    Right
+    Up
+    Down
+    Home
+    End
+    PageUp
+    PageDown
+    Undo
+    Redo
+    Save
+    PaletteOpen
+    PaletteClose
+    PaletteExecute
+    PaletteEdit { change: ui.FieldChange }
+}
+
+@derive(Copy)
+struct Palette {
+    plain: ui.StyleId
+    kw: ui.StyleId
+    str: ui.StyleId
+    comment: ui.StyleId
+    num: ui.StyleId
+    typ: ui.StyleId
+    func: ui.StyleId
+    op: ui.StyleId
+    punct: ui.StyleId
+    param: ui.StyleId
+    gutter: ui.StyleId
+    caret: ui.StyleId
+    row: ui.StyleId
+    row_current: ui.StyleId
+}
+
+struct Tab {
+    name: str
+    path: str
+    language: str
+    buffer: ide_text.TextBuffer
+    cache: ide_editor.HighlightCache
+    vp: ide_editor.Viewport
+    caret_line: u64 = 0
+    caret_col: u64 = 0
+    saved_rev: u64 = 0
+}
+
+struct AppState {
+    tabs: Vec<Tab> = Vec.new<Tab>()
+    active: u64 = 0
+    sidebar_open: bool = true
+    panel_open: bool = true
+    activity: u64 = 0
+    palette_open: bool = false
+    palette_query: str = ""
+    palette_field: ui.TextField = ui.TextField {}
+    status: str = "Ready"
+}
+
+const VIEW_ROWS: u64 = 24u64
+
+fn sample_count() -> u64 { 4u64 }
+
+fn sample_name(index: u64) -> str {
+    if index == 0u64 { return "main.blood" }
+    if index == 1u64 { return "editor.blood" }
+    if index == 2u64 { return "text.blood" }
+    "README.md"
+}
+
+fn sample_path(index: u64) -> str {
+    if index == 0u64 { return "src/main.blood" }
+    if index == 1u64 { return "src/editor.blood" }
+    if index == 2u64 { return "src/text.blood" }
+    "README.md"
+}
+
+fn sample_text(index: u64) -> str {
+    if index == 0u64 {
+        return "// Blood IDE workbench sample\nnamespace demo\n\nstruct Point {\n    x: i64\n    y: i64\n}\n\nfn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n\npub fn main() -> u8 {\n    let p = Point { x: 2, y: 3 }\n    let total = add(p.x, p.y)\n    if total > 3 {\n        dbg(total)\n    }\n    0\n}\n"
+    }
+    if index == 1u64 {
+        return "// editor geometry and highlighting\nnamespace ide_editor\n\npub struct Viewport {\n    pub first_line: u64 = 0\n    pub rows: u64 = 0\n}\n\npub fn visible_range(line_count: u64, vp: Viewport) -> (u64, u64) {\n    let first = vp.first_line\n    (first, first + vp.rows)\n}\n"
+    }
+    if index == 2u64 {
+        return "// text buffer\nnamespace ide_text\n\npub struct Position {\n    pub line: u64\n    pub col: u64\n}\n\npub fn clamp_line(line: u64, count: u64) -> u64 {\n    if line < count { line } else { count - 1 }\n}\n"
+    }
+    "# Blood IDE\n\nA native Blood workbench.\n\n- explorer sidebar\n- tab strip\n- editor rows\n- command palette\n"
+}
+
+fn char_str(ch: u32) -> str {
+    let b = std.bytes.Bytes.with_capacity(4u64)
+    if ch < 0x80u32 {
+        b.push_byte(ch.to_u8())
+    } else if ch < 0x800u32 {
+        b.push_byte((0xC0u32 | (ch >> 6u32)).to_u8())
+        b.push_byte((0x80u32 | (ch & 0x3Fu32)).to_u8())
+    } else if ch < 0x10000u32 {
+        b.push_byte((0xE0u32 | (ch >> 12u32)).to_u8())
+        b.push_byte((0x80u32 | ((ch >> 6u32) & 0x3Fu32)).to_u8())
+        b.push_byte((0x80u32 | (ch & 0x3Fu32)).to_u8())
+    } else {
+        b.push_byte((0xF0u32 | (ch >> 18u32)).to_u8())
+        b.push_byte((0x80u32 | ((ch >> 12u32) & 0x3Fu32)).to_u8())
+        b.push_byte((0x80u32 | ((ch >> 6u32) & 0x3Fu32)).to_u8())
+        b.push_byte((0x80u32 | (ch & 0x3Fu32)).to_u8())
+    }
+    b.to_str() ?? "?"
+}
+
+fn prev_char_col(line: str, col: u64) -> u64 {
+    let bytes: [u8] = line
+    let c = col
+    if c == 0u64 { return 0u64 }
+    c -= 1u64
+    while c > 0u64 && (bytes[c] & 0xC0u8) == 0x80u8 {
+        c -= 1u64
+    }
+    c
+}
+
+fn next_char_col(line: str, col: u64) -> u64 {
+    let len = line.len()
+    if col >= len { return len }
+    let bytes: [u8] = line
+    let c = col + 1u64
+    while c < len && (bytes[c] & 0xC0u8) == 0x80u8 {
+        c += 1u64
+    }
+    c
+}
+
+fn palette_field_id() -> ui.Id {
+    ui.key("root").child("palette").child("box").child("input")
+}
+
+fn palette_edit(move change: ui.FieldChange) -> Msg { .PaletteEdit { change: move change } }
+
+fn Tab.sync(mut t: Tab) {
+    let _ = t.cache.visible_lines(mut t.buffer, t.vp)
+}
+
+fn Tab.clamp(mut t: Tab) {
+    let count = t.buffer.line_count()
+    if count == 0u64 {
+        t.caret_line = 0u64
+        t.caret_col = 0u64
+        return
+    }
+    if t.caret_line >= count { t.caret_line = count - 1u64 }
+    let len = t.buffer.line_len(t.caret_line)
+    if t.caret_col > len { t.caret_col = len }
+}
+
+fn Tab.set_caret(mut t: Tab, line: u64, col: u64) {
+    let count = t.buffer.line_count()
+    if count == 0u64 {
+        t.caret_line = 0u64
+        t.caret_col = 0u64
+        return
+    }
+    let l = std.num.min<u64>(line, count - 1u64)
+    let len = t.buffer.line_len(l)
+    t.caret_line = l
+    t.caret_col = std.num.min<u64>(col, len)
+    t.vp.scroll_to_line(l, count)
+    t.sync()
+}
+
+fn Tab.insert_text(mut t: Tab, text: str) {
+    t.clamp()
+    let ok = t.buffer.insert(t.caret_line, t.caret_col, text)
+    if ok { t.caret_col += text.len() }
+    t.vp.scroll_to_line(t.caret_line, t.buffer.line_count())
+    t.sync()
+}
+
+fn Tab.newline(mut t: Tab) {
+    t.clamp()
+    let col = t.caret_col
+    let ok = t.buffer.insert(t.caret_line, col, "\n")
+    if ok {
+        t.caret_line += 1u64
+        t.caret_col = 0u64
+    }
+    t.clamp()
+    t.vp.scroll_to_line(t.caret_line, t.buffer.line_count())
+    t.sync()
+}
+
+fn Tab.backspace(mut t: Tab) {
+    t.clamp()
+    if t.caret_col > 0u64 {
+        let line = t.buffer.line(t.caret_line)
+        let prev = prev_char_col(line, t.caret_col)
+        let n = t.caret_col - prev
+        let _ = t.buffer.delete(t.caret_line, prev, n)
+        t.caret_col = prev
+    } else if t.caret_line > 0u64 {
+        let above = t.caret_line - 1u64
+        let len = t.buffer.line_len(above)
+        let _ = t.buffer.delete(above, len, 1u64)
+        t.caret_line = above
+        t.caret_col = len
+    }
+    t.clamp()
+    t.vp.scroll_to_line(t.caret_line, t.buffer.line_count())
+    t.sync()
+}
+
+fn Tab.forward_delete(mut t: Tab) {
+    t.clamp()
+    let len = t.buffer.line_len(t.caret_line)
+    if t.caret_col < len {
+        let line = t.buffer.line(t.caret_line)
+        let next = next_char_col(line, t.caret_col)
+        let _ = t.buffer.delete(t.caret_line, t.caret_col, next - t.caret_col)
+    } else if t.caret_line + 1u64 < t.buffer.line_count() {
+        let _ = t.buffer.delete(t.caret_line, len, 1u64)
+    }
+    t.clamp()
+    t.vp.scroll_to_line(t.caret_line, t.buffer.line_count())
+    t.sync()
+}
+
+fn Tab.move_h(mut t: Tab, right: bool) {
+    t.clamp()
+    if right {
+        let line = t.buffer.line(t.caret_line)
+        if t.caret_col < line.len() {
+            t.caret_col = next_char_col(line, t.caret_col)
+        } else if t.caret_line + 1u64 < t.buffer.line_count() {
+            t.caret_line += 1u64
+            t.caret_col = 0u64
+        }
+    } else {
+        if t.caret_col > 0u64 {
+            let line = t.buffer.line(t.caret_line)
+            t.caret_col = prev_char_col(line, t.caret_col)
+        } else if t.caret_line > 0u64 {
+            t.caret_line -= 1u64
+            t.caret_col = t.buffer.line_len(t.caret_line)
+        }
+    }
+    t.vp.scroll_to_line(t.caret_line, t.buffer.line_count())
+    t.sync()
+}
+
+fn Tab.move_v(mut t: Tab, delta: i64) {
+    t.clamp()
+    let count = t.buffer.line_count()
+    let target = t.caret_line.to_i64() + delta
+    let l: u64 = if target < 0i64 { 0u64 } else { target.to_u64() }
+    let clamped = std.num.min<u64>(l, count - 1u64)
+    t.caret_line = clamped
+    let len = t.buffer.line_len(clamped)
+    if t.caret_col > len { t.caret_col = len }
+    t.vp.scroll_to_line(clamped, count)
+    t.sync()
+}
+
+fn Tab.undo(mut t: Tab) {
+    if t.buffer.undo() {
+        t.clamp()
+        t.vp.scroll_to_line(t.caret_line, t.buffer.line_count())
+        t.sync()
+    }
+}
+
+fn Tab.redo(mut t: Tab) {
+    if t.buffer.redo() {
+        t.clamp()
+        t.vp.scroll_to_line(t.caret_line, t.buffer.line_count())
+        t.sync()
+    }
+}
+
+fn open_file(mut s: AppState, index: u64) {
+    let path = sample_path(index)
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].path == path {
+            s.active = i
+            s.status = "Switched to ${sample_name(index)}"
+            return
+        }
+    }
+    let text = sample_text(index)
+    let buffer = ide_text.TextBuffer.from_text(text)
+    let cache = ide_editor.HighlightCache.new("blood")
+    let vp = ide_editor.Viewport { first_line: 0u64, rows: VIEW_ROWS, scroll_x: 0.0 }
+    let note = "Opened ${sample_name(index)}"
+    s.tabs.push(Tab {
+        name: sample_name(index)
+        path: path
+        language: "blood"
+        buffer: move buffer
+        cache: move cache
+        vp: vp
+        caret_line: 0u64
+        caret_col: 0u64
+        saved_rev: 0u64
+    })
+    s.active = s.tabs.len() - 1u64
+    s.status = note
+}
+
+fn new_state() -> AppState {
+    let s = AppState {}
+    open_file(mut s, 0u64)
+    s.status = "Ready"
+    s
+}
+
+fn execute_palette(mut s: AppState, query: str) {
+    let q = query.trim()
+    if q.len() == 0u64 {
+        s.status = "Command palette cancelled"
+        return
+    }
+    if q.contains("panel") {
+        s.panel_open = !s.panel_open
+        s.status = "Toggled panel"
+    } else if q.contains("explorer") || q.contains("sidebar") {
+        s.sidebar_open = !s.sidebar_open
+        s.status = "Toggled Explorer"
+    } else if q.contains("save") {
+        let a = s.active
+        s.tabs[a].saved_rev = s.tabs[a].buffer.revision()
+        s.status = "Saved ${s.tabs[a].name}"
+    } else {
+        s.status = "Ran command: ${q}"
+    }
+}
+
+fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Noop => {}
+        .OpenFile { index } => { open_file(mut s, index) }
+        .ActivateTab { index } => {
+            if index < s.tabs.len() {
+                s.active = index
+                s.status = "Switched to ${s.tabs[index].name}"
+            }
+        }
+        .ClickEditor { line, col } => {
+            let a = s.active
+            s.tabs[a].set_caret(line, col)
+            s.status = "Ready"
+        }
+        .TogglePanel => { s.panel_open = !s.panel_open }
+        .ToggleSidebar => { s.sidebar_open = !s.sidebar_open }
+        .Activity { index } => {
+            s.activity = index
+            if index == 0u64 { s.sidebar_open = true }
+        }
+        .TypeChar { ch } => {
+            let a = s.active
+            let text = char_str(ch)
+            s.tabs[a].insert_text(text)
+            s.status = "Editing"
+        }
+        .Enter => { let a = s.active; s.tabs[a].newline(); s.status = "Editing" }
+        .Tab => { let a = s.active; s.tabs[a].insert_text("    "); s.status = "Editing" }
+        .Backspace => { let a = s.active; s.tabs[a].backspace(); s.status = "Editing" }
+        .Delete => { let a = s.active; s.tabs[a].forward_delete(); s.status = "Editing" }
+        .Left => { let a = s.active; s.tabs[a].move_h(false) }
+        .Right => { let a = s.active; s.tabs[a].move_h(true) }
+        .Up => { let a = s.active; s.tabs[a].move_v(-1i64) }
+        .Down => { let a = s.active; s.tabs[a].move_v(1i64) }
+        .Home => {
+            let a = s.active
+            s.tabs[a].set_caret(s.tabs[a].caret_line, 0u64)
+        }
+        .End => {
+            let a = s.active
+            let l = s.tabs[a].caret_line
+            let len = s.tabs[a].buffer.line_len(l)
+            s.tabs[a].set_caret(l, len)
+        }
+        .PageUp => { let a = s.active; s.tabs[a].move_v(-(VIEW_ROWS.to_i64())); }
+        .PageDown => { let a = s.active; s.tabs[a].move_v(VIEW_ROWS.to_i64()); }
+        .Undo => { let a = s.active; s.tabs[a].undo(); s.status = "Undo" }
+        .Redo => { let a = s.active; s.tabs[a].redo(); s.status = "Redo" }
+        .Save => {
+            let a = s.active
+            s.tabs[a].saved_rev = s.tabs[a].buffer.revision()
+            s.status = "Saved ${s.tabs[a].name}"
+        }
+        .PaletteOpen => {
+            if !s.palette_open {
+                s.palette_open = true
+                s.palette_field.set("")
+                s.palette_query = ""
+                s.status = "Command palette"
+                cmds.focus(palette_field_id())
+            }
+        }
+        .PaletteClose => {
+            s.palette_open = false
+            s.palette_field.blur()
+            s.status = "Ready"
+        }
+        .PaletteEdit { change } => {
+            let _ = s.palette_field.apply_change(change)
+            s.palette_query = s.palette_field.value.clone()
+        }
+        .PaletteExecute => {
+            let q = s.palette_query.clone()
+            s.palette_open = false
+            s.palette_field.blur()
+            execute_palette(mut s, q)
+        }
+    }
+}
+
+fn app_on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    update(mut s, move msg, mut cmds)
+}
+
+fn headless_on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move msg, mut cmds)
+    move cmds
+}
+
+fn mono() -> ui.Font { ui.Font.sized(13.0, ui.FACE_MONO) }
+
+fn tone_style(p: Palette, tone: syntax.Tone) -> ui.StyleId {
+    match tone {
+        .Keyword => p.kw
+        .StringLit => p.str
+        .Comment => p.comment
+        .Number => p.num
+        .Type => p.typ
+        .Function => p.func
+        .Operator => p.op
+        .Punctuation => p.punct
+        .Parameter => p.param
+        .Constant => p.kw
+        .Property => p.param
+        _ => p.plain
+    }
+}
+
+fn build_palette(mut v: ui.View<Msg>) -> Palette {
+    let f = mono()
+    let plain = ui.Color.srgb(212u8, 212u8, 212u8, 1.0)
+    Palette {
+        plain: v.style(ui.Style { font: f, color: .Some(plain) })
+        kw: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(86u8, 156u8, 214u8, 1.0)) })
+        str: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(206u8, 145u8, 120u8, 1.0)) })
+        comment: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(106u8, 153u8, 85u8, 1.0)) })
+        num: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(181u8, 206u8, 168u8, 1.0)) })
+        typ: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(78u8, 201u8, 176u8, 1.0)) })
+        func: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(220u8, 220u8, 170u8, 1.0)) })
+        op: v.style(ui.Style { font: f, color: .Some(plain) })
+        punct: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(197u8, 197u8, 197u8, 1.0)) })
+        param: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(156u8, 220u8, 254u8, 1.0)) })
+        gutter: v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_MONO, .Right), color: .Some(ui.Color.srgb(133u8, 133u8, 133u8, 1.0)) })
+        caret: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)), bg: .Some(ui.Color.srgb(230u8, 230u8, 230u8, 1.0)) })
+        row: ui.StyleId.none()
+        row_current: v.style(ui.Style { bg: .Some(ui.Color.srgb(42u8, 45u8, 46u8, 1.0)) })
+    }
+}
+
+fn draw_line_content(tab: Tab, mut v: ui.View<Msg>, line: u64, p: Palette) {
+    let text = tab.buffer.line(line)
+    let len = text.len()
+    let show_caret = line == tab.caret_line
+    let col = if show_caret { std.num.min<u64>(tab.caret_col, len) } else { len }
+    if len == 0u64 {
+        if show_caret { v.label_styled(" ", p.caret) } else { v.label_styled(" ", p.plain) }
+        return
+    }
+    let n = tab.cache.span_count(line)
+    if n == 0u64 {
+        if show_caret && col < len {
+            if col > 0u64 { v.label_styled(text[0..col], p.plain) }
+            v.label_styled(text[col..col + 1u64], p.caret)
+            if col + 1u64 < len { v.label_styled(text[col + 1u64..len], p.plain) }
+        } else {
+            v.label_styled(text, p.plain)
+            if show_caret { v.label_styled(" ", p.caret) }
+        }
+        return
+    }
+    let drawn = false
+    for i in 0..n {
+        let sp = tab.cache.span_at(line, i)
+        if show_caret && col >= sp.start && col < sp.end {
+            if col > sp.start { v.label_styled(text[sp.start..col], tone_style(p, sp.tone)) }
+            v.label_styled(text[col..col + 1u64], p.caret)
+            if col + 1u64 < sp.end { v.label_styled(text[col + 1u64..sp.end], tone_style(p, sp.tone)) }
+            drawn = true
+        } else {
+            v.label_styled(text[sp.start..sp.end], tone_style(p, sp.tone))
+        }
+    }
+    if show_caret && !drawn { v.label_styled(" ", p.caret) }
+}
+
+fn draw(s: AppState, mut v: ui.View<Msg>) {
+    let p = build_palette(mut v)
+    let f = mono()
+    let ui_font = ui.Font.sized(13.0, 0u8)
+    let ui_small = ui.Font.sized(11.5, 0u8)
+
+    // Layout styles
+    let root_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)) })
+    let title_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(50u8, 50u8, 51u8, 1.0)), pad: ui.Insets.xy(12.0, 0.0) })
+    let title_text = v.style(ui.Style { font: ui_font, color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0)) })
+    let hint_text = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(150u8, 150u8, 150u8, 1.0)) })
+    let activity_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(51u8, 51u8, 51u8, 1.0)), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } })
+    let activity_btn = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MONO)
+        color: .Some(ui.Color.srgb(133u8, 133u8, 133u8, 1.0))
+        bg: .Some(ui.Color.srgb(51u8, 51u8, 51u8, 1.0))
+        hover_bg: .Some(ui.Color.srgb(63u8, 63u8, 63u8, 1.0))
+        pressed_bg: .Some(ui.Color.srgb(74u8, 74u8, 74u8, 1.0))
+        hover_color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
+        pad: ui.Insets.xy(8.0, 6.0)
+        radius: 4.0
+    })
+    let activity_btn_active = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MONO)
+        color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
+        bg: .Some(ui.Color.srgb(63u8, 63u8, 63u8, 1.0))
+        hover_bg: .Some(ui.Color.srgb(74u8, 74u8, 74u8, 1.0))
+        pressed_bg: .Some(ui.Color.srgb(86u8, 86u8, 86u8, 1.0))
+        pad: ui.Insets.xy(8.0, 6.0)
+        radius: 4.0
+    })
+    let sidebar_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0)) })
+    let sidebar_head = v.style(ui.Style { bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0)), pad: ui.Insets.xy(12.0, 0.0) })
+    let section_text = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(187u8, 187u8, 187u8, 1.0)) })
+    let file_row = v.style(ui.Style {
+        bg: .None
+        hover_bg: .Some(ui.Color.srgb(42u8, 45u8, 46u8, 1.0))
+        pressed_bg: .Some(ui.Color.srgb(55u8, 55u8, 61u8, 1.0))
+        pad: ui.Insets.xy(16.0, 0.0)
+    })
+    let file_row_active = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(55u8, 55u8, 61u8, 1.0))
+        hover_bg: .Some(ui.Color.srgb(55u8, 55u8, 61u8, 1.0))
+        pressed_bg: .Some(ui.Color.srgb(55u8, 55u8, 61u8, 1.0))
+        pad: ui.Insets.xy(16.0, 0.0)
+    })
+    let file_text = v.style(ui.Style { font: ui_font, color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0)) })
+    let editor_bg = v.style(ui.Style { bg: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)) })
+    let tabbar_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0)) })
+    let tab_active_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)), pad: ui.Insets.xy(12.0, 0.0) })
+    let tab_inactive_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(45u8, 45u8, 45u8, 1.0)), pad: ui.Insets.xy(12.0, 0.0) })
+    let tab_text_active = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)) })
+    let tab_text_inactive = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(150u8, 150u8, 150u8, 1.0)) })
+    let panel_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)) })
+    let panel_head = v.style(ui.Style { bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0)), pad: ui.Insets.xy(16.0, 0.0) })
+    let panel_tab_on = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(231u8, 231u8, 231u8, 1.0)) })
+    let panel_tab_off = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(128u8, 128u8, 128u8, 1.0)) })
+    let panel_text = v.style(ui.Style { font: ui_font, color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0)) })
+    let status_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 122u8, 204u8, 1.0)), pad: ui.Insets.xy(12.0, 0.0) })
+    let status_text = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)) })
+    let status_btn = v.style(ui.Style {
+        font: ui_small
+        color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
+        bg: .Some(ui.Color.srgb(0u8, 122u8, 204u8, 1.0))
+        hover_bg: .Some(ui.Color.srgb(22u8, 132u8, 201u8, 1.0))
+        pressed_bg: .Some(ui.Color.srgb(0u8, 95u8, 158u8, 1.0))
+        pad: ui.Insets.xy(8.0, 2.0)
+        radius: 3.0
+    })
+    let scrim_style = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.35))
+        pad: ui.Insets { left: 0.0, top: 60.0, right: 0.0, bottom: 0.0, specified: true }
+        overlay: true
+    })
+    let palette_box = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0))
+        border: .Some(ui.Color.srgb(69u8, 69u8, 69u8, 1.0))
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.all(10.0)
+    })
+    let palette_field_style = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(60u8, 60u8, 60u8, 1.0))
+        color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0))
+        radius: 4.0
+        pad: ui.Insets.xy(8.0, 0.0)
+    })
+    let command_text = v.style(ui.Style { font: ui_font, color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0)) })
+
+    let win_h = v.height().to_f64()
+    let panel_h: f64 = if s.panel_open { 140.0 } else { 0.0 }
+    let main_h = std.f64.max(win_h - 26.0 - panel_h - 24.0, 120.0)
+    let surface_h = std.f64.max(main_h - 34.0, 20.0)
+    let rows_visible = std.num.max<u64>(1u64, (surface_h / 20.0).to_u64())
+    let main_hf = main_h.to_f32()
+    let panel_hf = panel_h.to_f32()
+
+    // Window-level shortcuts.
+    v.key(.Char { ch: 112u32 }, ui.Mods { cmd: true, shift: true }, .PaletteOpen)
+    v.key(.F { n: 1u8 }, ui.Mods {}, .PaletteOpen)
+    if s.palette_open {
+        v.key(.Escape, ui.Mods {}, .PaletteClose)
+        v.key(.Enter, ui.Mods {}, .PaletteExecute)
+    } else {
+        v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true }, .Undo)
+        v.key(.Char { ch: 122u32 }, ui.Mods { cmd: true, shift: true }, .Redo)
+        v.key(.Char { ch: 121u32 }, ui.Mods { cmd: true }, .Redo)
+        v.key(.Char { ch: 115u32 }, ui.Mods { cmd: true }, .Save)
+        v.key(.Enter, ui.Mods {}, .Enter)
+        v.key(.Tab, ui.Mods {}, .Tab)
+        v.key(.Backspace, ui.Mods {}, .Backspace)
+        v.key(.Delete, ui.Mods {}, .Delete)
+        v.key(.Left, ui.Mods {}, .Left)
+        v.key(.Right, ui.Mods {}, .Right)
+        v.key(.Up, ui.Mods {}, .Up)
+        v.key(.Down, ui.Mods {}, .Down)
+        v.key(.Home, ui.Mods {}, .Home)
+        v.key(.End, ui.Mods {}, .End)
+        v.key(.PageUp, ui.Mods {}, .PageUp)
+        v.key(.PageDown, ui.Mods {}, .PageDown)
+        let c: u32 = 32u32
+        while c <= 126u32 {
+            v.key(.Char { ch: c }, ui.Mods {}, .TypeChar { ch: c })
+            v.key(.Char { ch: c }, ui.Mods { shift: true }, .TypeChar { ch: c })
+            c += 1u32
+        }
+    }
+
+    let active = std.num.min<u64>(s.active, s.tabs.len() - 1u64)
+    let line_count = s.tabs[active].buffer.line_count()
+    let gw = (ide_editor.digits(line_count).to_f64() * 9.0 + 16.0).to_f32()
+    let derived_vp = ide_editor.Viewport { first_line: s.tabs[active].vp.first_line, rows: rows_visible, scroll_x: 0.0 }
+    derived_vp.scroll_to_line(s.tabs[active].caret_line, line_count)
+    let first = derived_vp.first_line
+    let (first_clamped, end_clamped) = ide_editor.visible_range(line_count, derived_vp)
+    let show_first = first_clamped
+    let show_end = end_clamped
+    let active_path = s.tabs[active].path.clone()
+
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_style }, |mut v| {
+        // Title bar
+        v.row("titlebar", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, style: title_style, align: .Center, gap: 16.0 }, |mut v| {
+            v.text("app", "Blood IDE - workspace", title_text)
+            v.text("hint", "Ctrl+Shift+P / F1: command palette", hint_text)
+        })
+
+        // Main row: activity bar, explorer, editor
+        v.row("main", ui.Box { w: .Fill, h: .Fixed { pt: main_hf }, gap: 0.0 }, |mut v| {
+            v.col("activity", ui.Box { w: .Fixed { pt: 44.0 }, h: .Fill, style: activity_style, gap: 6.0, align: .Center }, |mut v| {
+                let names = ["E", "S", "G", "R", "X"]
+                let i: u64 = 0
+                while i < 5u64 {
+                    let st = if s.activity == i { activity_btn_active } else { activity_btn }
+                    v.button_styled("act-${i}", names[i], st, .Activity { index: i })
+                    i += 1u64
+                }
+            })
+            if s.sidebar_open {
+                v.col("sidebar", ui.Box { w: .Fixed { pt: 220.0 }, h: .Fill, style: sidebar_style }, |mut v| {
+                    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, style: sidebar_head, align: .Center }, |mut v| {
+                        v.text("title", "EXPLORER", section_text)
+                    })
+                    if s.activity == 0u64 {
+                        let i: u64 = 0
+                        while i < sample_count() {
+                            let is_active = sample_path(i) == active_path
+                            let row_style = if is_active { file_row_active } else { file_row }
+                            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, style: row_style, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
+                                v.on_click(.OpenFile { index: i })
+                                v.text("name", sample_name(i), file_text)
+                            })
+                            i += 1u64
+                        }
+                    } else {
+                        v.row("placeholder", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
+                            v.text("p", "View ${s.activity} (stub)", hint_text)
+                        })
+                    }
+                })
+            }
+            v.col("editor", ui.Box { w: .Fill, h: .Fill, style: editor_bg }, |mut v| {
+                // Tab strip
+                v.row("tabs", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, style: tabbar_style, gap: 0.0 }, |mut v| {
+                    let i: u64 = 0
+                    while i < s.tabs.len() {
+                        let is_active_tab = i == active
+                        let tstyle = if is_active_tab { tab_active_style } else { tab_inactive_style }
+                        let ttext = if is_active_tab { tab_text_active } else { tab_text_inactive }
+                        let dirty = s.tabs[i].buffer.revision() != s.tabs[i].saved_rev
+                        let tname = s.tabs[i].name.clone()
+                        let label = if dirty { "${tname} *" } else { tname }
+                        v.row_ix(i, ui.Box { w: .Fixed { pt: 150.0 }, h: .Fill, style: tstyle, align: .Center, pad: ui.Insets.xy(12.0, 0.0), gap: 6.0 }, |mut v| {
+                            v.on_click(.ActivateTab { index: i })
+                            v.text("name", label, ttext)
+                        })
+                        i += 1u64
+                    }
+                })
+                // Editor rows
+                v.col("surface", ui.Box { w: .Fill, h: .Fill, style: editor_bg }, |mut v| {
+                    let tab = s.tabs[active]
+                    let ri: u64 = 0
+                    for line in show_first..show_end {
+                        let rstyle = if line == tab.caret_line { p.row_current } else { p.row }
+                        v.row_ix(ri, ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, style: rstyle }, |mut v| {
+                            v.text_box("gutter", std.text.show(line + 1u64), ui.Sizing.Fixed { pt: gw }, ui.Sizing.Fixed { pt: 20.0 }, p.gutter)
+                            draw_line_content(tab, mut v, line, p)
+                        })
+                        ri += 1u64
+                    }
+                })
+                // `View.on_input` binds to the last-closed node: call it after `surface` closes.
+                let first_line_cap = show_first
+                let line_count_cap = line_count
+                v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> {
+                    if ev.kind is .Down { button, .. } {
+                        if button is .Left {
+                            let row = (std.f32.max(ev.y, 0.0) / 20.0).to_u64()
+                            let line = first_line_cap + row
+                            if row < rows_visible && line < line_count_cap {
+                                let raw = (ev.x - gw + 3.75) / 7.5
+                                let col: u64 = if raw <= 0.0 { 0u64 } else { raw.to_u64() }
+                                .Send(.ClickEditor { line: line, col: col })
+                            } else { .Pass }
+                        } else { .Pass }
+                    } else { .Pass }
+                })
+            })
+        })
+
+        // Bottom panel
+        if s.panel_open {
+            v.col("panel", ui.Box { w: .Fill, h: .Fixed { pt: panel_hf }, style: panel_style }, |mut v| {
+                v.row("panel-head", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, style: panel_head, gap: 20.0, align: .Center }, |mut v| {
+                    v.text("t1", "PROBLEMS", panel_tab_on)
+                    v.text("t2", "OUTPUT", panel_tab_off)
+                    v.text("t3", "TERMINAL", panel_tab_off)
+                })
+                v.col("panel-body", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.xy(16.0, 8.0) }, |mut v| {
+                    v.text("line1", "No problems have been detected in the workspace.", panel_text)
+                    v.text("line2", "${s.status}", hint_text)
+                })
+            })
+        }
+
+        // Status bar
+        v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, style: status_style, align: .Center, gap: 16.0 }, |mut v| {
+            v.text("status-text", s.status, status_text)
+            v.text("pos", "Ln ${s.tabs[active].caret_line + 1u64}, Col ${s.tabs[active].caret_col + 1u64}", status_text)
+            v.text("lang", "Blood", status_text)
+            v.text("enc", "UTF-8", status_text)
+            v.button_styled("panel-toggle", "Toggle Panel", status_btn, .TogglePanel)
+        })
+
+        // Command palette overlay
+        if s.palette_open {
+            v.col("palette", ui.Box { w: .Fill, h: .Fill, style: scrim_style, align: .Center }, |mut v| {
+                v.col("box", ui.Box { w: .Fixed { pt: 560.0 }, h: .Hug, style: palette_box, gap: 8.0 }, |mut v| {
+                    v.text_field("input", "Command", s.palette_field, ui.FieldSpec { font: .Some(f), style: palette_field_style, h: .Fixed { pt: 34.0 } }, palette_edit)
+                    v.on_key(.Enter, ui.Mods {}, .PaletteExecute)
+                    v.text("cmd1", "> Toggle Panel", command_text)
+                    v.text("cmd2", "> Toggle Explorer", command_text)
+                    v.text("cmd3", "> Save File", command_text)
+                    v.text("hint", "Type panel / explorer / save and press Enter. Esc closes.", hint_text)
+                })
+            })
+        }
+    })
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Blood IDE", 1100.0, 720.0, new_state(), draw, app_on)
+    }
+}

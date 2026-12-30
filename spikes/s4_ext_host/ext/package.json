@@ -1,0 +1,22 @@
+{
+  "name": "blood-ide-probe",
+  "displayName": "Blood IDE Probe",
+  "description": "Throwaway S4 probe extension",
+  "publisher": "blood-ide-spike",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "activationEvents": [
+    "onCommand:bloodIdeProbe.greet"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "bloodIdeProbe.greet",
+        "title": "Probe: Greet"
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+﻿Package {
+    name: "s3_collab"
+    version: "0.0.1"
+    entry: "s3_collab.main"
+    ffi: Ffi {}
+    deps: [Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }, Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }, Dep { name: "pty", source: .Blood, allow_ffi: true }]
+}

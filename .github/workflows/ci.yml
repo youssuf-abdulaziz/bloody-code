@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-target:
+    name: Windows x64 (target OS)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Blood 0.0.26
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'install-blood.ps1'
+          $root = Join-Path $env:RUNNER_TEMP 'blood'
+          Invoke-WebRequest -Uri 'https://blood-lang.org/install.ps1' -OutFile $installer
+          pwsh -NoProfile -File $installer -Version '0.0.26' -InstallRoot $root -NoPathUpdate -SkipDoctor
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output (Join-Path $root 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Verify toolchain
+        shell: pwsh
+        run: |
+          blood --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Ensure LLVM tools for Blood build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command clang.exe -ErrorAction SilentlyContinue) -or -not (Get-Command lld-link.exe -ErrorAction SilentlyContinue)) {
+            choco install llvm --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $llvmBin = 'C:\Program Files\LLVM\bin'
+            Write-Output $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            $env:Path = "$llvmBin;$env:Path"
+          }
+          Get-Command clang.exe, lld-link.exe | Select-Object Name, Source
+
+      - name: Check workspace
+        shell: pwsh
+        run: |
+          blood check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test workspace
+        shell: pwsh
+        run: |
+          blood test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run S2 editor benchmark harness
+        shell: pwsh
+        run: |
+          blood run spikes/s2_editor
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run S4 extension-host probe
+        shell: pwsh
+        run: |
+          blood run spikes/s4_ext_host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build S1 shell artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          blood build spikes/s1_shell -o dist/blood-ide-phase0.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload S1 shell artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: blood-ide-phase0-windows-x64
+          path: dist/blood-ide-phase0.exe
+          if-no-files-found: error
+
+  compile-check:
+    name: ${{ matrix.os }} (compile check)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux linker prerequisites
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+
+      - name: Install pinned Blood 0.0.26
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://blood-lang.org/install.sh -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.26 --root "$HOME/.blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Verify toolchain
+        shell: bash
+        run: blood --version
+
+      - name: Check workspace (compile check)
+        shell: bash
+        run: blood check

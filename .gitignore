@@ -1,0 +1,12 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/dist/
+/spikes/**/out/
+/spikes/**/out-*/
+node_modules/

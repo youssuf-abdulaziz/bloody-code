@@ -1,0 +1,355 @@
+namespace s1_shell
+
+// Headless interaction tests for the S1 workbench shell.
+//
+// These drive the same `draw` / `update` that `ui.app.run` hosts. They run against
+// `ui.FakeShell` + `ui.OutlineText`, so they verify layout, routing, focus, editing, and
+// accessibility output, but not GPU presentation or live window latency.
+
+priv fn rect_of(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let r = match w.slab.shown.find(id) {
+        .Some(ix) => w.slab.shown.presented[ix]
+        .None => {
+            assert false
+            ui.Rect.zero()
+        }
+    }
+    r
+}
+
+priv fn has_node(w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    match w.slab.shown.find(id) {
+        .Some(_) => true
+        .None => false
+    }
+}
+
+priv fn frame(mut w: ui.Scene<Msg>, app: AppState, mut sh: ui.FakeShell) {
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+}
+
+priv fn click_at(mut w: ui.Scene<Msg>, mut app: AppState, x: f32, y: f32) {
+    w.input_with(mut app, .Move { x, y }, draw, headless_on)
+    w.input_with(mut app, .Down { x, y }, draw, headless_on)
+    w.input_with(mut app, .Up { x, y }, draw, headless_on)
+}
+
+priv fn press(mut w: ui.Scene<Msg>, mut app: AppState, k: ui.KeyIn) {
+    w.input_with(mut app, .Key { key: k }, draw, headless_on)
+}
+
+priv fn press_mods(mut w: ui.Scene<Msg>, mut app: AppState, k: ui.KeyIn, mods: ui.Mods) {
+    w.input_with(mut app, .Key { key: k, mods: mods }, draw, headless_on)
+}
+
+priv fn type_str(mut w: ui.Scene<Msg>, mut app: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        press(mut w, mut app, .Char { ch: b.to_u32() })
+    }
+}
+
+priv fn tab_root(i: u64) -> ui.Id { ui.key("root").child("main").child("editor").child("tabs").index(i) }
+priv fn editor_row(w: ui.Scene<Msg>, ri: u64) -> ui.Id { ui.key("root").child("main").child("editor").child("surface").index(ri) }
+
+test "workbench renders title, explorer, tabs, editor rows, panel, and status bar" {
+    let app = new_state()
+    let w = ui.Scene.open<Msg>(8192, 1100.0, 720.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    frame(mut w, app, mut sh)
+
+    let root = ui.key("root")
+    let title = w.a11y.speak(root.child("titlebar").child("app"))
+    assert title.contains("Blood IDE - workspace")
+    let hint = w.a11y.speak(root.child("titlebar").child("hint"))
+    assert hint.contains("command palette")
+    let explorer = w.a11y.speak(root.child("main").child("sidebar").child("head").child("title"))
+    assert explorer.contains("EXPLORER")
+    let file0 = w.a11y.speak(root.child("main").child("sidebar").index(0u64).child("name"))
+    assert file0.contains("main.blood")
+    let file1 = w.a11y.speak(root.child("main").child("sidebar").index(1u64).child("name"))
+    assert file1.contains("editor.blood")
+    let tab0 = w.a11y.speak(root.child("main").child("editor").child("tabs").index(0u64).child("name"))
+    assert tab0.contains("main.blood")
+    assert !tab0.contains("*")
+    let status = w.a11y.speak(root.child("status").child("status-text"))
+    assert status.contains("Ready")
+    let pos = w.a11y.speak(root.child("status").child("pos"))
+    assert pos.contains("Ln 1, Col 1")
+    let panel = w.a11y.speak(root.child("panel").child("panel-body").child("line1"))
+    assert panel.contains("No problems")
+    let gutter = w.a11y.speak(root.child("main").child("editor").child("surface").index(0u64).child("gutter"))
+    assert gutter.contains("1")
+
+    // Layout: title bar 26, activity 44, explorer 220, editor starts at x=264 and y=60.
+    let title_r = rect_of(w, root.child("titlebar"))
+    assert title_r.y == 0.0 && title_r.h == 26.0 && title_r.w == 1100.0
+    let act_r = rect_of(w, root.child("main").child("activity"))
+    assert act_r.x == 0.0 && act_r.y == 26.0 && act_r.w == 44.0
+    let side_r = rect_of(w, root.child("main").child("sidebar"))
+    assert side_r.x == 44.0 && side_r.y == 26.0 && side_r.w == 220.0
+    let surface_r = rect_of(w, root.child("main").child("editor").child("surface"))
+    assert surface_r.x == 264.0 && surface_r.y == 60.0
+    assert surface_r.w == 836.0
+    let row0 = rect_of(w, editor_row(w, 0u64))
+    let row3 = rect_of(w, editor_row(w, 3u64))
+    assert row0.y == 60.0 && row0.h == 20.0
+    assert row3.y == 120.0
+    let status_r = rect_of(w, root.child("status"))
+    assert status_r.y == 696.0 && status_r.h == 24.0
+    let panel_r = rect_of(w, root.child("panel"))
+    assert panel_r.y == 556.0 && panel_r.h == 140.0
+    // No palette until requested.
+    assert !has_node(w, root.child("palette"))
+}
+
+test "explorer click opens a file, tabs switch, and editor click maps to line and column" {
+    let app = new_state()
+    let w = ui.Scene.open<Msg>(8192, 1100.0, 720.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    frame(mut w, app, mut sh)
+
+    // Click Explorer row for src/editor.blood.
+    let file1 = rect_of(w, ui.key("root").child("main").child("sidebar").index(1u64))
+    click_at(mut w, mut app, file1.x + file1.w * 0.5, file1.y + file1.h * 0.5)
+    frame(mut w, app, mut sh)
+    assert app.tabs.len() == 2u64
+    assert app.active == 1u64
+    assert app.tabs[1].name == "editor.blood"
+    let tab1 = w.a11y.speak(tab_root(1u64).child("name"))
+    assert tab1.contains("editor.blood")
+    // Active file switches in the sidebar highlight; clicking its row again reuses the tab.
+    click_at(mut w, mut app, file1.x + file1.w * 0.5, file1.y + file1.h * 0.5)
+    frame(mut w, app, mut sh)
+    assert app.tabs.len() == 2u64
+    assert app.active == 1u64
+
+    // Click editor line 3 (0-based), column 4. Surface x=264, y=60; rows are 20 pt; gutter is
+    // digits(13 lines) * 9 + 16 = 34; each column is 7.5 pt.
+    let surface_r = rect_of(w, ui.key("root").child("main").child("editor").child("surface"))
+    let click_x = surface_r.x + 34.0 + 7.5 * 4.0 + 3.0
+    let click_y = surface_r.y + 3.0 * 20.0 + 10.0
+    click_at(mut w, mut app, click_x, click_y)
+    frame(mut w, app, mut sh)
+    assert app.tabs[1].caret_line == 3u64
+    assert app.tabs[1].caret_col == 4u64
+    let pos = w.a11y.speak(ui.key("root").child("status").child("pos"))
+    assert pos.contains("Ln 4, Col 5")
+
+    // Tab strip: click the first tab to activate main.blood; click the second to return.
+    let t0 = rect_of(w, tab_root(0u64))
+    click_at(mut w, mut app, t0.x + t0.w * 0.5, t0.y + t0.h * 0.5)
+    frame(mut w, app, mut sh)
+    assert app.active == 0u64
+    let t1 = rect_of(w, tab_root(1u64))
+    click_at(mut w, mut app, t1.x + t1.w * 0.5, t1.y + t1.h * 0.5)
+    frame(mut w, app, mut sh)
+    assert app.active == 1u64
+
+    // Explorer row 0 re-activates the already-open main.blood tab instead of duplicating it.
+    let file0 = rect_of(w, ui.key("root").child("main").child("sidebar").index(0u64))
+    click_at(mut w, mut app, file0.x + file0.w * 0.5, file0.y + file0.h * 0.5)
+    frame(mut w, app, mut sh)
+    assert app.tabs.len() == 2u64
+    assert app.active == 0u64
+
+    // Activity bar button 1 switches the sidebar to the stub view; button 0 returns to Explorer.
+    let act1 = rect_of(w, ui.key("root").child("main").child("activity").child("act-1"))
+    click_at(mut w, mut app, act1.x + act1.w * 0.5, act1.y + act1.h * 0.5)
+    frame(mut w, app, mut sh)
+    assert app.activity == 1u64
+    let placeholder = w.a11y.speak(ui.key("root").child("main").child("sidebar").child("placeholder").child("p"))
+    assert placeholder.contains("View 1")
+}
+
+test "typing, Enter, Backspace, undo/redo, dirty marker, and Ctrl+S save" {
+    let app = new_state()
+    let w = ui.Scene.open<Msg>(8192, 1100.0, 720.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    frame(mut w, app, mut sh)
+
+    // Click blank line index 2, column 0.
+    let surface_r = rect_of(w, ui.key("root").child("main").child("editor").child("surface"))
+    let line_count = app.tabs[0].buffer.line_count()
+    let gw: f32 = if line_count >= 10u64 { 34.0 } else { 25.0 }
+    click_at(mut w, mut app, surface_r.x + gw, surface_r.y + 2.0 * 20.0 + 10.0)
+    frame(mut w, app, mut sh)
+    assert app.tabs[0].caret_line == 2u64
+    assert app.tabs[0].caret_col == 0u64
+
+    type_str(mut w, mut app, "ab")
+    frame(mut w, app, mut sh)
+    assert app.tabs[0].buffer.line(2u64) == "ab"
+    assert app.tabs[0].caret_col == 2u64
+    let status = w.a11y.speak(ui.key("root").child("status").child("status-text"))
+    assert status.contains("Editing")
+    let tab_name = w.a11y.speak(tab_root(0u64).child("name"))
+    assert tab_name.contains("main.blood *")
+
+    press(mut w, mut app, .Enter)
+    frame(mut w, app, mut sh)
+    assert app.tabs[0].caret_line == 3u64
+    assert app.tabs[0].caret_col == 0u64
+    assert app.tabs[0].buffer.line(4u64) == "struct Point {"
+
+    press(mut w, mut app, .Backspace)
+    frame(mut w, app, mut sh)
+    assert app.tabs[0].caret_line == 2u64
+    assert app.tabs[0].caret_col == 2u64
+    assert app.tabs[0].buffer.line(2u64) == "ab"
+    assert app.tabs[0].buffer.line(3u64) == "struct Point {"
+
+    // Arrow keys: Home, End, Down, Left, Right.
+    press(mut w, mut app, .Home)
+    assert app.tabs[0].caret_col == 0u64
+    press(mut w, mut app, .End)
+    assert app.tabs[0].caret_col == 2u64
+    press(mut w, mut app, .Down)
+    assert app.tabs[0].caret_line == 3u64
+    press(mut w, mut app, .Up)
+    assert app.tabs[0].caret_line == 2u64
+
+    // Ctrl+Z undo chain: backspace, Enter, 'b', 'a'.
+    press_mods(mut w, mut app, .Char { ch: 122u32 }, ui.Mods { cmd: true })
+    assert app.tabs[0].buffer.line(3u64) == ""
+    assert app.tabs[0].buffer.line(4u64) == "struct Point {"
+    press_mods(mut w, mut app, .Char { ch: 122u32 }, ui.Mods { cmd: true })
+    assert app.tabs[0].buffer.line(2u64) == "ab"
+    assert app.tabs[0].buffer.line(3u64) == "struct Point {"
+    press_mods(mut w, mut app, .Char { ch: 122u32 }, ui.Mods { cmd: true })
+    assert app.tabs[0].buffer.line(2u64) == "a"
+    press_mods(mut w, mut app, .Char { ch: 122u32 }, ui.Mods { cmd: true })
+    assert app.tabs[0].buffer.line(2u64) == ""
+
+    // Ctrl+Y redo restores 'a', then 'b'.
+    press_mods(mut w, mut app, .Char { ch: 121u32 }, ui.Mods { cmd: true })
+    assert app.tabs[0].buffer.line(2u64) == "a"
+    press_mods(mut w, mut app, .Char { ch: 121u32 }, ui.Mods { cmd: true })
+    assert app.tabs[0].buffer.line(2u64) == "ab"
+
+    // Still dirty; Ctrl+S records the saved revision and clears the tab's dirty marker.
+    press_mods(mut w, mut app, .Char { ch: 115u32 }, ui.Mods { cmd: true })
+    frame(mut w, app, mut sh)
+    let saved_status = w.a11y.speak(ui.key("root").child("status").child("status-text"))
+    assert saved_status.contains("Saved main.blood")
+    let saved_tab = w.a11y.speak(tab_root(0u64).child("name"))
+    assert saved_tab.contains("main.blood")
+    assert !saved_tab.contains("*")
+
+    // Tab inserts four spaces at the caret and Delete removes one byte forward.
+    press(mut w, mut app, .End)
+    press(mut w, mut app, .Tab)
+    assert app.tabs[0].buffer.line(2u64) == "ab    "
+    press(mut w, mut app, .Home)
+    press(mut w, mut app, .Delete)
+    assert app.tabs[0].buffer.line(2u64) == "b    "
+}
+
+test "command palette opens focused, takes typed and IME text, executes, and closes" {
+    let app = new_state()
+    let w = ui.Scene.open<Msg>(8192, 1100.0, 720.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    frame(mut w, app, mut sh)
+
+    // F1 opens the palette and requests focus on the text field.
+    press(mut w, mut app, .F { n: 1u8 })
+    frame(mut w, app, mut sh)
+    assert app.palette_open
+    assert has_node(w, ui.key("root").child("palette"))
+    let field_hint = w.a11y.speak(ui.key("root").child("palette").child("box").child("input"))
+    assert field_hint.len() > 0u64
+
+    // Typed characters edit the focused palette field (not the document).
+    type_str(mut w, mut app, "panel")
+    assert app.palette_query == "panel"
+    assert app.tabs[0].buffer.line(2u64) == ""
+    frame(mut w, app, mut sh)
+    assert app.panel_open
+
+    // Enter executes "panel" (toggles the panel) and closes the palette.
+    press(mut w, mut app, .Enter)
+    frame(mut w, app, mut sh)
+    assert !app.palette_open
+    assert !app.panel_open
+    let toggled = w.a11y.speak(ui.key("root").child("status").child("status-text"))
+    assert toggled.contains("Toggled panel")
+    // With the panel closed the editor surface grows to the status bar.
+    let surface_r = rect_of(w, ui.key("root").child("main").child("editor").child("surface"))
+    assert surface_r.y == 60.0
+    assert !has_node(w, ui.key("root").child("panel"))
+
+    // Ctrl+Shift+P reopens the palette with a cleared query; Escape closes it unchanged.
+    press_mods(mut w, mut app, .Char { ch: 112u32 }, ui.Mods { cmd: true, shift: true })
+    frame(mut w, app, mut sh)
+    assert app.palette_open
+    assert app.palette_query == ""
+    press(mut w, mut app, .Escape)
+    frame(mut w, app, mut sh)
+    assert !app.palette_open
+    assert !app.panel_open
+
+    // IME: preedit then commit a CJK character into the palette field, then execute "explorer".
+    press(mut w, mut app, .F { n: 1u8 })
+    frame(mut w, app, mut sh)
+    assert app.palette_open
+    w.input_with(mut app, .Preedit { text: "你", cursor_start: 3u32, cursor_end: 3u32 }, draw, headless_on)
+    assert app.tabs[0].buffer.line(2u64) == ""
+    w.input_with(mut app, .Commit { text: "你", composed: true }, draw, headless_on)
+    frame(mut w, app, mut sh)
+    assert app.palette_query == "你"
+    // Clearing the field via Escape then reopening proves the query resets per open.
+    press(mut w, mut app, .Escape)
+    frame(mut w, app, mut sh)
+    assert !app.palette_open
+
+    press_mods(mut w, mut app, .Char { ch: 112u32 }, ui.Mods { cmd: true, shift: true })
+    frame(mut w, app, mut sh)
+    type_str(mut w, mut app, "explorer")
+    assert app.palette_query == "explorer"
+    press(mut w, mut app, .Enter)
+    frame(mut w, app, mut sh)
+    assert !app.palette_open
+    assert !app.sidebar_open
+    assert !has_node(w, ui.key("root").child("main").child("sidebar"))
+    let st = w.a11y.speak(ui.key("root").child("status").child("status-text"))
+    assert st.contains("Toggled Explorer")
+
+    // The status bar button toggles the panel back on without the palette.
+    let btn = rect_of(w, ui.key("root").child("status").child("panel-toggle"))
+    click_at(mut w, mut app, btn.x + btn.w * 0.5, btn.y + btn.h * 0.5)
+    frame(mut w, app, mut sh)
+    assert app.panel_open
+}
+
+test "resize relayouts the workbench and visible editor rows follow the window height" {
+    let app = new_state()
+    let w = ui.Scene.open<Msg>(8192, 1100.0, 720.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    frame(mut w, app, mut sh)
+    // Initial 720 height: main 530, surface 496 -> 24 visible rows (sample has 21 lines).
+    let line_count = app.tabs[0].buffer.line_count()
+    assert line_count >= 20u64
+    assert has_node(w, editor_row(w, line_count - 1u64))
+    assert !has_node(w, editor_row(w, line_count))
+
+    w.input_with(mut app, .Resize { width: 900.0, height: 500.0 }, draw, headless_on)
+    frame(mut w, app, mut sh)
+    let root_r = rect_of(w, ui.key("root"))
+    assert root_r.w == 900.0 && root_r.h == 500.0
+    let status_r = rect_of(w, ui.key("root").child("status"))
+    assert status_r.y == 476.0 && status_r.h == 24.0
+    let surface_r = rect_of(w, ui.key("root").child("main").child("editor").child("surface"))
+    // main = 500 - 26 - 140 - 24 = 310; surface = 310 - 34 = 276; 276 / 20 = 13 rows.
+    assert surface_r.h == 276.0
+    assert has_node(w, editor_row(w, 12u64))
+    assert !has_node(w, editor_row(w, 13u64))
+
+    // Shrinking the window does not change the buffer or the active tab.
+    assert app.tabs.len() == 1u64
+    assert app.active == 0u64
+}

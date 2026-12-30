@@ -1,0 +1,260 @@
+﻿namespace ide_editor
+
+/// Where an editor pane is scrolled. `rows` is how many full lines fit in the pane.
+@derive(Copy, Eq, Show)
+pub struct Viewport {
+    pub first_line: u64 = 0
+    pub rows: u64 = 0
+    pub scroll_x: f64 = 0.0
+}
+
+/// Fixed cell metrics used by the Phase 0 editor. A real monospace measure can replace these
+/// values without changing any caller.
+@derive(Copy, Eq, Show)
+pub struct Metrics {
+    pub line_height: f64 = 20.0
+    pub char_width: f64 = 8.0
+    pub gutter_pad: f64 = 12.0
+    pub text_left: f64 = 8.0
+}
+
+/// A point in viewport-local coordinates (points from the pane's top-left corner).
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+/// The highest `first_line` that still shows buffer content.
+pub fn max_first_line(line_count: u64, rows: u64) -> u64 {
+    if line_count > rows { line_count - rows } else { 0 }
+}
+
+/// Clamps a viewport against the buffer and returns the half-open range of visible lines.
+pub fn visible_range(line_count: u64, vp: Viewport) -> (u64, u64) {
+    let first = std.num.min<u64>(vp.first_line, max_first_line(line_count, vp.rows))
+    let rows = std.num.min<u64>(vp.rows, line_count - std.num.min<u64>(first, line_count))
+    (first, first + rows)
+}
+
+/// Scrolls as little as needed to make `line` visible.
+pub fn Viewport.scroll_to_line(mut vp: Viewport, line: u64, line_count: u64) {
+    let first = std.num.min<u64>(vp.first_line, max_first_line(line_count, vp.rows))
+    let next = first
+    if vp.rows > 0u64 {
+        if line < first {
+            next = line
+        } else if line >= first + vp.rows {
+            next = line - vp.rows + 1u64
+        }
+    }
+    vp.first_line = std.num.min<u64>(next, max_first_line(line_count, vp.rows))
+}
+
+/// Scrolls horizontally just enough to keep a caret column inside `view_w`.
+pub fn Viewport.scroll_to_col(mut vp: Viewport, gutter: f64, col: u64, view_w: f64, m: Metrics) {
+    let left = gutter + m.text_left
+    let caret = left + col.to_f64() * m.char_width
+    let width = std.f64.max(view_w - left, m.char_width)
+    if caret - vp.scroll_x > left + width - m.char_width {
+        vp.scroll_x = caret - left - width + m.char_width
+    }
+    if caret - vp.scroll_x < left {
+        vp.scroll_x = caret - left
+    }
+    if vp.scroll_x < 0.0 {
+        vp.scroll_x = 0.0
+    }
+}
+
+/// Number of decimal digits needed for line numbers up to `line_count`.
+pub fn digits(line_count: u64) -> u64 {
+    let n = if line_count > 0u64 { line_count } else { 1u64 }
+    let d = 1u64
+    while n >= 10u64 {
+        n /= 10u64
+        d += 1u64
+    }
+    d
+}
+
+/// Width reserved for the line-number gutter.
+pub fn gutter_width(line_count: u64, m: Metrics) -> f64 {
+    digits(line_count).to_f64() * m.char_width + m.gutter_pad * 2.0
+}
+
+/// Row top for a buffer line, relative to the viewport top. Negative when scrolled past the line.
+pub fn row_y(vp: Viewport, line: u64, m: Metrics) -> f64 {
+    let delta: i64 = line.to_i64() - vp.first_line.to_i64()
+    delta.to_f64() * m.line_height
+}
+
+/// Buffer line under a viewport-local y coordinate.
+pub fn line_at_y(vp: Viewport, y: f64, m: Metrics) -> u64 {
+    let clamped = std.f64.max(y, 0.0)
+    vp.first_line + (clamped / m.line_height).to_u64()
+}
+
+/// Caret x for a byte column, relative to the viewport left edge.
+pub fn caret_x(vp: Viewport, gutter: f64, col: u64, m: Metrics) -> f64 {
+    gutter + m.text_left + col.to_f64() * m.char_width - vp.scroll_x
+}
+
+/// Caret rectangle for a buffer position inside the visible range.
+pub fn caret_rect(vp: Viewport, gutter: f64, line: u64, col: u64, m: Metrics) -> Rect {
+    Rect { x: caret_x(vp, gutter, col, m), y: row_y(vp, line, m), w: 2.0, h: m.line_height }
+}
+
+/// Nearest byte column for a viewport-local x coordinate inside a line of `line_len` bytes.
+pub fn column_at_x(vp: Viewport, gutter: f64, x: f64, m: Metrics, line_len: u64) -> u64 {
+    let local = x - gutter - m.text_left + vp.scroll_x
+    if local <= 0.0 { return 0 }
+    let col = (local / m.char_width + 0.5).to_u64()
+    std.num.min<u64>(col, line_len)
+}
+
+/// Horizontal selection band `[from_col, to_col)` on one line.
+pub fn selection_rect(vp: Viewport, gutter: f64, line: u64, from_col: u64, to_col: u64, m: Metrics) -> Rect {
+    let x0 = caret_x(vp, gutter, from_col, m)
+    let x1 = caret_x(vp, gutter, to_col, m)
+    Rect { x: x0, y: row_y(vp, line, m), w: x1 - x0, h: m.line_height }
+}
+
+/// Cached syntax spans and lexer checkpoints for one buffer.
+///
+/// `states[i]` is the lexer state before line `i`, so lexing can resume at any valid line.
+/// `valid` is the number of leading lines whose spans and following checkpoint are current.
+pub struct HighlightCache {
+    language: str
+    lines: u64 = 0
+    valid: u64 = 0
+    revision: u64 = 0
+    spans: Vec<Vec<syntax.Span>> = Vec.new<Vec<syntax.Span>>()
+    states: Vec<syntax.Lexer> = Vec.new<syntax.Lexer>()
+}
+
+pub fn HighlightCache.new(language: str) -> HighlightCache {
+    HighlightCache { language: language.clone() }
+}
+
+pub fn HighlightCache.language(c: HighlightCache) -> str { c.language.clone() }
+
+pub fn HighlightCache.line_count(c: HighlightCache) -> u64 { c.lines }
+
+/// How many leading lines currently have valid cached spans.
+pub fn HighlightCache.valid_lines(c: HighlightCache) -> u64 { c.valid }
+
+pub fn HighlightCache.span_count(c: HighlightCache, line: u64) -> u64 {
+    if line >= c.valid { return 0 }
+    c.spans[line].len()
+}
+
+pub fn HighlightCache.span_at(c: HighlightCache, line: u64, ix: u64) -> syntax.Span {
+    c.spans[line][ix]
+}
+
+/// Tone covering a byte column, or `.Plain` when no span matches.
+pub fn HighlightCache.tone_at(c: HighlightCache, line: u64, col: u64) -> syntax.Tone {
+    if line >= c.valid { return .Plain }
+    let spans = c.spans[line]
+    for i in 0..spans.len() {
+        let sp = spans[i]
+        if col >= sp.start && col < sp.end { return sp.tone }
+    }
+    .Plain
+}
+
+fn HighlightCache.resize_storage(mut c: HighlightCache, count: u64) {
+    while c.spans.len() > count {
+        let _ = c.spans.pop() ?? Vec.new<syntax.Span>()
+    }
+    while c.spans.len() < count {
+        c.spans.push(Vec.new<syntax.Span>())
+    }
+    let want_states = count + 1u64
+    while c.states.len() > want_states {
+        let _ = c.states.pop() ?? syntax.start(c.language)
+    }
+    while c.states.len() < want_states {
+        c.states.push(syntax.start(c.language))
+    }
+}
+
+/// Brings the cache in line with the buffer after edits.
+///
+/// An edit only invalidates lines from the lowest changed line onward. When the line count is
+/// unchanged, re-lexing stops as soon as the checkpoint matches the previous one; when lines were
+/// inserted or removed, the tail becomes lazy and is lexed on demand by `ensure`.
+pub fn HighlightCache.sync(mut c: HighlightCache, mut b: ide_text.TextBuffer) {
+    let rev = b.revision()
+    let count = b.line_count()
+    if rev == c.revision && count == c.lines { return }
+    let dirty = b.take_dirty()
+    let old_lines = c.lines
+    let old_valid = c.valid
+    if old_lines == 0u64 || dirty is .None {
+        c.resize_storage(count)
+        c.states[0] = syntax.start(c.language)
+        c.valid = 0
+        c.lines = count
+        c.revision = rev
+        return
+    }
+    let .Some(start) = dirty else { return }
+    c.resize_storage(count)
+    let keep = std.num.min<u64>(std.num.min<u64>(old_valid, start), count)
+    if count != old_lines {
+        c.valid = keep
+        c.lines = count
+        c.revision = rev
+        return
+    }
+    c.valid = keep
+    if start < old_valid {
+        let lex = c.states[start]
+        let i = start
+        while i < old_valid {
+            let old_next = c.states[i + 1u64]
+            c.spans[i].clear()
+            syntax.lex_line(mut lex, b.line(i), mut c.spans[i])
+            c.states[i + 1u64] = lex
+            i += 1u64
+            if old_next == lex { break }
+        }
+        c.valid = old_valid
+    }
+    c.lines = count
+    c.revision = rev
+}
+
+/// Lexes cached spans through `through_line` (inclusive), resuming from the valid prefix.
+pub fn HighlightCache.ensure(mut c: HighlightCache, b: ide_text.TextBuffer, through_line: u64) {
+    if c.lines == 0u64 { return }
+    let target = std.num.min<u64>(through_line, c.lines - 1u64)
+    if c.valid > target { return }
+    let lex = c.states[c.valid]
+    let i = c.valid
+    while i <= target {
+        c.spans[i].clear()
+        syntax.lex_line(mut lex, b.line(i), mut c.spans[i])
+        c.states[i + 1u64] = lex
+        i += 1u64
+    }
+    c.valid = target + 1u64
+}
+
+/// Convenience: sync, then ensure everything visible in `vp` is lexed and return the visible range.
+pub fn HighlightCache.visible_lines(mut c: HighlightCache, mut b: ide_text.TextBuffer, vp: Viewport) -> (u64, u64) {
+    c.sync(mut b)
+    let (first, end) = visible_range(b.line_count(), vp)
+    if end > first {
+        c.ensure(b, end - 1u64)
+    }
+    (first, end)
+}
+
+pub fn version() -> str { "0.0.1\n" }
+
+

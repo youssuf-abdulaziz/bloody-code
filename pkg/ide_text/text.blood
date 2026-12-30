@@ -1,0 +1,393 @@
+﻿namespace ide_text
+
+/// A zero-based line and byte-column position. Columns are UTF-8 byte offsets within the line.
+@derive(Copy, Eq, Show)
+pub struct Position {
+    pub line: u64
+    pub col: u64
+}
+
+/// One reversible replacement recorded in the undo history.
+@derive(Eq, Show)
+pub struct Edit {
+    pub line: u64
+    pub col: u64
+    pub removed: str
+    pub inserted: str
+}
+
+/// UTF-8 text stored as lines without their trailing `\n`. A trailing newline yields a final empty line.
+/// This is the Phase 0 storage model: single-line edits touch one line, and multi-line edits pay a splice.
+pub struct TextBuffer {
+    lines: Vec<Vec<u8>>
+    undo: Vec<Edit>
+    redo: Vec<Edit>
+    revision: u64 = 0
+    offsets: Vec<u64> = Vec.new<u64>()
+    offsets_dirty: bool = true
+    /// Lowest line touched since the last `take_dirty`, for incremental re-lexing.
+    dirty: Option<u64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct Stats {
+    pub lines: u64
+    pub bytes: u64
+    pub undo: u64
+    pub redo: u64
+    pub revision: u64
+}
+
+priv fn split_lines(text: str) -> Vec<Vec<u8>> {
+    let bytes: [u8] = text
+    let lines: Vec<Vec<u8>> = Vec.with_capacity<Vec<u8>>(16)
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == 10u8 {
+            let line: Vec<u8> = Vec.with_capacity<u8>(i - start)
+            line.push_bytes(bytes[start..i])
+            lines.push(move line)
+            start = i + 1
+        }
+        i += 1
+    }
+    let last: Vec<u8> = Vec.with_capacity<u8>(bytes.len() - start)
+    last.push_bytes(bytes[start..bytes.len()])
+    lines.push(move last)
+    lines
+}
+
+pub fn TextBuffer.from_text(text: str) -> TextBuffer {
+    TextBuffer {
+        lines: split_lines(text)
+        undo: Vec.new<Edit>()
+        redo: Vec.new<Edit>()
+        revision: 0
+        offsets: Vec.new<u64>()
+        offsets_dirty: true
+        dirty: .None
+    }
+}
+
+/// Returns the lowest line changed since the previous call, or `.None` when nothing changed.
+/// Line-count changes also invalidate every cached line after the returned line.
+pub fn TextBuffer.take_dirty(mut b: TextBuffer) -> Option<u64> {
+    let d = b.dirty
+    b.dirty = .None
+    d
+}
+
+pub fn TextBuffer.line_count(b: TextBuffer) -> u64 {
+    b.lines.len()
+}
+
+pub fn TextBuffer.revision(b: TextBuffer) -> u64 {
+    b.revision
+}
+
+pub fn TextBuffer.stats(b: TextBuffer) -> Stats {
+    let bytes: u64 = 0
+    for line in b.lines {
+        bytes += line.len()
+    }
+    if b.lines.len() > 0 {
+        bytes += b.lines.len() - 1
+    }
+    Stats { lines: b.lines.len(), bytes, undo: b.undo.len(), redo: b.redo.len(), revision: b.revision }
+}
+
+/// Line contents without the newline. Invalid UTF-8 is replaced, never panic; the buffer only accepts `str` edits.
+pub fn TextBuffer.line(b: TextBuffer, line: u64) -> str {
+    if line >= b.lines.len() {
+        return ""
+    }
+    std.text.from_utf8_lossy(b.lines[line])
+}
+
+pub fn TextBuffer.line_len(b: TextBuffer, line: u64) -> u64 {
+    if line >= b.lines.len() {
+        return 0
+    }
+    b.lines[line].len()
+}
+
+pub fn TextBuffer.text(b: TextBuffer) -> str {
+    let cap: u64 = 0
+    for line in b.lines {
+        cap += line.len() + 1
+    }
+    let out = std.bytes.Bytes.with_capacity(cap)
+    for i in 0..b.lines.len() {
+        if i > 0 {
+            out.push_byte(10u8)
+        }
+        out.push_bytes(b.lines[i])
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn ensure_offsets(mut b: TextBuffer) {
+    if !b.offsets_dirty {
+        return
+    }
+    b.offsets.clear()
+    let at: u64 = 0
+    for i in 0..b.lines.len() {
+        b.offsets.push(at)
+        at += b.lines[i].len() + 1
+    }
+    b.offsets_dirty = false
+}
+
+pub fn TextBuffer.byte_len(mut b: TextBuffer) -> u64 {
+    ensure_offsets(mut b)
+    if b.offsets.len() == 0 {
+        return 0
+    }
+    b.offsets[b.offsets.len() - 1] + b.lines[b.lines.len() - 1].len()
+}
+
+pub fn TextBuffer.offset_of(mut b: TextBuffer, line: u64, col: u64) -> u64 {
+    ensure_offsets(mut b)
+    if line >= b.lines.len() {
+        return b.byte_len()
+    }
+    b.offsets[line] + col
+}
+
+pub fn TextBuffer.position_of(mut b: TextBuffer, offset: u64) -> Position {
+    ensure_offsets(mut b)
+    let total = b.byte_len()
+    let off = std.num.min<u64>(offset, total)
+    let lo: u64 = 0
+    let hi: u64 = b.offsets.len()
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2
+        if b.offsets[mid] <= off {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    let col = std.num.min<u64>(off - b.offsets[lo], b.lines[lo].len())
+    Position { line: lo, col }
+}
+
+/// End position after consuming `count` bytes of buffer text starting at `(line, col)`.
+priv fn advance(b: TextBuffer, line: u64, col: u64, count: u64) -> Position {
+    let l = line
+    let c = col
+    let n = count
+    while n > 0 {
+        let len = b.lines[l].len()
+        let avail = len - c
+        if n <= avail {
+            c += n
+            n = 0
+        } else {
+            n -= avail
+            if l + 1 >= b.lines.len() {
+                c = len
+                n = 0
+            } else {
+                l += 1
+                c = 0
+                n -= 1
+            }
+        }
+    }
+    Position { line: l, col: c }
+}
+
+priv fn extract(b: TextBuffer, line: u64, col: u64, count: u64) -> str {
+    if count == 0 {
+        return ""
+    }
+    let end = advance(b, line, col, count)
+    let out = std.bytes.Bytes.with_capacity(count)
+    if end.line == line {
+        out.push_bytes(b.lines[line][col..end.col])
+    } else {
+        out.push_bytes(b.lines[line][col..])
+        for l in (line + 1)..end.line {
+            out.push_byte(10u8)
+            out.push_bytes(b.lines[l])
+        }
+        out.push_byte(10u8)
+        out.push_bytes(b.lines[end.line][..end.col])
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn delete_internal(mut b: TextBuffer, line: u64, col: u64, count: u64) {
+    if count == 0 {
+        return
+    }
+    let end = advance(b, line, col, count)
+    if end.line == line {
+        let keep = b.lines[line].len() - (end.col - col)
+        let next: Vec<u8> = Vec.with_capacity<u8>(keep)
+        next.push_bytes(b.lines[line][..col])
+        next.push_bytes(b.lines[line][end.col..])
+        b.lines[line] = next
+    } else {
+        let tail = b.lines[end.line].len() - end.col
+        let merged: Vec<u8> = Vec.with_capacity<u8>(col + tail)
+        merged.push_bytes(b.lines[line][..col])
+        merged.push_bytes(b.lines[end.line][end.col..])
+        b.lines[line] = merged
+        let k = end.line
+        while k > line {
+            let _ = b.lines.remove(k) ?? Vec.new<u8>()
+            k -= 1
+        }
+    }
+}
+
+priv fn insert_internal(mut b: TextBuffer, line: u64, col: u64, text: str) {
+    if text.len() == 0 {
+        return
+    }
+    let ins = split_lines(text)
+    let old_len = b.lines[line].len()
+    if ins.len() == 1 {
+        let next: Vec<u8> = Vec.with_capacity<u8>(old_len + ins[0].len())
+        next.push_bytes(b.lines[line][..col])
+        next.push_bytes(ins[0])
+        next.push_bytes(b.lines[line][col..])
+        b.lines[line] = next
+        return
+    }
+    let last_ix = ins.len() - 1
+    let first: Vec<u8> = Vec.with_capacity<u8>(col + ins[0].len())
+    first.push_bytes(b.lines[line][..col])
+    first.push_bytes(ins[0])
+    let last: Vec<u8> = Vec.with_capacity<u8>(ins[last_ix].len() + old_len - col)
+    last.push_bytes(ins[last_ix])
+    last.push_bytes(b.lines[line][col..])
+    b.lines[line] = first
+    let idx = line + 1
+    for k in 1..last_ix {
+        b.lines.insert(idx, ins[k].clone()) ?? ()
+        idx += 1
+    }
+    b.lines.insert(idx, move last) ?? ()
+}
+
+priv fn apply_replace(mut b: TextBuffer, line: u64, col: u64, removed_len: u64, inserted: str) -> str {
+    let removed = extract(b, line, col, removed_len)
+    if removed_len > 0 {
+        delete_internal(mut b, line, col, removed_len)
+    }
+    if inserted.len() > 0 {
+        insert_internal(mut b, line, col, inserted)
+    }
+    b.offsets_dirty = true
+    b.revision += 1
+    b.dirty = match b.dirty {
+        .Some(old) => .Some(std.num.min<u64>(old, line)),
+        .None => .Some(line),
+    }
+    removed
+}
+
+/// Inserts text at `(line, col)` and records one undo entry. Returns false for an out-of-range position.
+pub fn TextBuffer.insert(mut b: TextBuffer, line: u64, col: u64, text: str) -> bool {
+    if line >= b.lines.len() || col > b.lines[line].len() {
+        return false
+    }
+    if text.len() == 0 {
+        return true
+    }
+    let removed = apply_replace(mut b, line, col, 0, text)
+    b.undo.push(Edit { line, col, removed, inserted: text.clone() })
+    b.redo.clear()
+    true
+}
+
+/// Deletes `count` bytes starting at `(line, col)` and records one undo entry. Returns false when out of range.
+pub fn TextBuffer.delete(mut b: TextBuffer, line: u64, col: u64, count: u64) -> bool {
+    if line >= b.lines.len() || col > b.lines[line].len() {
+        return false
+    }
+    if count == 0 {
+        return true
+    }
+    let start_off = b.offset_of(line, col)
+    if count > b.byte_len() - start_off {
+        return false
+    }
+    let removed = apply_replace(mut b, line, col, count, "")
+    b.undo.push(Edit { line, col, removed, inserted: "" })
+    b.redo.clear()
+    true
+}
+
+pub fn TextBuffer.undo(mut b: TextBuffer) -> bool {
+    if b.undo.len() == 0 {
+        return false
+    }
+    let edit = b.undo.pop() ?? Edit { line: 0, col: 0, removed: "", inserted: "" }
+    let _ = apply_replace(mut b, edit.line, edit.col, edit.inserted.len(), edit.removed)
+    b.redo.push(move edit)
+    true
+}
+
+pub fn TextBuffer.redo(mut b: TextBuffer) -> bool {
+    if b.redo.len() == 0 {
+        return false
+    }
+    let edit = b.redo.pop() ?? Edit { line: 0, col: 0, removed: "", inserted: "" }
+    let _ = apply_replace(mut b, edit.line, edit.col, edit.removed.len(), edit.inserted)
+    b.undo.push(move edit)
+    true
+}
+
+/// Finds the next occurrence at or after byte offset `from`. Returns an absolute byte offset.
+pub fn TextBuffer.find(mut b: TextBuffer, needle: str, from: u64) -> Option<u64> {
+    if needle.len() == 0 || from > b.byte_len() {
+        return .None
+    }
+    if needle.contains("\n") {
+        let whole = b.text()
+        let at = whole.find_from(needle, from) ?? u64.MAX
+        return if at == u64.MAX { .None } else { .Some(at) }
+    }
+    let start = b.position_of(from)
+    let line_start = b.offset_of(start.line, 0)
+    let line = start.line
+    while line < b.lines.len() {
+        let text = b.line(line)
+        let col = if line == start.line { start.col } else { 0 }
+        if col <= text.len() {
+            let found = text.find_from(needle, col) ?? u64.MAX
+            if found != u64.MAX {
+                return .Some(line_start + found)
+            }
+        }
+        line_start += b.lines[line].len() + 1
+        line += 1
+    }
+    .None
+}
+
+/// Replaces every non-overlapping occurrence; returns the number of replacements. One undo entry per replacement.
+pub fn TextBuffer.replace_all(mut b: TextBuffer, needle: str, replacement: str) -> u64 {
+    if needle.len() == 0 {
+        return 0
+    }
+    let count: u64 = 0
+    let from: u64 = 0
+    while from <= b.byte_len() {
+        let .Some(at) = b.find(needle, from) else { break }
+        let pos = b.position_of(at)
+        let removed = apply_replace(mut b, pos.line, pos.col, needle.len(), replacement)
+        b.undo.push(Edit { line: pos.line, col: pos.col, removed, inserted: replacement.clone() })
+        b.redo.clear()
+        count += 1
+        from = at + replacement.len()
+    }
+    count
+}
+

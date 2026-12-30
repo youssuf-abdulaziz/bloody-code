@@ -1,0 +1,263 @@
+﻿namespace s3_collab
+
+// Phase 0 spike S3: collaborator-process feasibility.
+//
+// Exercises the five OS seams a Blood IDE needs from a Blood host process:
+//   1. one-shot child process (`blood check`) via std.sys.Process
+//   2. workspace file discovery via `walk`
+//   3. file-change notifications via `watch`
+//   4. LSP over stdio (`blood lsp --stdio`) via std.sys.spawn_io
+//   5. a pseudoterminal shell via `pty` (ConPTY on Windows)
+//
+// Point-in-time measurements on the dev Windows machine; this is a feasibility probe, not a
+// benchmark. Output is captured to docs/phase-0/evidence/s3_collab.txt verbatim.
+
+fn say(s: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out(s) ?? ()
+    let _ = std.sys.Stdio.write_out("\n") ?? ()
+}
+
+fn snip(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let cut = s.floor_char_boundary(max)
+    let head = s[0u64..cut]
+    "${head}..."
+}
+
+fn probe_process() needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let cmd = std.sys.command("blood")
+    std.sys.arg(mut cmd, "check")
+    std.sys.arg(mut cmd, "pkg/ide_text")
+    let t0 = std.perf.now_ns()
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.Nonzero { output } => output,
+        _ => ?,
+    }
+    let t1 = std.perf.now_ns()
+    let ms = (t1 - t0) / 1_000_000u64
+    let status_text = std.text.show(out.status)
+    say("PROCESS cmd=\"blood check pkg/ide_text\" elapsed_ms=${ms} status=${status_text} timed_out=${out.timed_out}")
+    say("PROCESS stdout=${snip(out.stdout.trim(), 160)}")
+    say("PROCESS stderr_len=${out.stderr.len()}")
+}
+
+fn probe_walk(root: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let t0 = std.perf.now_ns()
+    let opts = walk.Options.from_strs([root.clone()])
+    let w = walk.Walk.new(move opts)
+    let files = 0u64
+    let dirs = 0u64
+    let total = 0u64
+    let samples: Vec<str> = Vec.with_capacity(5u64)
+    loop {
+        let ent = match w.next() {
+            .Some(e) => e,
+            .None => break,
+        }
+        total += 1u64
+        match ent.kind {
+            .File => {
+                files += 1u64
+                if samples.len() < 5u64 {
+                    samples.push(ent.rel.display_safe())
+                }
+            }
+            .Dir => {
+                dirs += 1u64
+            }
+            _ => {}
+        }
+    }
+    let t1 = std.perf.now_ns()
+    let ms = (t1 - t0) / 1_000_000u64
+    say("WALK root=${root} total=${total} files=${files} dirs=${dirs} elapsed_ms=${ms}")
+    for i in 0..samples.len() {
+        let sample = samples[i]
+        say("WALK sample rel=${sample}")
+    }
+}
+
+fn wait_watch_events(mut w: watch.Watch, mut out: Vec<watch.Event>, budget_ms: u64) -> u64 needs { std.os.Libc, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let start = std.sys.Clock.now()
+    let budget_ns = budget_ms * 1_000_000u64
+    loop {
+        let _ = w.next_batch(mut out, 50u64)?
+        let now = std.sys.Clock.now()
+        if out.len() > 0u64 { return out.len() }
+        if now >= start + budget_ns { return out.len() }
+    }
+}
+
+fn probe_watch(root: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let dir = std.path.join(root, "watch")
+    std.sys.Fs.make_dir_all(dir)?
+    let file = std.path.join(dir, "a.txt")
+    std.sys.write_text(file, "alpha")?
+    let cfg = watch.Config.new()
+    cfg.coalesce_ms = 40u64
+    let w = watch.Watch.open(move cfg)?
+    defer watch.Watch.close(move w)
+    let attached = w.attach(dir)
+    let attached_n = match attached {
+        .Some(id) => id.to_u64(),
+        .None => 0u64,
+    }
+    let watched = w.count()
+    say("WATCH root=${dir} attach_id=${attached_n} watched_dirs=${watched}")
+    let events: Vec<watch.Event> = Vec.with_capacity(16u64)
+    std.sys.write_text(file, "alpha beta")?
+    let n = wait_watch_events(mut w, mut events, 3000u64)?
+    say("WATCH events=${n}")
+    for i in 0..events.len() {
+        let ev = events[i]
+        let kind_text = match ev.kind {
+            .Create => "Create",
+            .Update => "Update",
+            .Delete => "Delete",
+        }
+        say("WATCH event kind=${kind_text} path=${ev.path}")
+    }
+}
+
+// Reads whatever the LSP child has emitted into `rx` until `needle` appears or the deadline passes.
+// Always returns normally; an I/O timeout is treated as "nothing yet" so the caller keeps the
+// linear child handle and always reaches `child.abort()`.
+fn lsp_read_until(mut child: std.sys.IoChild, mut rx: std.bytes.Bytes, needle: str, budget_ms: u64) -> bool {
+    let deadline = std.perf.now_ns() + budget_ms * 1_000_000u64
+    loop {
+        let text = std.text.from_utf8_lossy(rx.view_of())
+        if text.contains(needle) { return true }
+        let now = std.perf.now_ns()
+        if now >= deadline { return false }
+        let left_ms = (deadline - now) / 1_000_000u64
+        let wait_ms = if left_ms > 250u64 { 250u64 } else { left_ms }
+        let _ = try {
+            child.read_stdout_within(mut rx, wait_ms * 1_000_000u64)?
+        } catch {
+            std.sys.IoError { .. } => 0u64,
+        }
+    }
+}
+
+fn probe_lsp(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let repo = r#"D:\Projects\Blood"#
+    let probe_path = std.path.join(repo, r#"spikes\s3_collab\lsp_probe.blood"#)
+    let bad_source = "namespace lsp_probe\n\npub fn broken() -> u8 { \"not a number\" }\n"
+    // The probe file is written so the server has a real workspace file for the URI it diagnoses.
+    // It is removed again below on every exit path after spawn.
+    std.sys.write_text(probe_path, bad_source)?
+
+    let cmd = std.sys.command("blood")
+    std.sys.arg(mut cmd, "lsp")
+    std.sys.arg(mut cmd, "--stdio")
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+
+    let rx = std.bytes.Bytes.with_capacity(65536u64)
+
+    let init_body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":"file:///D:/Projects/Blood","capabilities":{}}}"#
+    let init_frame = "Content-Length: ${init_body.len}\r\n\r\n${init_body}"
+    let wrote_init = try {
+        child.write_all(std.bytes.of_str(init_frame))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let got_init = lsp_read_until(mut child, mut rx, "\"id\":1", 5000u64)
+    let init_text = std.text.from_utf8_lossy(rx.view_of())
+    let server_name = if init_text.contains("serverInfo") { "present" } else { "absent" }
+    say("LSP spawn=ok wrote_initialize=${wrote_init} got_initialize_response=${got_init} serverInfo=${server_name}")
+    say("LSP initialize_bytes=${rx.len()} snippet=${snip(init_text.trim(), 220)}")
+
+    let inited_body = r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#
+    let _ = try {
+        child.write_all(std.bytes.of_str("Content-Length: ${inited_body.len}\r\n\r\n${inited_body}"))?
+    } catch {
+        std.sys.IoError { .. } => ()
+    }
+
+    let open_body = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///D:/Projects/Blood/spikes/s3_collab/lsp_probe.blood\",\"languageId\":\"blood\",\"version\":1,\"text\":\"namespace lsp_probe\\n\\npub fn broken() -> u8 { \\\"not a number\\\" }\\n\"}}}"
+    let _ = try {
+        child.write_all(std.bytes.of_str("Content-Length: ${open_body.len}\r\n\r\n${open_body}"))?
+    } catch {
+        std.sys.IoError { .. } => ()
+    }
+
+    let got_diag = lsp_read_until(mut child, mut rx, "textDocument/publishDiagnostics", 6000u64)
+    let all_text = std.text.from_utf8_lossy(rx.view_of())
+    let has_error_word = all_text.contains("not a number") || all_text.contains("mismatch") || all_text.contains("u8")
+    let diag_idx = try {
+        all_text.find("publishDiagnostics")?
+    } catch {
+        std.NotFound => 0u64,
+    }
+    let diag_from = all_text.floor_char_boundary(diag_idx)
+    let diag_text = if diag_idx > 0u64 { all_text[diag_from..].clone() } else { all_text.clone() }
+    say("LSP got_publishDiagnostics=${got_diag} diagnostic_mentions_error=${has_error_word} total_bytes=${rx.len()}")
+    say("LSP diagnostics_snippet=${snip(diag_text.trim(), 420)}")
+
+    child.abort()
+    let _ = try {
+        std.sys.Fs.remove(probe_path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn probe_pty() needs { pty.PtySys, std.os.Libc, std.sys.Stdio } fails { std.sys.IoError } {
+    let opts = pty.SpawnOptions.new(pty.WinSize.new(24u16, 80u16))
+    let p = pty.Pty.spawn("cmd.exe", ["/Q"], opts)?
+    let rx = std.bytes.Bytes.with_capacity(16384u64)
+    let wrote = try {
+        p.write_all("echo pty_probe_ok\r\n")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let deadline = std.perf.now_ns() + 8_000_000_000u64
+    let seen = false
+    loop {
+        let text = std.text.from_utf8_lossy(rx.view_of())
+        if text.contains("pty_probe_ok") { seen = true; break }
+        if std.perf.now_ns() >= deadline { break }
+        let _ = try {
+            p.read_within(mut rx, std.time.millis(200i64))?
+        } catch {
+            std.sys.IoError { .. } => 0u64,
+        }
+    }
+    let resized = try {
+        p.resize(pty.WinSize.new(30u16, 100u16))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let status = p.kill_and_close()
+    let status_text = std.text.show(status)
+    let text = std.text.from_utf8_lossy(rx.view_of())
+    say("PTY spawn=ok wrote=${wrote} saw_marker=${seen} resize_ok=${resized} bytes=${rx.len()} close_status=${status_text}")
+    say("PTY snippet=${snip(text.trim(), 180)}")
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let temp = std.sys.Env.var("TEMP") ?? "."
+        let root = std.path.join(temp, "blood-ide-s3")
+        std.sys.Fs.remove_tree(root)?
+        std.sys.Fs.make_dir_all(root)?
+        say("== S3 collaborator processes (blood-ide phase 0) ==")
+        probe_process()?
+        probe_walk(r#"D:\Projects\Blood\pkg"#)
+        provide { std.os.Libc } {
+            probe_watch(root)?
+        }
+        probe_lsp(root)?
+        provide { pty.PtySys, std.os.Libc } {
+            probe_pty()?
+        }
+        std.sys.Fs.remove_tree(root)?
+        say("== S3 done ==")
+    }
+}
