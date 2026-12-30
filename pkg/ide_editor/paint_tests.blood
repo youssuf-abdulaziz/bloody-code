@@ -104,3 +104,14 @@ test "scrolling moves decorations with the text and skips what is off screen" {
     let w = painted(f)
     assert runs(w, t.text_primary) == ""
 }
+
+test "ranges that start inside a character or overlap are still drawn" {
+    let stale = fixture("aéb\n", Decorations { selection: .Some(range(0, 2, 0, 4)), matches: [range(0, 2, 0, 4)] })
+    let w = painted(stale)
+    let t = stale.look.theme
+    assert fills(w, t.editor_selection) == [ui.Rect.new(16.0, 0.0, 16.0, 20.0)]
+    assert fills(w, t.editor_find_match) == [ui.Rect.new(16.0, 0.0, 16.0, 20.0)]
+    let overlap = fixture("aaaa\n", Decorations { matches: [range(0, 0, 0, 3), range(0, 1, 0, 4)] })
+    let w = painted(overlap)
+    assert fills(w, t.editor_find_match) == [ui.Rect.new(8.0, 0.0, 24.0, 20.0), ui.Rect.new(16.0, 0.0, 24.0, 20.0)]
+}

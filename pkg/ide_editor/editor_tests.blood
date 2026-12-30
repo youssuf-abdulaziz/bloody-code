@@ -176,3 +176,29 @@ test "opening a multi-line string does not recolor a whole file at once" {
     assert c.valid_lines() == LEX_CHUNK_LINES
     assert same_as_fresh(c, b)
 }
+
+test "random edits, undo and redo never leave the cache out of step" {
+    let vp = Viewport { first_line: 0, rows: 100, scroll_x: 0.0 }
+    let pieces = ["x", "\n", "\"\"\"", "a\nb\nc", "// é\n", "\""]
+    let n = 12345u64
+    for _ in 0u64..40u64 {
+        let b = ide_text.TextBuffer.from_text("let a = 1\nlet b = \"é\"\nfn f() {\n}\n// end\n1\n2\n3\n")
+        let c = HighlightCache.new("blood")
+        let _ = c.advance(mut b, vp, 1_000_000_000)
+        for _ in 0u64..15u64 {
+            for _ in 0u64..4u64 {
+                n = (n * 1_103_515_245u64 + 12_345u64) % 2_147_483_648u64
+                let r = n / 65_536u64
+                let line = r % b.line_count()
+                match r % 7u64 {
+                    0 => { let _ = b.undo() }
+                    1 => { let _ = b.redo() }
+                    2 | 3 => { let _ = b.delete(line, b.line_len(line), 1) }
+                    _ => { let _ = b.insert(line, 0, pieces[(r / 7u64) % 6u64]) }
+                }
+            }
+            assert c.advance(mut b, vp, 1_000_000_000)
+            assert same_as_fresh(c, b)
+        }
+    }
+}

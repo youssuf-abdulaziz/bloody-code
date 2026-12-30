@@ -45,19 +45,23 @@ priv struct Pen {
     cell: u64 = 0
 }
 
-priv fn Pen.move_to(mut pen: Pen, text: str, col: u64, tab_size: u64) {
+/// Goes to byte `to`, or to the start of the character it falls in: a range left stale by an edit can
+/// point anywhere. Going back measures the line again from its start.
+priv fn Pen.move_to(mut pen: Pen, text: str, to: u64, tab_size: u64) {
+    let col = text.floor_char_boundary(std.num.min<u64>(to, text.len()))
+    if col < pen.at { pen = Pen {} }
     pen.cell = cell_from(text, pen.at, pen.cell, col, tab_size)
     pen.at = col
 }
 
-/// Screen x of byte `col`, which must not be left of where the pen already is.
+/// Screen x of byte `col`. Asking in order from left to right measures the line only once.
 priv fn Pen.x_at(mut pen: Pen, p: Place, text: str, col: u64) -> f64 {
     pen.move_to(text, col, p.tab)
     p.left + pen.cell.to_f64() * p.char_w
 }
 
 /// Background for the part of `r` on this line. A range that continues below also covers half a cell
-/// for the newline, so selected empty lines are visible. Ranges sharing a `pen` must come in order.
+/// for the newline, so selected empty lines are visible.
 priv fn fill_range<Msg>(mut v: ui.View<Msg>, p: Place, mut pen: Pen, r: Range, line: u64, y: f64, text: str, rgb: u32, outline: Option<u32>) {
     let .Some(part) = r.on_line(line, text.len()) else { return }
     let x0 = pen.x_at(p, text, part.from)
@@ -88,7 +92,7 @@ priv fn squiggle<Msg>(mut v: ui.View<Msg>, x0: f64, x1: f64, y: f64, rgb: u32) {
     }
 }
 
-priv fn paint_diagnostic<Msg>(mut v: ui.View<Msg>, p: Place, d: Diagnostic, line: u64, y: f64, text: str, theme: ide_theme.Theme) {
+priv fn paint_diagnostic<Msg>(mut v: ui.View<Msg>, p: Place, mut pen: Pen, d: Diagnostic, line: u64, y: f64, text: str, theme: ide_theme.Theme) {
     let rgb = match d.severity {
         .Error => theme.diagnostic_error
         .Warning => theme.diagnostic_warning
@@ -103,8 +107,9 @@ priv fn paint_diagnostic<Msg>(mut v: ui.View<Msg>, p: Place, d: Diagnostic, line
             (col, col)
         }
     }
-    let x0 = p.x(text, from)
-    let x1 = std.f64.max(p.x(text, to), x0 + p.char_w)
+    let x0 = pen.x_at(p, text, from)
+    if x0 >= p.width { return }
+    let x1 = std.f64.max(pen.x_at(p, text, to), x0 + p.char_w)
     squiggle(mut v, std.f64.max(x0, 0.0), std.f64.min(x1, p.width), y + p.line_h - 2.0 * SQUIGGLE_THICKNESS, rgb)
 }
 
@@ -213,7 +218,8 @@ pub fn draw_document<Msg>(
                     }
                     .None => {}
                 }
-                for diag in d.diagnostics { paint_diagnostic(mut v, p, diag, line, y, text, t) }
+                let under = Pen {}
+                for diag in d.diagnostics { paint_diagnostic(mut v, p, mut under, diag, line, y, text, t) }
                 if line == caret.line {
                     fill(mut v, p.x(text, caret.col), y, CARET_WIDTH, m.line_height, t.text_primary)
                 }
