@@ -75,3 +75,19 @@ test "a far jump lexes in slices, and always makes progress" {
     assert c.valid_lines() == 1_500
     assert c.advance(mut b, vp, 0)
 }
+
+test "bracket matching lexes at most one chunk past what is highlighted" {
+    let src = std.bytes.Bytes.new()
+    src.push_str("{\n")
+    for _ in 0u64..3_000u64 { src.push_str("let x = 1\n") }
+    src.push_str("}")
+    let b = ide_text.TextBuffer.from_text(src.view_of().to_str()?)
+    let c = HighlightCache.new("blood")
+    c.sync(mut b)
+    assert match_bracket(mut c, b, at(3_001, 0)) is .None
+    assert c.valid_lines() == 0
+    assert match_bracket(mut c, b, at(0, 0)) is .None
+    assert c.valid_lines() == LEX_CHUNK_LINES
+    c.ensure(b, 3_001)
+    assert match_bracket(mut c, b, at(0, 0)) == .Pair { open: at(0, 0), close: at(3_001, 0) }
+}

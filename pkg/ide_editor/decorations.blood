@@ -91,6 +91,7 @@ fn cell_from(text: str, at: u64, cell: u64, col: u64, tab_size: u64) -> u64 {
 }
 
 const BRACKET_SCAN_LINES: u64 = 5_000u64
+const BRACKET_SCAN_BYTES: u64 = 262_144u64
 
 priv fn partner(b: u8) -> Option<(u8, bool)> {
     match b {
@@ -114,9 +115,11 @@ priv fn is_code(c: HighlightCache, line: u64, col: u64) -> bool {
 
 /// Finds the bracket touching the caret, the one after it first, and its partner. Brackets inside
 /// strings and comments are ignored. Gives `.None` rather than a false "unmatched" when the partner
-/// is not within 5,000 lines, so one keystroke never scans a whole large file.
+/// is not within 5,000 lines or 256 KiB, or is over 1,000 lines past what is highlighted so far, so
+/// one keystroke never scans or lexes a whole large file.
 pub fn match_bracket(mut c: HighlightCache, b: ide_text.TextBuffer, caret: ide_text.Position) -> BracketMatch {
-    if caret.line >= b.line_count() { return .None }
+    let lex_limit = c.valid + LEX_CHUNK_LINES
+    if caret.line >= b.line_count() || caret.line >= lex_limit { return .None }
     c.ensure(b, caret.line)
     let text = b.line(caret.line)
     let at = caret.col
@@ -132,7 +135,8 @@ pub fn match_bracket(mut c: HighlightCache, b: ide_text.TextBuffer, caret: ide_t
     let depth = 0u64
     let line = caret.line
     let scanned = 0u64
-    while scanned < BRACKET_SCAN_LINES {
+    let bytes = 0u64
+    while scanned < BRACKET_SCAN_LINES && line < lex_limit {
         c.ensure(b, line)
         let row = b.line(line)
         let n = row.len()
@@ -140,6 +144,8 @@ pub fn match_bracket(mut c: HighlightCache, b: ide_text.TextBuffer, caret: ide_t
         let i = if scanned == 0u64 { at } else if forward { 0u64 } else { n }
         if !forward && scanned > 0u64 && n > 0u64 { i = n - 1u64 }
         while i < n {
+            bytes += 1u64
+            if bytes > BRACKET_SCAN_BYTES { return .None }
             let ch = row.byte(i)
             if (ch == own || ch == other) && is_code(c, line, i) {
                 if ch == own { depth += 1u64 } else { depth -= 1u64 }

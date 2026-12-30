@@ -38,12 +38,31 @@ priv fn Place.x(p: Place, text: str, col: u64) -> f64 {
     p.left + cell_at(text, col, p.tab).to_f64() * p.char_w
 }
 
+/// A position on a line being drawn left to right: byte `at` starts at screen `cell`.
+@derive(Copy)
+priv struct Pen {
+    at: u64 = 0
+    cell: u64 = 0
+}
+
+priv fn Pen.move_to(mut pen: Pen, text: str, col: u64, tab_size: u64) {
+    pen.cell = cell_from(text, pen.at, pen.cell, col, tab_size)
+    pen.at = col
+}
+
+/// Screen x of byte `col`, which must not be left of where the pen already is.
+priv fn Pen.x_at(mut pen: Pen, p: Place, text: str, col: u64) -> f64 {
+    pen.move_to(text, col, p.tab)
+    p.left + pen.cell.to_f64() * p.char_w
+}
+
 /// Background for the part of `r` on this line. A range that continues below also covers half a cell
-/// for the newline, so selected empty lines are visible.
-priv fn fill_range<Msg>(mut v: ui.View<Msg>, p: Place, r: Range, line: u64, y: f64, text: str, rgb: u32, outline: Option<u32>) {
+/// for the newline, so selected empty lines are visible. Ranges sharing a `pen` must come in order.
+priv fn fill_range<Msg>(mut v: ui.View<Msg>, p: Place, mut pen: Pen, r: Range, line: u64, y: f64, text: str, rgb: u32, outline: Option<u32>) {
     let .Some(part) = r.on_line(line, text.len()) else { return }
-    let x0 = p.x(text, part.from)
-    let x1 = p.x(text, part.to) + (if part.past_end { p.char_w / 2.0 } else { 0.0 })
+    let x0 = pen.x_at(p, text, part.from)
+    if x0 >= p.width { return }
+    let x1 = pen.x_at(p, text, part.to) + (if part.past_end { p.char_w / 2.0 } else { 0.0 })
     let border = match outline { .Some(c) => paint_color(c), .None => ui.Color.clear() }
     let _ = v.paint_rect(ui.PaintRect {
         at: ui.Rect.new(x0.to_f32(), y.to_f32(), (x1 - x0).to_f32(), p.line_h.to_f32()),
@@ -87,18 +106,6 @@ priv fn paint_diagnostic<Msg>(mut v: ui.View<Msg>, p: Place, d: Diagnostic, line
     let x0 = p.x(text, from)
     let x1 = std.f64.max(p.x(text, to), x0 + p.char_w)
     squiggle(mut v, std.f64.max(x0, 0.0), std.f64.min(x1, p.width), y + p.line_h - 2.0 * SQUIGGLE_THICKNESS, rgb)
-}
-
-/// A position on a line being drawn left to right: byte `at` starts at screen `cell`.
-@derive(Copy)
-priv struct Pen {
-    at: u64 = 0
-    cell: u64 = 0
-}
-
-priv fn Pen.move_to(mut pen: Pen, text: str, col: u64, tab_size: u64) {
-    pen.cell = cell_from(text, pen.at, pen.cell, col, tab_size)
-    pen.at = col
 }
 
 /// One stretch of text in one color. Tabs split it, because they are space and not a glyph.
@@ -184,20 +191,22 @@ pub fn draw_document<Msg>(
                 let text = b.line(line)
                 if line == caret.line { fill(mut v, 0.0, y, look.text_width, m.line_height, t.editor_current_line) }
                 let i = next_match
+                let pen = Pen {}
                 while i < d.matches.len() && d.matches[i].start.line <= line {
                     if d.current_match == .Some(i) {
-                        fill_range(mut v, p, d.matches[i], line, y, text, t.editor_find_match_current, .Some(t.accent_fg))
+                        fill_range(mut v, p, mut pen, d.matches[i], line, y, text, t.editor_find_match_current, .Some(t.accent_fg))
                     } else {
-                        fill_range(mut v, p, d.matches[i], line, y, text, t.editor_find_match, .None)
+                        fill_range(mut v, p, mut pen, d.matches[i], line, y, text, t.editor_find_match, .None)
                     }
                     if d.matches[i].end.line <= line { next_match = i + 1u64 }
                     i += 1u64
                 }
-                if d.selection is .Some(r) { fill_range(mut v, p, r, line, y, text, t.editor_selection, .None) }
+                if d.selection is .Some(r) { let whole = Pen {}; fill_range(mut v, p, mut whole, r, line, y, text, t.editor_selection, .None) }
                 match d.brackets {
                     .Pair { open, close } => {
-                        fill_range(mut v, p, bracket_range(open), line, y, text, t.editor_match_bracket, .Some(t.accent_fg))
-                        fill_range(mut v, p, bracket_range(close), line, y, text, t.editor_match_bracket, .Some(t.accent_fg))
+                        let pair = Pen {}
+                        fill_range(mut v, p, mut pair, bracket_range(open), line, y, text, t.editor_match_bracket, .Some(t.accent_fg))
+                        fill_range(mut v, p, mut pair, bracket_range(close), line, y, text, t.editor_match_bracket, .Some(t.accent_fg))
                     }
                     .Unmatched { at } => {
                         if at.line == line { fill(mut v, p.x(text, at.col), y + m.line_height - 2.0, m.char_width, 2.0, t.editor_unmatched_bracket) }

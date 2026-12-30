@@ -129,3 +129,50 @@ test "multi-line lexer state carries across lines and through edits" {
 }
 
 
+
+/// The cache must agree with one built from scratch, line by line.
+fn same_as_fresh(c: HighlightCache, b: ide_text.TextBuffer) -> bool {
+    let copy = ide_text.TextBuffer.from_text(b.text())
+    let fresh = HighlightCache.new("blood")
+    fresh.sync(mut copy)
+    fresh.ensure(copy, copy.line_count() - 1)
+    for line in 0..c.valid_lines() {
+        if c.span_count(line) != fresh.span_count(line) { return false }
+        for i in 0..c.span_count(line) { if c.span_at(line, i) != fresh.span_at(line, i) { return false } }
+    }
+    true
+}
+
+test "several edits before one sync leave no stale line" {
+    let vp = Viewport { first_line: 0, rows: 10, scroll_x: 0.0 }
+    let b = ide_text.TextBuffer.from_text("let a = foo\nlet b = 1\nlet cc = \"é\" foo\nlet d = 2\n")
+    let c = HighlightCache.new("blood")
+    let _ = c.advance(mut b, vp, 1_000_000_000)
+    assert b.replace_all("let", "// é") == 4
+    assert c.advance(mut b, vp, 1_000_000_000)
+    assert same_as_fresh(c, b)
+    // One line added and one removed: the count is back, but the lines between have moved.
+    assert b.insert(0, 0, "fn\n")
+    assert b.delete(3, b.line_len(3), 1)
+    assert c.advance(mut b, vp, 1_000_000_000)
+    assert same_as_fresh(c, b)
+    // The other way round, above an earlier edit.
+    assert b.insert(3, 0, "\"x\" ")
+    assert b.insert(1, 0, "7\n")
+    assert b.delete(0, 0, 3)
+    assert c.advance(mut b, vp, 1_000_000_000)
+    assert same_as_fresh(c, b)
+}
+
+test "opening a multi-line string does not recolor a whole file at once" {
+    let src = std.bytes.Bytes.new()
+    for _ in 0u64..5_000u64 { src.push_str("let x = 1\n") }
+    let b = ide_text.TextBuffer.from_text(src.view_of().to_str()?)
+    let c = HighlightCache.new("blood")
+    c.sync(mut b)
+    c.ensure(b, 4_999)
+    assert b.insert(0, 0, "\"\"\"")
+    c.sync(mut b)
+    assert c.valid_lines() == LEX_CHUNK_LINES
+    assert same_as_fresh(c, b)
+}
