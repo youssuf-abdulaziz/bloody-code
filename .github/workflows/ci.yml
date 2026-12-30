@@ -63,10 +63,10 @@ jobs:
           blood test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run S2 editor benchmark harness
+      - name: Editor benchmark (fails when over budget)
         shell: pwsh
         run: |
-          blood run spikes/s2_editor
+          blood run --release spikes/s2_editor
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run S4 extension-host probe
@@ -123,3 +123,8 @@ jobs:
       - name: Check workspace (compile check)
         shell: bash
         run: blood check
+
+      # These start real shells, and the POSIX cases skip themselves on the Windows job.
+      - name: Test the integrated terminal
+        shell: bash
+        run: blood test pkg/ide_terminal

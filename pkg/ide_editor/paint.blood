@@ -1,0 +1,230 @@
+namespace ide_editor
+
+/// How an editor pane looks, apart from its content. `metrics.char_width` must be the advance of
+/// one cell in `font`, from `View.measure_text`; every x position is a cell count times that.
+pub struct Look {
+    pub theme: ide_theme.Theme
+    pub metrics: Metrics
+    pub font: ui.Font
+    pub tab_size: u64 = 4
+    /// Width of the text area right of the gutter. Text that starts past it is not emitted.
+    pub text_width: f64
+}
+
+const SQUIGGLE_STEP: f64 = 2.0
+const SQUIGGLE_THICKNESS: f64 = 1.5
+const CARET_WIDTH: f64 = 2.0
+
+priv fn paint_color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+priv fn fill<Msg>(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, rgb: u32) {
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()),
+        fill: paint_color(rgb),
+    })
+}
+
+/// Where visible lines and cells land in the text area.
+@derive(Copy)
+priv struct Place {
+    left: f64
+    char_w: f64
+    line_h: f64
+    tab: u64
+    width: f64
+}
+
+priv fn Place.x(p: Place, text: str, col: u64) -> f64 {
+    p.left + cell_at(text, col, p.tab).to_f64() * p.char_w
+}
+
+/// A position on a line being drawn left to right: byte `at` starts at screen `cell`.
+@derive(Copy)
+priv struct Pen {
+    at: u64 = 0
+    cell: u64 = 0
+}
+
+/// Goes to byte `to`, or to the start of the character it falls in: a range left stale by an edit can
+/// point anywhere. Going back measures the line again from its start.
+priv fn Pen.move_to(mut pen: Pen, text: str, to: u64, tab_size: u64) {
+    let col = text.floor_char_boundary(std.num.min<u64>(to, text.len()))
+    if col < pen.at { pen = Pen {} }
+    pen.cell = cell_from(text, pen.at, pen.cell, col, tab_size)
+    pen.at = col
+}
+
+/// Screen x of byte `col`. Asking in order from left to right measures the line only once.
+priv fn Pen.x_at(mut pen: Pen, p: Place, text: str, col: u64) -> f64 {
+    pen.move_to(text, col, p.tab)
+    p.left + pen.cell.to_f64() * p.char_w
+}
+
+/// Background for the part of `r` on this line. A range that continues below also covers half a cell
+/// for the newline, so selected empty lines are visible.
+priv fn fill_range<Msg>(mut v: ui.View<Msg>, p: Place, mut pen: Pen, r: Range, line: u64, y: f64, text: str, rgb: u32, outline: Option<u32>) {
+    let .Some(part) = r.on_line(line, text.len()) else { return }
+    let x0 = pen.x_at(p, text, part.from)
+    if x0 >= p.width { return }
+    let x1 = pen.x_at(p, text, part.to) + (if part.past_end { p.char_w / 2.0 } else { 0.0 })
+    let border = match outline { .Some(c) => paint_color(c), .None => ui.Color.clear() }
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(x0.to_f32(), y.to_f32(), (x1 - x0).to_f32(), p.line_h.to_f32()),
+        fill: paint_color(rgb),
+        border_w: if outline is .Some(_) { 1.0 } else { 0.0 },
+        border_color: border,
+    })
+}
+
+priv fn bracket_range(at: ide_text.Position) -> Range {
+    Range { start: at, end: ide_text.Position { line: at.line, col: at.col + 1u64 } }
+}
+
+/// A zigzag under the text: short steps alternating between two heights.
+priv fn squiggle<Msg>(mut v: ui.View<Msg>, x0: f64, x1: f64, y: f64, rgb: u32) {
+    let x = x0
+    let low = false
+    while x < x1 {
+        let w = std.f64.min(SQUIGGLE_STEP, x1 - x)
+        fill(mut v, x, if low { y + SQUIGGLE_THICKNESS } else { y }, w, SQUIGGLE_THICKNESS, rgb)
+        low = !low
+        x += SQUIGGLE_STEP
+    }
+}
+
+priv fn paint_diagnostic<Msg>(mut v: ui.View<Msg>, p: Place, mut pen: Pen, d: Diagnostic, line: u64, y: f64, text: str, theme: ide_theme.Theme) {
+    let rgb = match d.severity {
+        .Error => theme.diagnostic_error
+        .Warning => theme.diagnostic_warning
+        .Info => theme.diagnostic_info
+    }
+    let (from, to) = match d.range.on_line(line, text.len()) {
+        .Some(part) => (part.from, part.to)
+        // A zero-width range, such as "expected `}` here", still needs something to see.
+        .None => {
+            if d.range.start != d.range.end || d.range.start.line != line { return }
+            let col = std.num.min<u64>(d.range.start.col, text.len())
+            (col, col)
+        }
+    }
+    let x0 = pen.x_at(p, text, from)
+    if x0 >= p.width { return }
+    let x1 = std.f64.max(pen.x_at(p, text, to), x0 + p.char_w)
+    squiggle(mut v, std.f64.max(x0, 0.0), std.f64.min(x1, p.width), y + p.line_h - 2.0 * SQUIGGLE_THICKNESS, rgb)
+}
+
+/// One stretch of text in one color. Tabs split it, because they are space and not a glyph.
+/// Returns false once the rest of the line is past the right edge.
+priv fn paint_run<Msg>(mut v: ui.View<Msg>, p: Place, mut pen: Pen, text: str, from: u64, to: u64, y: f64, font: ui.Font, color: ui.Color) -> bool {
+    let start = from
+    while start < to {
+        while start < to && text.byte(start) == '\t' { start += 1u64 }
+        let stop = start
+        while stop < to && text.byte(stop) != '\t' { stop += 1u64 }
+        if stop == start { break }
+        pen.move_to(text, start, p.tab)
+        let x = p.left + pen.cell.to_f64() * p.char_w
+        if x >= p.width { return false }
+        pen.move_to(text, stop, p.tab)
+        let right = p.left + pen.cell.to_f64() * p.char_w
+        if right > 0.0 {
+            // One spare cell so rounding never makes the host cut the last glyph.
+            let _ = v.paint_text(text[start..stop], ui.PaintText {
+                at: ui.Rect.new(x.to_f32(), y.to_f32(), (right - x + p.char_w).to_f32(), p.line_h.to_f32()),
+                color,
+                font,
+            })
+        }
+        start = stop
+    }
+    true
+}
+
+priv fn paint_line_text<Msg>(mut v: ui.View<Msg>, p: Place, c: HighlightCache, line: u64, y: f64, text: str, look: Look) {
+    let pen = Pen {}
+    let n = c.span_count(line)
+    if n == 0u64 {
+        let _ = paint_run(mut v, p, mut pen, text, 0u64, text.len(), y, look.font, paint_color(look.theme.text_primary))
+        return
+    }
+    for i in 0..n {
+        let sp = c.span_at(line, i)
+        if sp.tone is .Space { continue }
+        let color = paint_color(look.theme.syntax_color(sp.tone))
+        if !paint_run(mut v, p, mut pen, text, sp.start, std.num.min<u64>(sp.end, text.len()), y, look.font, color) { return }
+    }
+}
+
+/// Draws the visible part of a document: gutter, syntax colors, decorations and the caret.
+///
+/// Everything is painted straight onto two groups, `gutter` and `text` under `key`, so the frame has
+/// no retained node per line or token. Lex the visible lines first with `HighlightCache.advance`;
+/// lines it has not reached yet are drawn uncolored. Highlights are painted before any text, so they
+/// always sit under it.
+pub fn draw_document<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    b: ide_text.TextBuffer,
+    c: HighlightCache,
+    vp: Viewport,
+    caret: ide_text.Position,
+    d: Decorations,
+    look: Look,
+) {
+    let m = look.metrics
+    let t = look.theme
+    let (first, end) = visible_range(b.line_count(), vp)
+    let gutter = gutter_width(b.line_count(), m)
+    let p = Place { left: m.text_left - vp.scroll_x, char_w: m.char_width, line_h: m.line_height, tab: look.tab_size, width: look.text_width }
+    let area = v.style(ui.Style { bg: .Some(paint_color(t.canvas)), clip_children: true })
+    v.row(key, ui.Box { w: .Fill, h: .Fill, style: area }) { v =>
+        v.col("gutter", ui.Box { w: .Fixed { pt: gutter.to_f32() }, h: .Fill, style: area }) { v =>
+            let font = ui.Font { align: .Right, ..look.font }
+            for line in first..end {
+                let color = if line == caret.line { t.text_primary } else { t.text_muted }
+                let _ = v.paint_text(std.text.show(line + 1u64), ui.PaintText {
+                    at: ui.Rect.new(0.0, ((line - first).to_f64() * m.line_height).to_f32(), (gutter - m.gutter_pad).to_f32(), m.line_height.to_f32()),
+                    color: paint_color(color),
+                    font,
+                })
+            }
+        }
+        v.col("text", ui.Box { w: .Fill, h: .Fill, style: area }) { v =>
+            let next_match = d.first_match_from(first)
+            for line in first..end {
+                let y = (line - first).to_f64() * m.line_height
+                let text = b.line(line)
+                if line == caret.line { fill(mut v, 0.0, y, look.text_width, m.line_height, t.editor_current_line) }
+                let i = next_match
+                let pen = Pen {}
+                while i < d.matches.len() && d.matches[i].start.line <= line {
+                    if d.current_match == .Some(i) {
+                        fill_range(mut v, p, mut pen, d.matches[i], line, y, text, t.editor_find_match_current, .Some(t.accent_fg))
+                    } else {
+                        fill_range(mut v, p, mut pen, d.matches[i], line, y, text, t.editor_find_match, .None)
+                    }
+                    if d.matches[i].end.line <= line { next_match = i + 1u64 }
+                    i += 1u64
+                }
+                if d.selection is .Some(r) { let whole = Pen {}; fill_range(mut v, p, mut whole, r, line, y, text, t.editor_selection, .None) }
+                match d.brackets {
+                    .Pair { open, close } => {
+                        let pair = Pen {}
+                        fill_range(mut v, p, mut pair, bracket_range(open), line, y, text, t.editor_match_bracket, .Some(t.accent_fg))
+                        fill_range(mut v, p, mut pair, bracket_range(close), line, y, text, t.editor_match_bracket, .Some(t.accent_fg))
+                    }
+                    .Unmatched { at } => {
+                        if at.line == line { fill(mut v, p.x(text, at.col), y + m.line_height - 2.0, m.char_width, 2.0, t.editor_unmatched_bracket) }
+                    }
+                    .None => {}
+                }
+                let under = Pen {}
+                for diag in d.diagnostics { paint_diagnostic(mut v, p, mut under, diag, line, y, text, t) }
+                if line == caret.line {
+                    fill(mut v, p.x(text, caret.col), y, CARET_WIDTH, m.line_height, t.text_primary)
+                }
+                paint_line_text(mut v, p, c, line, y, text, look)
+            }
+        }
+    }
+}

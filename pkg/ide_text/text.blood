@@ -25,8 +25,16 @@ pub struct TextBuffer {
     revision: u64 = 0
     offsets: Vec<u64> = Vec.new<u64>()
     offsets_dirty: bool = true
-    /// Lowest line touched since the last `take_dirty`, for incremental re-lexing.
-    dirty: Option<u64> = .None
+    /// Lines touched since the last `take_dirty`, for incremental re-lexing.
+    dirty: Option<DirtyLines> = .None
+}
+
+/// The lines edits have touched, both ends included. While the line count is back to what it was,
+/// every line after `last` is unchanged; `last` may be too high, never too low.
+@derive(Copy, Eq, Show)
+pub struct DirtyLines {
+    pub first: u64
+    pub last: u64
 }
 
 @derive(Copy, Eq, Show)
@@ -70,9 +78,9 @@ pub fn TextBuffer.from_text(text: str) -> TextBuffer {
     }
 }
 
-/// Returns the lowest line changed since the previous call, or `.None` when nothing changed.
-/// Line-count changes also invalidate every cached line after the returned line.
-pub fn TextBuffer.take_dirty(mut b: TextBuffer) -> Option<u64> {
+/// Returns the lines changed since the previous call, or `.None` when nothing changed.
+/// Line-count changes also invalidate every cached line after `first`.
+pub fn TextBuffer.take_dirty(mut b: TextBuffer) -> Option<DirtyLines> {
     let d = b.dirty
     b.dirty = .None
     d
@@ -275,6 +283,14 @@ priv fn insert_internal(mut b: TextBuffer, line: u64, col: u64, text: str) {
     b.lines.insert(idx, move last) ?? ()
 }
 
+priv fn newlines(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' { n += 1 }
+    }
+    n
+}
+
 priv fn apply_replace(mut b: TextBuffer, line: u64, col: u64, removed_len: u64, inserted: str) -> str {
     let removed = extract(b, line, col, removed_len)
     if removed_len > 0 {
@@ -285,9 +301,12 @@ priv fn apply_replace(mut b: TextBuffer, line: u64, col: u64, removed_len: u64, 
     }
     b.offsets_dirty = true
     b.revision += 1
+    let added = newlines(inserted)
+    let last = line + std.num.max<u64>(added, newlines(removed))
     b.dirty = match b.dirty {
-        .Some(old) => .Some(std.num.min<u64>(old, line)),
-        .None => .Some(line),
+        // Lines added above an earlier edit push it down.
+        .Some(old) => .Some(DirtyLines { first: std.num.min<u64>(old.first, line), last: std.num.max<u64>(old.last + added, last) }),
+        .None => .Some(DirtyLines { first: line, last }),
     }
     removed
 }

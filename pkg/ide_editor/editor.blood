@@ -158,10 +158,13 @@ pub fn HighlightCache.span_at(c: HighlightCache, line: u64, ix: u64) -> syntax.S
 /// Tone covering a byte column, or `.Plain` when no span matches.
 pub fn HighlightCache.tone_at(c: HighlightCache, line: u64, col: u64) -> syntax.Tone {
     if line >= c.valid { return .Plain }
-    let spans = c.spans[line]
-    for i in 0..spans.len() {
-        let sp = spans[i]
-        if col >= sp.start && col < sp.end { return sp.tone }
+    // Spans are in order, and a minified line can have a hundred thousand of them.
+    let lo = 0u64
+    let hi = c.spans[line].len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        let sp = c.spans[line][mid]
+        if col < sp.start { hi = mid } else if col >= sp.end { lo = mid + 1u64 } else { return sp.tone }
     }
     .Plain
 }
@@ -185,8 +188,9 @@ fn HighlightCache.resize_storage(mut c: HighlightCache, count: u64) {
 /// Brings the cache in line with the buffer after edits.
 ///
 /// An edit only invalidates lines from the lowest changed line onward. When the line count is
-/// unchanged, re-lexing stops as soon as the checkpoint matches the previous one; when lines were
-/// inserted or removed, the tail becomes lazy and is lexed on demand by `ensure`.
+/// unchanged, re-lexing stops once it is past every edit and the checkpoint matches the previous one.
+/// Otherwise the tail becomes lazy and is lexed on demand by `ensure`: when lines were inserted or
+/// removed, and when an edit such as opening a multi-line string recolors more than one chunk.
 pub fn HighlightCache.sync(mut c: HighlightCache, mut b: ide_text.TextBuffer) {
     let rev = b.revision()
     let count = b.line_count()
@@ -202,7 +206,8 @@ pub fn HighlightCache.sync(mut c: HighlightCache, mut b: ide_text.TextBuffer) {
         c.revision = rev
         return
     }
-    let .Some(start) = dirty else { return }
+    let .Some(edits) = dirty else { return }
+    let start = edits.first
     c.resize_storage(count)
     let keep = std.num.min<u64>(std.num.min<u64>(old_valid, start), count)
     if count != old_lines {
@@ -215,15 +220,17 @@ pub fn HighlightCache.sync(mut c: HighlightCache, mut b: ide_text.TextBuffer) {
     if start < old_valid {
         let lex = c.states[start]
         let i = start
-        while i < old_valid {
+        let stop = std.num.min<u64>(old_valid, start + LEX_CHUNK_LINES)
+        let settled = false
+        while i < stop {
             let old_next = c.states[i + 1u64]
             c.spans[i].clear()
             syntax.lex_line(mut lex, b.line(i), mut c.spans[i])
             c.states[i + 1u64] = lex
             i += 1u64
-            if old_next == lex { break }
+            if i > edits.last && old_next == lex { settled = true; break }
         }
-        c.valid = old_valid
+        c.valid = if settled { old_valid } else { i }
     }
     c.lines = count
     c.revision = rev
@@ -243,6 +250,26 @@ pub fn HighlightCache.ensure(mut c: HighlightCache, b: ide_text.TextBuffer, thro
         i += 1u64
     }
     c.valid = target + 1u64
+}
+
+/// Most lines lexed between two looks at the clock in `HighlightCache.advance`.
+const LEX_CHUNK_LINES: u64 = 1_000u64
+
+/// Syncs, then lexes toward the end of `vp` for about `budget_ns`. Returns true when everything
+/// visible is lexed; otherwise draw the frame as is and call again on the next one.
+///
+/// Jumping far into a cold file has to lex everything above the target, which can take a second for
+/// a million lines. A budget keeps each frame on time, and the text is uncolored until the cache
+/// catches up. At least one chunk is lexed however small the budget, so it always gets there.
+pub fn HighlightCache.advance(mut c: HighlightCache, mut b: ide_text.TextBuffer, vp: Viewport, budget_ns: u64) -> bool {
+    let start = std.perf.now_ns()
+    c.sync(mut b)
+    let (_, end) = visible_range(b.line_count(), vp)
+    while c.valid < end {
+        c.ensure(b, std.num.min<u64>(end, c.valid + LEX_CHUNK_LINES) - 1u64)
+        if std.perf.now_ns() - start >= budget_ns { break }
+    }
+    c.valid >= end
 }
 
 /// Convenience: sync, then ensure everything visible in `vp` is lexed and return the visible range.

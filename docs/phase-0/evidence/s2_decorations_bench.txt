@@ -1,0 +1,46 @@
+editor benchmark (headless frames with decorations on; no GPU present)
+OPEN dataset=10k lines=10001 bytes=251577 read_ms=0.14 parse_ms=0.63 lex_first_ms=0.90 frame_ms=1.21 total_ms=2.88 budget_ms=200.00 verdict=PASS
+DECORATIONS dataset=10k rects=1729 text_runs=316 verdict=PASS
+TYPE dataset=10k keys=600 text_intact=true p50_ms=0.48 p95_ms=1.14 max_ms=2.15 budget_ms=16.00 verdict=PASS
+UNDO dataset=10k iters=20 p95_ms=0.54
+REDO dataset=10k iters=20 p95_ms=0.47
+FIND_FIRST dataset=10k found=true ms=0.34 budget_ms=100.00 verdict=INFO
+FIND_NEXT dataset=10k iters=100 p95_ms=0.37 budget_ms=50.00 verdict=INFO
+SCROLL dataset=10k frames=30 p50_ms=0.32 p95_ms=0.43 max_ms=1.76 longest_until_colored_ms=1.76 budget_ms=16.00 max_budget_ms=32.00 verdict=PASS
+VERDICT dataset=10k PASS
+OPEN dataset=1mb lines=39237 bytes=1000019 read_ms=0.28 parse_ms=2.63 lex_first_ms=3.45 frame_ms=1.55 total_ms=7.92 budget_ms=200.00 verdict=PASS
+DECORATIONS dataset=1mb rects=1757 text_runs=316 verdict=PASS
+TYPE dataset=1mb keys=150 text_intact=true p50_ms=0.43 p95_ms=0.98 max_ms=1.85 budget_ms=16.00 verdict=PASS
+UNDO dataset=1mb iters=20 p95_ms=0.47
+REDO dataset=1mb iters=20 p95_ms=0.35
+FIND_FIRST dataset=1mb found=true ms=1.21 budget_ms=100.00 verdict=PASS
+FIND_NEXT dataset=1mb iters=30 p95_ms=1.26 budget_ms=50.00 verdict=PASS
+SCROLL dataset=1mb frames=15 p50_ms=0.34 p95_ms=2.52 max_ms=3.07 longest_until_colored_ms=3.07 budget_ms=16.00 max_budget_ms=32.00 verdict=PASS
+VERDICT dataset=1mb PASS
+OPEN dataset=100k lines=100001 bytes=2555578 read_ms=0.76 parse_ms=5.47 lex_first_ms=6.01 frame_ms=1.22 total_ms=13.46 budget_ms=800.00 verdict=PASS
+DECORATIONS dataset=100k rects=1757 text_runs=316 verdict=PASS
+TYPE dataset=100k keys=120 text_intact=true p50_ms=0.48 p95_ms=1.04 max_ms=1.97 budget_ms=33.00 verdict=PASS
+UNDO dataset=100k iters=20 p95_ms=0.56
+REDO dataset=100k iters=20 p95_ms=0.33
+FIND_FIRST dataset=100k found=true ms=3.22 budget_ms=100.00 verdict=INFO
+FIND_NEXT dataset=100k iters=100 p95_ms=3.86 budget_ms=50.00 verdict=INFO
+SCROLL dataset=100k frames=20 p50_ms=0.29 p95_ms=0.35 max_ms=0.43 longest_until_colored_ms=0.43 budget_ms=33.00 max_budget_ms=66.00 verdict=PASS
+VERDICT dataset=100k PASS
+OPEN dataset=10mb lines=386325 bytes=10000038 read_ms=3.56 parse_ms=23.15 lex_first_ms=28.34 frame_ms=1.10 total_ms=56.14 budget_ms=800.00 verdict=PASS
+DECORATIONS dataset=10mb rects=1785 text_runs=316 verdict=PASS
+TYPE dataset=10mb keys=60 text_intact=true p50_ms=0.57 p95_ms=2.31 max_ms=3.07 budget_ms=33.00 verdict=PASS
+UNDO dataset=10mb iters=20 p95_ms=0.43
+REDO dataset=10mb iters=20 p95_ms=0.45
+FIND_FIRST dataset=10mb found=true ms=15.13 budget_ms=100.00 verdict=INFO
+FIND_NEXT dataset=10mb iters=60 p95_ms=13.17 budget_ms=50.00 verdict=INFO
+SCROLL dataset=10mb frames=13 p50_ms=0.37 p95_ms=6.81 max_ms=6.93 longest_until_colored_ms=13.94 budget_ms=33.00 max_budget_ms=66.00 verdict=PASS
+VERDICT dataset=10mb PASS
+OPEN dataset=1m lines=1000001 bytes=25955579 read_ms=8.66 parse_ms=64.06 lex_first_ms=114.86 frame_ms=1.55 total_ms=189.13 budget_ms=800.00 verdict=PASS
+DECORATIONS dataset=1m rects=1785 text_runs=316 verdict=PASS
+TYPE dataset=1m keys=60 text_intact=true p50_ms=0.96 p95_ms=2.27 max_ms=8.94 budget_ms=33.00 verdict=PASS
+UNDO dataset=1m iters=20 p95_ms=0.87
+REDO dataset=1m iters=20 p95_ms=0.81
+FIND_FIRST dataset=1m found=true ms=60.61 budget_ms=100.00 verdict=INFO
+FIND_NEXT dataset=1m iters=30 p95_ms=50.64 budget_ms=50.00 verdict=INFO
+SCROLL dataset=1m frames=29 p50_ms=6.53 p95_ms=6.87 max_ms=6.89 longest_until_colored_ms=153.10 budget_ms=33.00 max_budget_ms=66.00 verdict=PASS
+VERDICT dataset=1m PASS

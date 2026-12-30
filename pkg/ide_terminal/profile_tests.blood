@@ -1,0 +1,28 @@
+namespace ide_terminal
+
+fn programs(ps: [Profile]) -> str {
+    let out: Vec<str> = []
+    for p in ps { out.push(p.program.clone()) }
+    std.text.join(out, " ")
+}
+
+test "windows tries pwsh, then Windows PowerShell, then cmd" {
+    assert programs(shell_candidates(.Windows, "", .None)) == "pwsh.exe powershell.exe cmd.exe"
+    // $SHELL is set by Git Bash and must not leak in.
+    assert programs(shell_candidates(.Windows, "", .Some("/usr/bin/bash"))) == "pwsh.exe powershell.exe cmd.exe"
+}
+
+test "unix uses SHELL first and falls back to the system shell" {
+    assert programs(shell_candidates(.Linux, "", .Some("/usr/bin/fish"))) == "/usr/bin/fish /bin/sh"
+    assert programs(shell_candidates(.Linux, "", .None)) == "/bin/sh"
+    assert programs(shell_candidates(.MacOs, "", .None)) == "/bin/zsh /bin/sh"
+    assert programs(shell_candidates(.MacOs, "", .Some("/bin/zsh"))) == "/bin/zsh /bin/sh"
+    assert programs(shell_candidates(.Linux, "", .Some(""))) == "/bin/sh"
+    assert shell_candidates(.Linux, "", .Some("/usr/bin/fish"))[0].name == "fish"
+}
+
+test "a configured profile goes first and an unknown one is skipped" {
+    assert programs(shell_candidates(.Windows, "Command Prompt", .None)) == "cmd.exe pwsh.exe powershell.exe"
+    assert programs(shell_candidates(.Linux, "bash", .Some("/bin/zsh"))) == "bash /bin/zsh /bin/sh"
+    assert programs(shell_candidates(.Linux, "nonsense", .None)) == "/bin/sh"
+}

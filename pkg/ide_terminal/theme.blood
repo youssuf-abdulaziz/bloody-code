@@ -1,0 +1,32 @@
+namespace ide_terminal
+
+priv fn rgb(hex: u32) -> vt.Rgb {
+    vt.Rgb {
+        r: ((hex >> 16) & 255u32).to_u8(),
+        g: ((hex >> 8) & 255u32).to_u8(),
+        b: (hex & 255u32).to_u8(),
+    }
+}
+
+pub fn theme_kind(t: ide_theme.Theme) -> ui.terminal.ThemeKind {
+    if t.is_dark { .Dark } else { .Light }
+}
+
+/// Terminal colors for a workbench theme. The panel, cursor, selection, find and link colors are the
+/// workbench tokens. The design has no ANSI tokens, so the 16 ANSI colors are upstream's palette for
+/// the same appearance; the tests hold them to the contrast rules on our canvas.
+pub fn terminal_theme(t: ide_theme.Theme) -> ui.terminal.Theme {
+    let base = ui.terminal.Theme.for_kind(theme_kind(t))
+    ui.terminal.Theme {
+        fg: rgb(t.text_primary),
+        bg: rgb(t.canvas),
+        cursor: rgb(t.accent_fg),
+        cursor_text: rgb(t.canvas),
+        selection_bg: rgb(t.editor_selection),
+        selection_alpha: 1.0,
+        match_bg: rgb(t.editor_find_match),
+        active_match_bg: rgb(t.editor_find_match_current),
+        link_color: rgb(t.info),
+        ansi: base.ansi,
+    }
+}

@@ -1,142 +1,116 @@
-﻿namespace s2_editor
+namespace s2_editor
 
-// Phase 0 spike S2: editor-engine benchmark harness.
+// Editor benchmark, run by CI: exits non-zero when a dataset misses its budget.
 //
-// Measures the pure engine (ide_text + ide_editor) plus a headless `ui.Scene` frame build with
-// `ui.FakeShell` + `ui.OutlineText`. Headless frames include layout, text shaping masks and display
-// list recording, but exclude GPU submission / present. Numbers are therefore a lower bound on
-// keystroke-to-paint; the report labels them as headless.
+// Measures a key event going through `ui.Scene`, the buffer edit, incremental highlighting, and a
+// full headless frame drawn by `ide_editor.draw_document` with every decoration on, encoded into the
+// buffers the GPU would receive. It excludes GPU submission and present, so the numbers are a lower
+// bound on keystroke-to-paint.
+
+/// A dataset went over budget, lost typed text, or drew a frame without its decorations.
+pub struct BenchFailed { datasets: str }
 
 @derive(Eq, Show, Copy)
-enum Msg { Noop }
-
-@derive(Copy)
-struct Palette {
-    plain: ui.StyleId
-    kw: ui.StyleId
-    str: ui.StyleId
-    comment: ui.StyleId
-    num: ui.StyleId
-    typ: ui.StyleId
-    func: ui.StyleId
-    op: ui.StyleId
-    punct: ui.StyleId
-    param: ui.StyleId
-    gutter: ui.StyleId
-    caret: ui.StyleId
-    row: ui.StyleId
-    row_current: ui.StyleId
+enum Msg {
+    Type { ch: u32 }
+    Enter
+    Backspace
 }
 
 struct Doc {
     buffer: ide_text.TextBuffer
     cache: ide_editor.HighlightCache
     vp: ide_editor.Viewport
-    caret_line: u64 = 0
-    caret_col: u64 = 0
-    title: str = ""
+    caret: ide_text.Position
+    decorations: ide_editor.Decorations
+    look: ide_editor.Look
 }
 
-fn mono() -> ui.Font { ui.Font.sized(13.0, ui.FACE_MONO) }
+const NEEDLE: str = "value"
+/// Highlighting time per frame, leaving most of a 16 ms frame for everything else.
+const LEX_BUDGET_NS: u64 = 6_000_000u64
+const VIEW_W: f32 = 1280.0
+const VIEW_H: f32 = 1080.0
 
-fn tone_style(p: Palette, tone: syntax.Tone) -> ui.StyleId {
-    match tone {
-        .Keyword => p.kw
-        .StringLit => p.str
-        .Comment => p.comment
-        .Number => p.num
-        .Type => p.typ
-        .Function => p.func
-        .Operator => p.op
-        .Punctuation => p.punct
-        .Parameter => p.param
-        .Constant => p.kw
-        .Property => p.param
-        _ => p.plain
-    }
-}
+fn pos(line: u64, col: u64) -> ide_text.Position { ide_text.Position { line, col } }
 
-fn build_palette(mut v: ui.View<Msg>) -> Palette {
-    let f = mono()
-    let plain = ui.Color.srgb(212u8, 212u8, 212u8, 1.0)
-    Palette {
-        plain: v.style(ui.Style { font: f, color: .Some(plain) })
-        kw: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(86u8, 156u8, 214u8, 1.0)) })
-        str: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(206u8, 145u8, 120u8, 1.0)) })
-        comment: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(106u8, 153u8, 85u8, 1.0)) })
-        num: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(181u8, 206u8, 168u8, 1.0)) })
-        typ: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(78u8, 201u8, 176u8, 1.0)) })
-        func: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(220u8, 220u8, 170u8, 1.0)) })
-        op: v.style(ui.Style { font: f, color: .Some(plain) })
-        punct: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(197u8, 197u8, 197u8, 1.0)) })
-        param: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(156u8, 220u8, 254u8, 1.0)) })
-        gutter: v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_MONO, .Right), color: .Some(ui.Color.srgb(120u8, 120u8, 120u8, 1.0)) })
-        caret: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)), bg: .Some(ui.Color.srgb(230u8, 230u8, 230u8, 1.0)) })
-        row: ui.StyleId.none()
-        row_current: v.style(ui.Style { bg: .Some(ui.Color.srgb(42u8, 42u8, 44u8, 1.0)) })
-    }
-}
-
-fn draw_line_content(s: Doc, mut v: ui.View<Msg>, line: u64, p: Palette) {
-    let text = ide_text.TextBuffer.line(s.buffer, line)
-    let len = text.len()
-    let show_caret = line == s.caret_line
-    let col = if show_caret { std.num.min<u64>(s.caret_col, len) } else { len }
-    if len == 0u64 {
-        if show_caret { v.label_styled(" ", p.caret) } else { v.label_styled(" ", p.plain) }
-        return
-    }
-    let n = s.cache.span_count(line)
-    if n == 0u64 {
-        if show_caret && col < len {
-            if col > 0u64 { v.label_styled(text[0..col], p.plain) }
-            v.label_styled(text[col..col + 1u64], p.caret)
-            if col + 1u64 < len { v.label_styled(text[col + 1u64..len], p.plain) }
-        } else {
-            v.label_styled(text, p.plain)
-            if show_caret { v.label_styled(" ", p.caret) }
+/// Recomputes what an editor would after each edit: matches on screen, the selection above the
+/// caret, the bracket pair at the caret, and a diagnostic on every third visible line.
+fn decorate(mut d: Doc) {
+    let (first, end) = ide_editor.visible_range(d.buffer.line_count(), d.vp)
+    d.decorations.matches.clear()
+    d.decorations.diagnostics.clear()
+    for line in first..end {
+        let text = d.buffer.line(line)
+        let from = 0u64
+        loop {
+            let hit = text.find_from(NEEDLE, from) ?? break
+            from = hit + NEEDLE.len()
+            d.decorations.matches.push(ide_editor.Range { start: pos(line, hit), end: pos(line, from) })
         }
-        return
-    }
-    let drawn = false
-    for i in 0..n {
-        let sp = s.cache.span_at(line, i)
-        if show_caret && col >= sp.start && col < sp.end {
-            if col > sp.start { v.label_styled(text[sp.start..col], tone_style(p, sp.tone)) }
-            v.label_styled(text[col..col + 1u64], p.caret)
-            if col + 1u64 < sp.end { v.label_styled(text[col + 1u64..sp.end], tone_style(p, sp.tone)) }
-            drawn = true
-        } else {
-            v.label_styled(text[sp.start..sp.end], tone_style(p, sp.tone))
+        if line % 3u64 == 0u64 {
+            let severity: ide_editor.Severity = if line % 2u64 == 0u64 { .Error } else { .Warning }
+            let range = ide_editor.Range { start: pos(line, 0u64), end: pos(line, text.len()) }
+            d.decorations.diagnostics.push(ide_editor.Diagnostic { range, severity })
         }
     }
-    if show_caret && !drawn { v.label_styled(" ", p.caret) }
+    d.decorations.current_match = if d.decorations.matches.len() > 0u64 { .Some(0u64) } else { .None }
+    let above = if d.caret.line >= first + 4u64 { d.caret.line - 4u64 } else { first }
+    d.decorations.selection = .Some(ide_editor.Range { start: pos(above, 2u64), end: d.caret })
+    d.decorations.brackets = ide_editor.match_bracket(mut d.cache, d.buffer, d.caret)
 }
 
-fn draw_editor(s: Doc, mut v: ui.View<Msg>) {
-    let p = build_palette(mut v)
-    let lines = ide_text.TextBuffer.line_count(s.buffer)
-    let (first, end) = ide_editor.visible_range(lines, s.vp)
-    let gw = (ide_editor.digits(lines).to_f64() * 9.0 + 16.0).to_f32()
-    let editor_bg = v.style(ui.Style { bg: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)) })
-    let title_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0)), pad: ui.Insets.xy(12.0, 4.0) })
-    let title_text = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0)) })
-    v.col("root", ui.Box { w: .Fill, h: .Fill, style: editor_bg }, |mut v| {
-        v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, style: title_style }, |mut v| {
-            v.text("title", s.title, title_text)
-        })
-        v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
-            let ri: u64 = 0
-            for line in first..end {
-                let rstyle = if line == s.caret_line { p.row_current } else { p.row }
-                v.row_ix(ri, ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, style: rstyle }, |mut v| {
-                    v.text_box("gutter", std.text.show(line + 1u64), ui.Sizing.Fixed { pt: gw }, ui.Sizing.Fixed { pt: 20.0 }, p.gutter)
-                    draw_line_content(s, mut v, line, p)
-                })
-                ri += 1u64
-            }
-        })
-    })
+/// Brings highlighting and decorations up to date; false while a far jump is still lexing.
+fn refresh(mut d: Doc) -> bool {
+    let done = d.cache.advance(mut d.buffer, d.vp, LEX_BUDGET_NS)
+    decorate(mut d)
+    done
+}
+
+fn draw_editor(d: Doc, mut v: ui.View<Msg>) {
+    v.key(.Enter, ui.Mods {}, .Enter)
+    v.key(.Backspace, ui.Mods {}, .Backspace)
+    for ch in 32u32..127u32 { v.key(.Char { ch }, ui.Mods {}, .Type { ch }) }
+    ide_editor.draw_document(mut v, "doc", d.buffer, d.cache, d.vp, d.caret, d.decorations, d.look)
+}
+
+fn update(mut d: Doc, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let at = d.caret
+    match msg {
+        .Type { ch } => {
+            let bytes: [u8; 1] = [ch.to_u8()]
+            let text = std.text.from_utf8_lossy(bytes)
+            if d.buffer.insert(at.line, at.col, text) { d.caret = pos(at.line, at.col + 1u64) }
+        }
+        .Enter => {
+            if d.buffer.insert(at.line, at.col, "\n") { d.caret = pos(at.line + 1u64, 0u64) }
+        }
+        .Backspace => {
+            if at.col > 0u64 && d.buffer.delete(at.line, at.col - 1u64, 1u64) { d.caret = pos(at.line, at.col - 1u64) }
+        }
+    }
+    d.vp.scroll_to_line(d.caret.line, d.buffer.line_count())
+    let _ = refresh(mut d)
+    move cmds
+}
+
+/// What a frame has to contain for "decorations on" to be true.
+fn all_drawn(w: ui.Scene<Msg>, t: ide_theme.Theme) -> bool {
+    let need = [t.editor_selection, t.editor_current_line, t.editor_find_match, t.editor_find_match_current, t.editor_match_bracket, t.diagnostic_error, t.diagnostic_warning]
+    for rgb in need {
+        let want = ui.Color.from_rgb(rgb, 1.0)
+        let seen = false
+        for m in w.slab.v.decl.paints { if m.mark.fill == want { seen = true } }
+        if !seen { return false }
+    }
+    for rgb in [t.text_primary, t.syntax_keyword, t.syntax_type, t.syntax_number, t.syntax_comment] {
+        let want: [u8; 3] = [((rgb >> 16) & 255u32).to_u8(), ((rgb >> 8) & 255u32).to_u8(), (rgb & 255u32).to_u8()]
+        let seen = false
+        // Line numbers are right-aligned and would hide missing text of the same color.
+        for r in w.slab.v.decl.paint_texts { if r.rgb == want && r.align == 0u8 { seen = true } }
+        if !seen { return false }
+    }
+    true
 }
 
 fn gen_source(target_lines: u64, target_bytes: u64) -> (str, u64) {
@@ -191,7 +165,25 @@ fn say(s: str) needs { std.sys.Stdio } {
     let _ = std.sys.Stdio.write_out("\n") ?? ()
 }
 
-fn bench(name: str, target_lines: u64, target_bytes: u64, typing_iters: u64, scroll_iters: u64, find_iters: u64, budget_key_ns: u64, budget_open_ns: u64, gate_find: bool, temp_dir: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+/// The nth key of a repeatable typing stream: mostly code-like text, with new lines and corrections.
+fn stream_key(n: u64) -> ui.KeyIn {
+    let text = "if total(value) > 10 { value = [a, b] } // note"
+    if n % 61u64 == 60u64 { return .Enter }
+    if n % 17u64 == 16u64 { return .Backspace }
+    .Char { ch: text.byte((n * 7u64 + n / 5u64) % text.len()).to_u32() }
+}
+
+struct Frames {
+    scene: ui.Scene<Msg>
+    shell: ui.Window
+}
+
+fn frame(mut f: Frames, d: Doc) {
+    f.scene.invalidate()
+    let _ = f.scene.step_with(d, mut f.shell, ui.OutlineText {}, draw_editor)
+}
+
+fn bench(name: str, target_lines: u64, target_bytes: u64, typing_iters: u64, scroll_iters: u64, find_iters: u64, budget_key_ns: u64, budget_open_ns: u64, gate_find: bool, temp_dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let (src, lines) = gen_source(target_lines, target_bytes)
     let bytes = src.len()
     let path = std.path.join(temp_dir, "blood_s2_${name}.blood")
@@ -203,24 +195,19 @@ fn bench(name: str, target_lines: u64, target_bytes: u64, typing_iters: u64, scr
     let t1 = std.perf.now_ns()
     let buffer = ide_text.TextBuffer.from_text(text)
     let t2 = std.perf.now_ns()
-    let cache = ide_editor.HighlightCache.new("blood")
-    let vp = ide_editor.Viewport { first_line: 0u64, rows: 54u64, scroll_x: 0.0 }
-    let _ = cache.visible_lines(mut buffer, vp)
-    let t3 = std.perf.now_ns()
     let doc = Doc {
         buffer: move buffer
-        cache: move cache
-        vp: vp
-        caret_line: 0u64
-        caret_col: 0u64
-        title: "s2 benchmark - ${name} (${lines} lines, ${bytes} bytes)"
+        cache: ide_editor.HighlightCache.new("blood")
+        vp: ide_editor.Viewport { first_line: 0u64, rows: 54u64, scroll_x: 0.0 }
+        caret: pos(0u64, 0u64)
+        decorations: ide_editor.Decorations {}
+        look: ide_editor.Look { theme: ide_theme.Theme.dark(), metrics: ide_editor.Metrics {}, font: ui.Font.sized(13.0, ui.FACE_MONO), text_width: VIEW_W.to_f64() }
     }
-    let scene = ui.Scene.open<Msg>(8192u64, 1280.0, 800.0)
-    scene.prefer(.Instant)
-    let sh = ui.FakeShell {}
-    let textsys = ui.OutlineText {}
-    scene.invalidate()
-    let _ = scene.step_with(doc, mut sh, textsys, draw_editor)
+    let _ = refresh(mut doc)
+    let t3 = std.perf.now_ns()
+    let f = Frames { scene: ui.Scene.open<Msg>(8192u64, VIEW_W, VIEW_H), shell: ui.Window.headless(.Dark) }
+    f.scene.prefer(.Instant)
+    frame(mut f, doc)
     let t4 = std.perf.now_ns()
     let open_total = t4 - t0
     let passed = true
@@ -229,68 +216,73 @@ fn bench(name: str, target_lines: u64, target_bytes: u64, typing_iters: u64, scr
     let open_v = if open_ok { "PASS" } else { "FAIL" }
     say("OPEN dataset=${name} lines=${lines} bytes=${bytes} read_ms=${ms2(t1 - t0)} parse_ms=${ms2(t2 - t1)} lex_first_ms=${ms2(t3 - t2)} frame_ms=${ms2(t4 - t3)} total_ms=${ms2(open_total)} budget_ms=${ms2(budget_open_ns)} verdict=${open_v}")
 
-    // --- typing: insert char + cache sync/ensure + headless frame ---
-    let mid = lines / 2u64
-    doc.caret_line = mid
-    doc.caret_col = 4u64
-    doc.vp.scroll_to_line(mid, lines)
-    let _ = doc.cache.visible_lines(mut doc.buffer, doc.vp)
-    scene.invalidate()
-    let _ = scene.step_with(doc, mut sh, textsys, draw_editor)
-    let warm = std.num.min<u64>(10u64, typing_iters / 4u64)
-    for i in 0..warm {
-        let _ = doc.buffer.insert(doc.caret_line, doc.caret_col, "x")
-        doc.caret_col += 1u64
-        let _ = doc.cache.visible_lines(mut doc.buffer, doc.vp)
-        scene.invalidate()
-        let _ = scene.step_with(doc, mut sh, textsys, draw_editor)
-    }
+    // --- decorations: put the caret on a bracket pair and check one frame has every kind ---
+    let mid = lines / 2u64 / 10u64 * 10u64
+    doc.vp.first_line = mid
+    while !refresh(mut doc) {}
+    let opening = doc.buffer.line(mid).find_from("(", 0u64) ?? 0u64
+    doc.caret = pos(mid, opening)
+    doc.vp.first_line = mid - std.num.min<u64>(mid, 10u64)
+    let _ = refresh(mut doc)
+    frame(mut f, doc)
+    let deco_ok = all_drawn(f.scene, doc.look.theme)
+    if !deco_ok { passed = false }
+    let deco_v = if deco_ok { "PASS" } else { "FAIL" }
+    say("DECORATIONS dataset=${name} rects=${f.scene.slab.v.decl.paints.len()} text_runs=${f.scene.slab.v.decl.paint_texts.len()} verdict=${deco_v}")
+
+    // --- typing: key event -> edit -> highlight -> decorate -> headless frame ---
+    // `want` is what a perfect typist's document would hold; the buffer must end up identical.
+    let _ = doc.buffer.insert(mid, 0u64, "\n")
+    doc.caret = pos(mid, 0u64)
+    let _ = refresh(mut doc)
+    frame(mut f, doc)
+    let want = std.bytes.Bytes.new()
+    let col = 0u64
     let key_times = Vec.with_capacity<u64>(typing_iters)
     for i in 0..typing_iters {
-        let col = doc.caret_col
-        // Occasionally start a new run so the edited line stays short.
-        if col > 40u64 { doc.caret_col = 4u64 }
-        let c = doc.caret_col
+        let key = stream_key(i)
+        match key {
+            .Enter => { want.push_byte('\n'); col = 0u64 }
+            .Backspace => { if col > 0u64 { want.truncate(want.len() - 1u64); col -= 1u64 } }
+            .Char { ch } => { want.push_byte(ch.to_u8()); col += 1u64 }
+            _ => {}
+        }
         let k0 = std.perf.now_ns()
-        let _ = doc.buffer.insert(doc.caret_line, c, "x")
-        doc.caret_col = c + 1u64
-        let _ = doc.cache.visible_lines(mut doc.buffer, doc.vp)
-        scene.invalidate()
-        let _ = scene.step_with(doc, mut sh, textsys, draw_editor)
-        let k1 = std.perf.now_ns()
-        key_times.push(k1 - k0)
+        f.scene.input_with(mut doc, .Key { key }, draw_editor, update)
+        frame(mut f, doc)
+        key_times.push(std.perf.now_ns() - k0)
     }
+    let got = std.bytes.Bytes.new()
+    for line in mid..doc.caret.line + 1u64 {
+        if line > mid { got.push_byte('\n') }
+        got.push_str(doc.buffer.line(line))
+    }
+    let text_ok = std.bytes.eq(got.view_of(), want.view_of())
     key_times.sort()
-    let key_p50 = pct(key_times, 0.5)
     let key_p95 = pct(key_times, 0.95)
     let key_ok = key_p95 <= budget_key_ns
-    if !key_ok { passed = false }
-    let key_v = if key_ok { "PASS" } else { "FAIL" }
-    say("TYPE dataset=${name} iters=${typing_iters} p50_ms=${ms2(key_p50)} p95_ms=${ms2(key_p95)} max_ms=${ms2(key_times[key_times.len() - 1u64])} budget_ms=${ms2(budget_key_ns)} verdict=${key_v}")
+    if !key_ok || !text_ok { passed = false }
+    let key_v = if key_ok && text_ok { "PASS" } else { "FAIL" }
+    say("TYPE dataset=${name} keys=${typing_iters} text_intact=${text_ok} p50_ms=${ms2(pct(key_times, 0.5))} p95_ms=${ms2(key_p95)} max_ms=${ms2(key_times[key_times.len() - 1u64])} budget_ms=${ms2(budget_key_ns)} verdict=${key_v}")
 
     // --- undo / redo ---
     let undo_times = Vec.with_capacity<u64>(20u64)
-    for i in 0..20u64 {
-        doc.caret_col = 4u64
+    for _ in 0..20u64 {
         let u0 = std.perf.now_ns()
         let did = doc.buffer.undo()
-        let _ = doc.cache.visible_lines(mut doc.buffer, doc.vp)
-        scene.invalidate()
-        let _ = scene.step_with(doc, mut sh, textsys, draw_editor)
-        let u1 = std.perf.now_ns()
-        if did { undo_times.push(u1 - u0) }
+        let _ = refresh(mut doc)
+        frame(mut f, doc)
+        if did { undo_times.push(std.perf.now_ns() - u0) }
     }
     undo_times.sort()
     say("UNDO dataset=${name} iters=${undo_times.len()} p95_ms=${ms2(pct(undo_times, 0.95))}")
     let redo_times = Vec.with_capacity<u64>(20u64)
-    for i in 0..20u64 {
+    for _ in 0..20u64 {
         let r0 = std.perf.now_ns()
         let did = doc.buffer.redo()
-        let _ = doc.cache.visible_lines(mut doc.buffer, doc.vp)
-        scene.invalidate()
-        let _ = scene.step_with(doc, mut sh, textsys, draw_editor)
-        let r1 = std.perf.now_ns()
-        if did { redo_times.push(r1 - r0) }
+        let _ = refresh(mut doc)
+        frame(mut f, doc)
+        if did { redo_times.push(std.perf.now_ns() - r0) }
     }
     redo_times.sort()
     say("REDO dataset=${name} iters=${redo_times.len()} p95_ms=${ms2(pct(redo_times, 0.95))}")
@@ -321,39 +313,52 @@ fn bench(name: str, target_lines: u64, target_bytes: u64, typing_iters: u64, scr
     let upd_v = if !gate_find { "INFO" } else if upd_ok { "PASS" } else { "FAIL" }
     say("FIND_NEXT dataset=${name} iters=${find_iters} p95_ms=${ms2(upd_p95)} budget_ms=50.00 verdict=${upd_v}")
 
-    // --- viewport jumps (cold line ranges) ---
+    // --- viewport jumps (cold line ranges): every frame until the target is fully colored ---
     let jump_times = Vec.with_capacity<u64>(scroll_iters)
+    let settle = 0u64
     for i in 0..scroll_iters {
-        let target = (i * 7919u64 * 101u64 + 12345u64) % lines
+        doc.vp.first_line = (i * 7919u64 * 101u64 + 12345u64) % lines
+        doc.caret = pos(doc.vp.first_line, 0u64)
         let j0 = std.perf.now_ns()
-        doc.vp.first_line = target
-        let _ = doc.cache.visible_lines(mut doc.buffer, doc.vp)
-        scene.invalidate()
-        let _ = scene.step_with(doc, mut sh, textsys, draw_editor)
-        let j1 = std.perf.now_ns()
-        jump_times.push(j1 - j0)
+        let from = j0
+        loop {
+            let done = refresh(mut doc)
+            frame(mut f, doc)
+            let now = std.perf.now_ns()
+            jump_times.push(now - from)
+            from = now
+            if done { settle = std.num.max<u64>(settle, now - j0); break }
+        }
     }
     jump_times.sort()
-    say("SCROLL dataset=${name} iters=${scroll_iters} p50_ms=${ms2(pct(jump_times, 0.5))} p95_ms=${ms2(pct(jump_times, 0.95))} max_ms=${ms2(jump_times[jump_times.len() - 1u64])}")
+    let jump_max = jump_times[jump_times.len() - 1u64]
+    // A frozen frame is what this is for, and p95 of a few frames would skip it.
+    let jump_ok = pct(jump_times, 0.95) <= budget_key_ns && jump_max <= 2u64 * budget_key_ns
+    if !jump_ok { passed = false }
+    let jump_v = if jump_ok { "PASS" } else { "FAIL" }
+    say("SCROLL dataset=${name} frames=${jump_times.len()} p50_ms=${ms2(pct(jump_times, 0.5))} p95_ms=${ms2(pct(jump_times, 0.95))} max_ms=${ms2(jump_max)} longest_until_colored_ms=${ms2(settle)} budget_ms=${ms2(budget_key_ns)} max_budget_ms=${ms2(2u64 * budget_key_ns)} verdict=${jump_v}")
 
     let verdict = if passed { "PASS" } else { "FAIL" }
     say("VERDICT dataset=${name} ${verdict}")
+    passed
 }
 
-pub fn main() fails { std.sys.IoError, std.Malformed } {
+pub fn main() fails { std.sys.IoError, std.Malformed, BenchFailed } {
     provide { std.sys.Host } {
-        let temp = std.sys.Env.var("TEMP") ?? "."
-        say("s2_editor benchmark (headless ui.Scene frames; no GPU present)")
-        bench("10k", 10_000u64, 0u64, 250u64, 30u64, 100u64, 16_000_000u64, 200_000_000u64, false, temp)?
-        bench("1mb", 0u64, 1_000_000u64, 150u64, 15u64, 30u64, 16_000_000u64, 200_000_000u64, true, temp)?
-        bench("100k", 100_000u64, 0u64, 120u64, 20u64, 100u64, 33_000_000u64, 800_000_000u64, false, temp)?
-        bench("10mb", 0u64, 10_000_000u64, 50u64, 10u64, 60u64, 33_000_000u64, 800_000_000u64, false, temp)?
-        bench("1m", 1_000_000u64, 0u64, 20u64, 6u64, 30u64, 33_000_000u64, 800_000_000u64, false, temp)?
-
+        let temp = std.sys.Env.var("TEMP") ?? std.sys.Env.var("TMPDIR") ?? (if std.os.target() is .Windows { "." } else { "/tmp" })
+        // `S2_BUDGET_PERCENT=1` shrinks every time budget, to prove the gate can fail.
+        let percent = std.num.parse_u64(std.sys.Env.var("S2_BUDGET_PERCENT") ?? "100") ?? 100u64
+        let frame_ns = 16_000_000u64 * percent / 100u64
+        let large_ns = 33_000_000u64 * percent / 100u64
+        let open_ns = 200_000_000u64 * percent / 100u64
+        let open_large_ns = 800_000_000u64 * percent / 100u64
+        say("editor benchmark (headless frames with decorations on; no GPU present)")
+        let failed: Vec<str> = []
+        if !bench("10k", 10_000u64, 0u64, 600u64, 30u64, 100u64, frame_ns, open_ns, false, temp)? { failed.push("10k") }
+        if !bench("1mb", 0u64, 1_000_000u64, 150u64, 15u64, 30u64, frame_ns, open_ns, true, temp)? { failed.push("1mb") }
+        if !bench("100k", 100_000u64, 0u64, 120u64, 20u64, 100u64, large_ns, open_large_ns, false, temp)? { failed.push("100k") }
+        if !bench("10mb", 0u64, 10_000_000u64, 60u64, 10u64, 60u64, large_ns, open_large_ns, false, temp)? { failed.push("10mb") }
+        if !bench("1m", 1_000_000u64, 0u64, 60u64, 6u64, 30u64, large_ns, open_large_ns, false, temp)? { failed.push("1m") }
+        if failed.len() > 0u64 { fail BenchFailed { datasets: std.text.join(failed, " ") } }
     }
 }
-
-
-
-
-

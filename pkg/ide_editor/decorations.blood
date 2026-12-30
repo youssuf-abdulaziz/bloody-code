@@ -1,0 +1,174 @@
+namespace ide_editor
+
+/// A half-open stretch of text, `start` before `end`. Columns are byte offsets, as in `ide_text`.
+@derive(Copy, Eq, Show)
+pub struct Range {
+    pub start: ide_text.Position
+    pub end: ide_text.Position
+}
+
+/// The part of a range that falls on one line, in byte columns. `past_end` means the range goes on
+/// to the next line, so the newline itself is covered.
+@derive(Copy, Eq, Show)
+pub struct LinePart {
+    pub from: u64
+    pub to: u64
+    pub past_end: bool
+}
+
+/// The part of `r` on `line`, whose text is `line_len` bytes, or `.None` if it does not touch it.
+/// Columns are clamped to the line, so a range left stale by an edit cannot point outside it.
+pub fn Range.on_line(r: Range, line: u64, line_len: u64) -> Option<LinePart> {
+    if line < r.start.line || line > r.end.line { return .None }
+    let from = if line == r.start.line { std.num.min<u64>(r.start.col, line_len) } else { 0u64 }
+    let to = if line == r.end.line { std.num.min<u64>(r.end.col, line_len) } else { line_len }
+    let past_end = line < r.end.line
+    if to < from { return .None }
+    if to == from && !past_end { return .None }
+    .Some(LinePart { from, to, past_end })
+}
+
+@derive(Copy, Eq, Show)
+pub enum Severity { Error, Warning, Info }
+
+@derive(Copy, Eq, Show)
+pub struct Diagnostic {
+    pub range: Range
+    pub severity: Severity
+}
+
+/// What bracket matching found next to the caret.
+@derive(Copy, Eq, Show)
+pub enum BracketMatch {
+    None
+    Pair { open: ide_text.Position, close: ide_text.Position }
+    Unmatched { at: ide_text.Position }
+}
+
+/// Everything drawn over or under the text besides syntax colors.
+pub struct Decorations {
+    pub selection: Option<Range> = .None
+    /// Find matches in document order, not overlapping, each on one line or more.
+    pub matches: Vec<Range> = []
+    /// Index into `matches` of the one the user is on.
+    pub current_match: Option<u64> = .None
+    pub brackets: BracketMatch = .None
+    pub diagnostics: Vec<Diagnostic> = []
+}
+
+/// Index of the first match that ends on or after `line`; a file can have thousands of matches, so
+/// drawing starts here instead of at the top.
+pub fn Decorations.first_match_from(d: Decorations, line: u64) -> u64 {
+    let lo = 0u64
+    let hi = d.matches.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        if d.matches[mid].end.line < line { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
+/// Screen cell where byte `col` of `text` starts. Tabs run to the next multiple of `tab_size` and
+/// wide characters take two cells.
+pub fn cell_at(text: str, col: u64, tab_size: u64) -> u64 {
+    cell_from(text, 0u64, 0u64, col, tab_size)
+}
+
+/// `cell_at` for `col`, given that byte `at` starts at `cell`, so walking along a line never
+/// measures the same text twice.
+fn cell_from(text: str, at: u64, cell: u64, col: u64, tab_size: u64) -> u64 {
+    let end = std.num.min<u64>(col, text.len())
+    let out = cell
+    let from = at
+    for i in at..end {
+        if text.byte(i) == '\t' {
+            out += std.text.str_width_range(text, from, i)
+            out += tab_size - out % tab_size
+            from = i + 1u64
+        }
+    }
+    out + std.text.str_width_range(text, from, end)
+}
+
+const BRACKET_SCAN_LINES: u64 = 5_000u64
+const BRACKET_SCAN_BYTES: u64 = 262_144u64
+
+priv fn partner(b: u8) -> Option<(u8, bool)> {
+    match b {
+        '(' => .Some((')', true))
+        '[' => .Some((']', true))
+        '{' => .Some(('}', true))
+        ')' => .Some(('(', false))
+        ']' => .Some(('[', false))
+        '}' => .Some(('{', false))
+        _ => .None
+    }
+}
+
+/// True for a byte that is code rather than part of a string or comment.
+priv fn is_code(c: HighlightCache, line: u64, col: u64) -> bool {
+    match c.tone_at(line, col) {
+        .StringLit | .Comment => false
+        _ => true
+    }
+}
+
+/// Finds the bracket touching the caret, the one after it first, and its partner. Brackets inside
+/// strings and comments are ignored. Gives `.None` rather than a false "unmatched" when the partner
+/// is not within 5,000 lines or 256 KiB, or is over 1,000 lines past what is highlighted so far, so
+/// one keystroke never scans or lexes a whole large file.
+pub fn match_bracket(mut c: HighlightCache, b: ide_text.TextBuffer, caret: ide_text.Position) -> BracketMatch {
+    let lex_limit = c.valid + LEX_CHUNK_LINES
+    if caret.line >= b.line_count() || caret.line >= lex_limit { return .None }
+    c.ensure(b, caret.line)
+    let text = b.line(caret.line)
+    let at = caret.col
+    let found = at < text.len() && partner(text.byte(at)) is .Some(_) && is_code(c, caret.line, at)
+    if !found {
+        if at == 0u64 || at > text.len() { return .None }
+        at -= 1u64
+    }
+    let .Some((other, forward)) = partner(text.byte(at)) else { return .None }
+    if !is_code(c, caret.line, at) { return .None }
+    let own = text.byte(at)
+    let here = ide_text.Position { line: caret.line, col: at }
+    let depth = 0u64
+    let line = caret.line
+    let scanned = 0u64
+    let bytes = 0u64
+    while scanned < BRACKET_SCAN_LINES && line < lex_limit {
+        c.ensure(b, line)
+        let row = b.line(line)
+        let n = row.len()
+        // On the first line start at the bracket itself, so `depth` begins at one.
+        let i = if scanned == 0u64 { at } else if forward { 0u64 } else { n }
+        if !forward && scanned > 0u64 && n > 0u64 { i = n - 1u64 }
+        while i < n {
+            bytes += 1u64
+            if bytes > BRACKET_SCAN_BYTES { return .None }
+            let ch = row.byte(i)
+            if (ch == own || ch == other) && is_code(c, line, i) {
+                if ch == own { depth += 1u64 } else { depth -= 1u64 }
+                if depth == 0u64 {
+                    let there = ide_text.Position { line, col: i }
+                    return if forward { .Pair { open: here, close: there } } else { .Pair { open: there, close: here } }
+                }
+            }
+            if forward {
+                i += 1u64
+            } else {
+                if i == 0u64 { break }
+                i -= 1u64
+            }
+        }
+        if forward {
+            if line + 1u64 >= b.line_count() { return .Unmatched { at: here } }
+            line += 1u64
+        } else {
+            if line == 0u64 { return .Unmatched { at: here } }
+            line -= 1u64
+        }
+        scanned += 1u64
+    }
+    .None
+}

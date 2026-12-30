@@ -1,0 +1,17 @@
+namespace ide_terminal
+
+test "terminal text and ANSI colors stay readable on the panel in both themes" {
+    for t in [ide_theme.Theme.dark(), ide_theme.Theme.light()] {
+        let tt = terminal_theme(t)
+        assert ui.terminal.srgb_contrast_ratio(tt.fg, tt.bg) >= 4.5
+        assert ui.terminal.srgb_contrast_ratio(tt.fg, tt.selection_bg) >= 4.5
+        assert ui.terminal.srgb_contrast_ratio(tt.fg, tt.match_bg) >= 4.5
+        assert ui.terminal.srgb_contrast_ratio(tt.fg, tt.active_match_bg) >= 4.5
+        assert ui.terminal.srgb_contrast_ratio(tt.cursor, tt.bg) >= 3.0
+        // Red to cyan, normal and bright. Black and white are background-like by convention.
+        for i in 1u64..7u64 {
+            assert ui.terminal.srgb_contrast_ratio(tt.ansi[i], tt.bg) >= 4.5
+            assert ui.terminal.srgb_contrast_ratio(tt.ansi[i + 8u64], tt.bg) >= 4.5
+        }
+    }
+}

@@ -1,6 +1,0 @@
-namespace ide_terminal
-
-/// Number of terminal-pane interaction features locked for the Phase 1 MVP.
-pub fn capabilities() -> u64 { 1u64 }
-
-pub fn version() -> str { "0.1.0\n" }

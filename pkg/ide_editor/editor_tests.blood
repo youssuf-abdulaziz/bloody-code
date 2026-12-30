@@ -129,3 +129,76 @@ test "multi-line lexer state carries across lines and through edits" {
 }
 
 
+
+/// The cache must agree with one built from scratch, line by line.
+fn same_as_fresh(c: HighlightCache, b: ide_text.TextBuffer) -> bool {
+    let copy = ide_text.TextBuffer.from_text(b.text())
+    let fresh = HighlightCache.new("blood")
+    fresh.sync(mut copy)
+    fresh.ensure(copy, copy.line_count() - 1)
+    for line in 0..c.valid_lines() {
+        if c.span_count(line) != fresh.span_count(line) { return false }
+        for i in 0..c.span_count(line) { if c.span_at(line, i) != fresh.span_at(line, i) { return false } }
+    }
+    true
+}
+
+test "several edits before one sync leave no stale line" {
+    let vp = Viewport { first_line: 0, rows: 10, scroll_x: 0.0 }
+    let b = ide_text.TextBuffer.from_text("let a = foo\nlet b = 1\nlet cc = \"é\" foo\nlet d = 2\n")
+    let c = HighlightCache.new("blood")
+    let _ = c.advance(mut b, vp, 1_000_000_000)
+    assert b.replace_all("let", "// é") == 4
+    assert c.advance(mut b, vp, 1_000_000_000)
+    assert same_as_fresh(c, b)
+    // One line added and one removed: the count is back, but the lines between have moved.
+    assert b.insert(0, 0, "fn\n")
+    assert b.delete(3, b.line_len(3), 1)
+    assert c.advance(mut b, vp, 1_000_000_000)
+    assert same_as_fresh(c, b)
+    // The other way round, above an earlier edit.
+    assert b.insert(3, 0, "\"x\" ")
+    assert b.insert(1, 0, "7\n")
+    assert b.delete(0, 0, 3)
+    assert c.advance(mut b, vp, 1_000_000_000)
+    assert same_as_fresh(c, b)
+}
+
+test "opening a multi-line string does not recolor a whole file at once" {
+    let src = std.bytes.Bytes.new()
+    for _ in 0u64..5_000u64 { src.push_str("let x = 1\n") }
+    let b = ide_text.TextBuffer.from_text(src.view_of().to_str()?)
+    let c = HighlightCache.new("blood")
+    c.sync(mut b)
+    c.ensure(b, 4_999)
+    assert b.insert(0, 0, "\"\"\"")
+    c.sync(mut b)
+    assert c.valid_lines() == LEX_CHUNK_LINES
+    assert same_as_fresh(c, b)
+}
+
+test "random edits, undo and redo never leave the cache out of step" {
+    let vp = Viewport { first_line: 0, rows: 100, scroll_x: 0.0 }
+    let pieces = ["x", "\n", "\"\"\"", "a\nb\nc", "// é\n", "\""]
+    let n = 12345u64
+    for _ in 0u64..40u64 {
+        let b = ide_text.TextBuffer.from_text("let a = 1\nlet b = \"é\"\nfn f() {\n}\n// end\n1\n2\n3\n")
+        let c = HighlightCache.new("blood")
+        let _ = c.advance(mut b, vp, 1_000_000_000)
+        for _ in 0u64..15u64 {
+            for _ in 0u64..4u64 {
+                n = (n * 1_103_515_245u64 + 12_345u64) % 2_147_483_648u64
+                let r = n / 65_536u64
+                let line = r % b.line_count()
+                match r % 7u64 {
+                    0 => { let _ = b.undo() }
+                    1 => { let _ = b.redo() }
+                    2 | 3 => { let _ = b.delete(line, b.line_len(line), 1) }
+                    _ => { let _ = b.insert(line, 0, pieces[(r / 7u64) % 6u64]) }
+                }
+            }
+            assert c.advance(mut b, vp, 1_000_000_000)
+            assert same_as_fresh(c, b)
+        }
+    }
+}

@@ -1,4 +1,4 @@
-﻿namespace s1_shell
+namespace s1_shell
 
 // Phase 0 spike S1: VS Code-style workbench shell.
 //
@@ -445,41 +445,50 @@ fn headless_on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cm
 
 fn mono() -> ui.Font { ui.Font.sized(13.0, ui.FACE_MONO) }
 
+fn token(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+fn lighten_channel(c: u32, percent: u32) -> u32 { c + (255u32 - c) * percent / 100u32 }
+
+/// Status bar buttons lighten on hover and press by mixing in white (design.md §3.3).
+fn lighten(rgb: u32, percent: u32) -> ui.Color {
+    let r = lighten_channel((rgb >> 16) & 255u32, percent)
+    let g = lighten_channel((rgb >> 8) & 255u32, percent)
+    let b = lighten_channel(rgb & 255u32, percent)
+    token((r << 16) | (g << 8) | b)
+}
+
 fn tone_style(p: Palette, tone: syntax.Tone) -> ui.StyleId {
     match tone {
         .Keyword => p.kw
         .StringLit => p.str
         .Comment => p.comment
-        .Number => p.num
+        .Number | .Constant => p.num
         .Type => p.typ
         .Function => p.func
         .Operator => p.op
         .Punctuation => p.punct
-        .Parameter => p.param
-        .Constant => p.kw
-        .Property => p.param
+        .Parameter | .Property => p.param
         _ => p.plain
     }
 }
 
-fn build_palette(mut v: ui.View<Msg>) -> Palette {
+fn build_palette(mut v: ui.View<Msg>, t: ide_theme.Theme) -> Palette {
     let f = mono()
-    let plain = ui.Color.srgb(212u8, 212u8, 212u8, 1.0)
     Palette {
-        plain: v.style(ui.Style { font: f, color: .Some(plain) })
-        kw: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(86u8, 156u8, 214u8, 1.0)) })
-        str: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(206u8, 145u8, 120u8, 1.0)) })
-        comment: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(106u8, 153u8, 85u8, 1.0)) })
-        num: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(181u8, 206u8, 168u8, 1.0)) })
-        typ: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(78u8, 201u8, 176u8, 1.0)) })
-        func: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(220u8, 220u8, 170u8, 1.0)) })
-        op: v.style(ui.Style { font: f, color: .Some(plain) })
-        punct: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(197u8, 197u8, 197u8, 1.0)) })
-        param: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(156u8, 220u8, 254u8, 1.0)) })
-        gutter: v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_MONO, .Right), color: .Some(ui.Color.srgb(133u8, 133u8, 133u8, 1.0)) })
-        caret: v.style(ui.Style { font: f, color: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)), bg: .Some(ui.Color.srgb(230u8, 230u8, 230u8, 1.0)) })
+        plain: v.style(ui.Style { font: f, color: .Some(token(t.syntax_color(.Plain))) })
+        kw: v.style(ui.Style { font: f, color: .Some(token(t.syntax_color(.Keyword))) })
+        str: v.style(ui.Style { font: f, color: .Some(token(t.syntax_color(.StringLit))) })
+        comment: v.style(ui.Style { font: f, color: .Some(token(t.syntax_color(.Comment))) })
+        num: v.style(ui.Style { font: f, color: .Some(token(t.syntax_color(.Number))) })
+        typ: v.style(ui.Style { font: f, color: .Some(token(t.syntax_color(.Type))) })
+        func: v.style(ui.Style { font: f, color: .Some(token(t.syntax_color(.Function))) })
+        op: v.style(ui.Style { font: f, color: .Some(token(t.syntax_color(.Operator))) })
+        punct: v.style(ui.Style { font: f, color: .Some(token(t.syntax_color(.Punctuation))) })
+        param: v.style(ui.Style { font: f, color: .Some(token(t.syntax_color(.Parameter))) })
+        gutter: v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_MONO, .Right), color: .Some(token(t.text_muted)) })
+        caret: v.style(ui.Style { font: f, color: .Some(token(t.canvas)), bg: .Some(token(t.text_primary)) })
         row: ui.StyleId.none()
-        row_current: v.style(ui.Style { bg: .Some(ui.Color.srgb(42u8, 45u8, 46u8, 1.0)) })
+        row_current: v.style(ui.Style { bg: .Some(token(t.editor_current_line)) })
     }
 }
 
@@ -520,71 +529,72 @@ fn draw_line_content(tab: Tab, mut v: ui.View<Msg>, line: u64, p: Palette) {
 }
 
 fn draw(s: AppState, mut v: ui.View<Msg>) {
-    let p = build_palette(mut v)
+    let t = ide_theme.Theme.dark()
+    let p = build_palette(mut v, t)
     let f = mono()
     let ui_font = ui.Font.sized(13.0, 0u8)
     let ui_small = ui.Font.sized(11.5, 0u8)
 
     // Layout styles
-    let root_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)) })
-    let title_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(50u8, 50u8, 51u8, 1.0)), pad: ui.Insets.xy(12.0, 0.0) })
-    let title_text = v.style(ui.Style { font: ui_font, color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0)) })
-    let hint_text = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(150u8, 150u8, 150u8, 1.0)) })
-    let activity_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(51u8, 51u8, 51u8, 1.0)), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } })
+    let root_style = v.style(ui.Style { bg: .Some(token(t.canvas)) })
+    let title_style = v.style(ui.Style { bg: .Some(token(t.surface)), pad: ui.Insets.xy(12.0, 0.0) })
+    let title_text = v.style(ui.Style { font: ui_font, color: .Some(token(t.text_primary)) })
+    let hint_text = v.style(ui.Style { font: ui_small, color: .Some(token(t.text_muted)) })
+    let activity_style = v.style(ui.Style { bg: .Some(token(t.surface)), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } })
     let activity_btn = v.style(ui.Style {
         font: ui.Font.sized(13.0, ui.FACE_MONO)
-        color: .Some(ui.Color.srgb(133u8, 133u8, 133u8, 1.0))
-        bg: .Some(ui.Color.srgb(51u8, 51u8, 51u8, 1.0))
-        hover_bg: .Some(ui.Color.srgb(63u8, 63u8, 63u8, 1.0))
-        pressed_bg: .Some(ui.Color.srgb(74u8, 74u8, 74u8, 1.0))
-        hover_color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
+        color: .Some(token(t.text_muted))
+        bg: .Some(token(t.surface))
+        hover_bg: .Some(token(t.hover))
+        pressed_bg: .Some(token(t.active))
+        hover_color: .Some(token(t.text_primary))
         pad: ui.Insets.xy(8.0, 6.0)
         radius: 4.0
     })
     let activity_btn_active = v.style(ui.Style {
         font: ui.Font.sized(13.0, ui.FACE_MONO)
-        color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
-        bg: .Some(ui.Color.srgb(63u8, 63u8, 63u8, 1.0))
-        hover_bg: .Some(ui.Color.srgb(74u8, 74u8, 74u8, 1.0))
-        pressed_bg: .Some(ui.Color.srgb(86u8, 86u8, 86u8, 1.0))
+        color: .Some(token(t.text_primary))
+        bg: .Some(token(t.active))
+        hover_bg: .Some(token(t.active))
+        pressed_bg: .Some(token(t.active))
         pad: ui.Insets.xy(8.0, 6.0)
         radius: 4.0
     })
-    let sidebar_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0)) })
-    let sidebar_head = v.style(ui.Style { bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0)), pad: ui.Insets.xy(12.0, 0.0) })
-    let section_text = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(187u8, 187u8, 187u8, 1.0)) })
+    let sidebar_style = v.style(ui.Style { bg: .Some(token(t.surface)) })
+    let sidebar_head = v.style(ui.Style { bg: .Some(token(t.surface)), pad: ui.Insets.xy(12.0, 0.0) })
+    let section_text = v.style(ui.Style { font: ui_small, color: .Some(token(t.text_secondary)) })
     let file_row = v.style(ui.Style {
         bg: .None
-        hover_bg: .Some(ui.Color.srgb(42u8, 45u8, 46u8, 1.0))
-        pressed_bg: .Some(ui.Color.srgb(55u8, 55u8, 61u8, 1.0))
+        hover_bg: .Some(token(t.hover))
+        pressed_bg: .Some(token(t.active))
         pad: ui.Insets.xy(16.0, 0.0)
     })
     let file_row_active = v.style(ui.Style {
-        bg: .Some(ui.Color.srgb(55u8, 55u8, 61u8, 1.0))
-        hover_bg: .Some(ui.Color.srgb(55u8, 55u8, 61u8, 1.0))
-        pressed_bg: .Some(ui.Color.srgb(55u8, 55u8, 61u8, 1.0))
+        bg: .Some(token(t.active))
+        hover_bg: .Some(token(t.active))
+        pressed_bg: .Some(token(t.active))
         pad: ui.Insets.xy(16.0, 0.0)
     })
-    let file_text = v.style(ui.Style { font: ui_font, color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0)) })
-    let editor_bg = v.style(ui.Style { bg: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)) })
-    let tabbar_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0)) })
-    let tab_active_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)), pad: ui.Insets.xy(12.0, 0.0) })
-    let tab_inactive_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(45u8, 45u8, 45u8, 1.0)), pad: ui.Insets.xy(12.0, 0.0) })
-    let tab_text_active = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)) })
-    let tab_text_inactive = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(150u8, 150u8, 150u8, 1.0)) })
-    let panel_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(30u8, 30u8, 30u8, 1.0)) })
-    let panel_head = v.style(ui.Style { bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0)), pad: ui.Insets.xy(16.0, 0.0) })
-    let panel_tab_on = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(231u8, 231u8, 231u8, 1.0)) })
-    let panel_tab_off = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(128u8, 128u8, 128u8, 1.0)) })
-    let panel_text = v.style(ui.Style { font: ui_font, color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0)) })
-    let status_style = v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 122u8, 204u8, 1.0)), pad: ui.Insets.xy(12.0, 0.0) })
-    let status_text = v.style(ui.Style { font: ui_small, color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)) })
+    let file_text = v.style(ui.Style { font: ui_font, color: .Some(token(t.text_primary)) })
+    let editor_bg = v.style(ui.Style { bg: .Some(token(t.canvas)) })
+    let tabbar_style = v.style(ui.Style { bg: .Some(token(t.surface)) })
+    let tab_active_style = v.style(ui.Style { bg: .Some(token(t.canvas)), pad: ui.Insets.xy(12.0, 0.0) })
+    let tab_inactive_style = v.style(ui.Style { bg: .Some(token(t.surface)), pad: ui.Insets.xy(12.0, 0.0) })
+    let tab_text_active = v.style(ui.Style { font: ui_small, color: .Some(token(t.text_primary)) })
+    let tab_text_inactive = v.style(ui.Style { font: ui_small, color: .Some(token(t.text_muted)) })
+    let panel_style = v.style(ui.Style { bg: .Some(token(t.canvas)) })
+    let panel_head = v.style(ui.Style { bg: .Some(token(t.surface)), pad: ui.Insets.xy(16.0, 0.0) })
+    let panel_tab_on = v.style(ui.Style { font: ui_small, color: .Some(token(t.text_primary)) })
+    let panel_tab_off = v.style(ui.Style { font: ui_small, color: .Some(token(t.text_muted)) })
+    let panel_text = v.style(ui.Style { font: ui_font, color: .Some(token(t.text_primary)) })
+    let status_style = v.style(ui.Style { bg: .Some(token(t.accent_bg)), pad: ui.Insets.xy(12.0, 0.0) })
+    let status_text = v.style(ui.Style { font: ui_small, color: .Some(token(t.text_on_accent)) })
     let status_btn = v.style(ui.Style {
         font: ui_small
-        color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
-        bg: .Some(ui.Color.srgb(0u8, 122u8, 204u8, 1.0))
-        hover_bg: .Some(ui.Color.srgb(22u8, 132u8, 201u8, 1.0))
-        pressed_bg: .Some(ui.Color.srgb(0u8, 95u8, 158u8, 1.0))
+        color: .Some(token(t.text_on_accent))
+        bg: .Some(token(t.accent_bg))
+        hover_bg: .Some(lighten(t.accent_bg, 12))
+        pressed_bg: .Some(lighten(t.accent_bg, 20))
         pad: ui.Insets.xy(8.0, 2.0)
         radius: 3.0
     })
@@ -594,19 +604,19 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
         overlay: true
     })
     let palette_box = v.style(ui.Style {
-        bg: .Some(ui.Color.srgb(37u8, 37u8, 38u8, 1.0))
-        border: .Some(ui.Color.srgb(69u8, 69u8, 69u8, 1.0))
+        bg: .Some(token(t.raised))
+        border: .Some(token(t.border_strong))
         border_w: 1.0
         radius: 6.0
         pad: ui.Insets.all(10.0)
     })
     let palette_field_style = v.style(ui.Style {
-        bg: .Some(ui.Color.srgb(60u8, 60u8, 60u8, 1.0))
-        color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0))
+        bg: .Some(token(t.canvas))
+        color: .Some(token(t.text_primary))
         radius: 4.0
         pad: ui.Insets.xy(8.0, 0.0)
     })
-    let command_text = v.style(ui.Style { font: ui_font, color: .Some(ui.Color.srgb(204u8, 204u8, 204u8, 1.0)) })
+    let command_text = v.style(ui.Style { font: ui_font, color: .Some(token(t.text_primary)) })
 
     let win_h = v.height().to_f64()
     let panel_h: f64 = if s.panel_open { 140.0 } else { 0.0 }

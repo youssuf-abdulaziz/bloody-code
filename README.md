@@ -1,5 +1,5 @@
 # Bloody Code
-**Status:** Phase 0 feasibility gates complete — **conditional pass** for Windows 11 x64 as the MVP target; Phase 1 implementation has not started.  
+**Status:** Phase 0 feasibility gates complete — **conditional pass** for Windows 11 x64 as the MVP target; Phase 1 has started (see [Current workspace](#phase-0-at-a-glance)).  
 **Working name:** Bloody Code (`bloody-code`, with a drop-in CLI shim named `code`).  
 **Baselines recorded on the development machine:** Blood `0.0.26`, VS Code `1.136.2`, Node `26.15.1`, Git `2.50.1`.  
 **Gate 0 report:** [docs/phase-0/report.md](docs/phase-0/report.md)
@@ -41,7 +41,16 @@ Phase 0 ran six feasibility spikes on Windows 11 x64 with Blood `0.0.26`. Full r
 | S5 Build/test/package | Local pass; CI untested | 20 workspace tests pass; portable exe + zip built and launch-checked; CI workflow and license inventory exist; workflow has never run. [doc](docs/phase-0/s5-build-test-package.md) |
 | S6 Design + threat model | Delivered | Wireframes, Blood Dark/Light tokens with contrast ratios, interaction/accessibility rules, and a one-page threat model. [design](docs/phase-0/design.md) · [threat model](docs/phase-0/threat-model.md) |
 
-Current workspace: first-party packages `pkg/ide_text` (9 tests) and `pkg/ide_editor` (6 tests), plus disposable feasibility probes under `spikes/` (`s1_shell`, `s2_editor`, `s3_collab`, `s4_ext_host`). The portable Phase 0 exe/zip is in the gitignored `dist/` directory; it is a spike artifact, not a product build.
+**Current workspace.** First-party packages:
+
+| Package | What it does today |
+|---|---|
+| `pkg/ide_text` | Line-based text buffer with edits, undo/redo and find |
+| `pkg/ide_editor` | Viewport geometry, incremental highlighting, bracket matching, and the document renderer with selection, find, bracket, current-line and diagnostic decorations |
+| `pkg/ide_theme` | Blood Dark/Light tokens and the syntax color for each token kind |
+| `pkg/ide_terminal` | Integrated terminal session: shell choice, process lifetime, theme colors. Not connected to the window yet |
+
+The feasibility probes under `spikes/` (`s1_shell`, `s2_editor`, `s3_collab`, `s4_ext_host`, `s5_live`) remain; `s2_editor` is also the CI performance gate. The portable Phase 0 exe/zip in the gitignored `dist/` directory is a spike artifact, not a product build.
 
 **Gate 0 condition:** Windows 11 x64 stays the MVP target only if a real window measures event-to-GPU-present keystroke-to-paint at p95 ≤ 16 ms on a 10k-line Blood file with decorations on, plus zero dropped/reordered characters in a 10-second fast-typing run, and ≤ 33 ms p95 on 100k-line/1M-line files. Those are the first gating tasks of Phase 1; if Windows fails after reasonable `pkg/ui` primitive work, the MVP falls back to Linux x64 first.
 
@@ -90,4 +99,4 @@ Timelines assume **4–6 engineers** plus part-time design; they are indicative,
 
 ## Next action
 
-Review and sign off the [Gate 0 report](docs/phase-0/report.md) and the three ADRs, then start Phase 1 with its gating tasks: live event-to-GPU-present keystroke-to-paint and dropped-character tests with decorations on, the decoration benchmark, git/CI bring-up, and `ui.terminal` locking. Do not start feature-complete or dogfood work until the live performance gates pass; see the [Phase 1 entry checklist](docs/phase-0/report.md#6-phase-1-entry-checklist).
+Review and sign off the [Gate 0 report](docs/phase-0/report.md) and the three ADRs, then start Phase 1 with its gating tasks: live event-to-GPU-present keystroke-to-paint and dropped-character tests with decorations on, and live IME, clipboard and resize checks. The decoration benchmark, git/CI bring-up, `ui.terminal` lock and theme tokens are done. Do not start feature-complete or dogfood work until the live performance gates pass; see the [Phase 1 entry checklist](docs/phase-0/report.md#6-phase-1-entry-checklist).
