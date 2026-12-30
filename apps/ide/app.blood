@@ -107,7 +107,7 @@ fn serve_pane(mut s: App, move actions: Vec<ui.terminal.PaneAction>) {
 
 /// Does what `update` asked for, then applies editor input that waited for a paste, in order. Returns
 /// true when that changed something on screen.
-fn serve_requests(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host, pty.PtySys, std.os.Libc } {
+fn serve_requests(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc } {
     let any = serve_queue(mut r, mut s, mut term)
     for msg in move std.mem.take(mut s.deferred) {
         if s.behind_question(msg) { continue }
@@ -121,7 +121,7 @@ fn serve_requests(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: 
     any
 }
 
-fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host, pty.PtySys, std.os.Libc } {
+fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc } {
     let any = s.requests.len() > 0u64
     let out: Vec<ui.terminal.PaneAction> = []
     for q in move std.mem.take(mut s.requests) {
@@ -190,7 +190,7 @@ fn place_ime(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, term: Vec<ide_t
 /// One turn of the app: catch up on work, draw, then wait up to `wait_ms` for input and handle it.
 /// Returns false once the window is closed.
 fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>, wait_ms: u64) -> bool
-    needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env }
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env }
 {
     if s.quit { return false }
     let redraw = false
@@ -232,7 +232,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_te
 
 /// Opens the window and gives the editor the keyboard. False when no window could be opened.
 fn open_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>) -> bool
-    needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env }
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env }
 {
     let _ = turn(mut r, mut s, mut term, 0u64)
     if !r.is_open(ui.app.MAIN) { return false }

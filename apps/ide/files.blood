@@ -69,20 +69,19 @@ fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.s
     }
 }
 
-fn dialog_failed(mut s: App, e: ui.desktop.Error) {
-    s.status = if e is .Unsupported { "Choosing files is not supported on this system yet" } else { "The file dialog failed: ${e}" }
+fn dialog_failed(mut s: App, e: ide_dialogs.DialogError) {
+    s.status = if e is .Unsupported { "Choosing files is not supported on this system yet" } else { "The file dialog failed" }
 }
 
 /// Saves a document, asking for a name when it has none or is getting another.
-fn App.save(mut s: App, i: u64, how: SaveHow) -> bool needs { std.sys.Fs, ui.desktop.Host } {
+fn App.save(mut s: App, i: u64, how: SaveHow) -> bool needs { std.sys.Fs, ide_dialogs.Dialogs } {
     let old = s.docs[i].path.clone()
     if old.len() > 0u64 && how != .Rename { return s.store(i, old, how == .Replace) }
     let name = s.docs[i].name()
-    let opts = ui.desktop.SaveFileOptions { title: .Some("Save As"), default_name: .Some(if old.len() > 0u64 { name.clone() } else { "Untitled.txt" }) }
-    if old.len() > name.len() { opts.directory = .Some(old[..old.len() - name.len()].clone()) }
+    let folder = old[..old.len() - (if old.len() > 0u64 { name.len() } else { 0u64 })].clone()
     s.refocus = true
     try {
-        let .Some(path) = ui.desktop.save_file(opts)? else { return false }
+        let .Some(path) = ide_dialogs.Dialogs.save_file(folder, if old.len() > 0u64 { name } else { "Untitled.txt" })? else { return false }
         if s.tab_of(path) is .Some(other) && other != i {
             s.status = "${file_name(path)} is open in another tab. Close that tab first, or choose another name."
             return false
@@ -120,11 +119,12 @@ fn App.open_path(mut s: App, path: str) needs { std.sys.Fs } {
     }
 }
 
-fn App.open_files(mut s: App) needs { std.sys.Fs, ui.desktop.Host } {
+fn App.open_files(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     s.refocus = true
     try {
-        let .Some(paths) = ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true })? else { return }
-        for path in paths { s.open_path(path) }
+        let shown = s.docs[s.active]
+        let folder = shown.path[..shown.path.len() - file_name(shown.path).len()].clone()
+        for path in ide_dialogs.Dialogs.open_files(folder)? { s.open_path(path) }
     } catch { e => dialog_failed(mut s, e) }
 }
 
@@ -227,7 +227,7 @@ fn App.answer(mut s: App, a: Answer) {
 }
 
 /// Does the requests that need files or a file dialog.
-fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ui.desktop.Host } {
+fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     match q {
         .Open => s.open_files()
         .Save { id, how, closing } => {

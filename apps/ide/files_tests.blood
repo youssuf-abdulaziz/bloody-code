@@ -13,7 +13,7 @@ fn opened(paths: Vec<str>) -> Bench needs { std.sys.Fs } {
 }
 
 /// Does the saves and file dialogs that keys asked for, as the app loop does.
-fn Bench.serve(mut b: Bench) needs { std.sys.Fs, ui.desktop.Host } {
+fn Bench.serve(mut b: Bench) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     for q in move std.mem.take(mut b.s.requests) { serve_file(mut b.s, q) }
     b.s.finish_saved_close()
     b.s.settle()
@@ -21,13 +21,13 @@ fn Bench.serve(mut b: Bench) needs { std.sys.Fs, ui.desktop.Host } {
     if std.mem.replace(mut b.s.refocus, false) { b.w.input_with(mut b.s, .Focus { id: b.s.focus_id() }, no_terminal, on) }
 }
 
-fn Bench.press(mut b: Bench, ch: u32) needs { std.sys.Fs, ui.desktop.Host } {
+fn Bench.press(mut b: Bench, ch: u32) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     b.key(.Char { ch }, CTRL)
     b.serve()
 }
 
 test "a saved file keeps its line endings and its byte order mark" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.write("/crlf.txt", std.bytes.of_str("\u{FEFF}one\r\ntwo\r\nthree\n"))?
         std.sys.Fs.write("/lf.txt", std.bytes.of_str("one\ntwo"))?
         let b = opened(["/crlf.txt", "/lf.txt"])
@@ -45,7 +45,7 @@ test "a saved file keeps its line endings and its byte order mark" {
 }
 
 test "undoing back to the saved text clears the unsaved mark, and saving keeps the history" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.write("/a", std.bytes.of_str("one"))?
         let b = opened(["/a"])
         b.s.type_text("X")
@@ -63,7 +63,7 @@ test "undoing back to the saved text clears the unsaved mark, and saving keeps t
 }
 
 test "a file another program changed is only replaced after asking" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.write("/a", std.bytes.of_str("one"))?
         let b = opened(["/a"])
         b.s.type_text("mine ")
@@ -90,7 +90,7 @@ test "a file another program changed is only replaced after asking" {
 }
 
 test "a save that fails says why and keeps the changes" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = opened(["/missing/new.txt"])
         b.s.type_text("text")
         b.press('s')
@@ -107,16 +107,16 @@ test "a save that fails says why and keeps the changes" {
 }
 
 test "a new file asks for its name, and cancelling saves nothing" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = opened([])
         b.s.type_text("fn main() {}")
         b.press('s')
         assert b.s.docs[0].buffer.is_modified()
-        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/new.blood"))
+        ide_dialogs.DialogScript.answer(["/new.blood"])
         b.press('s')
         assert on_disk("/new.blood") == "fn main() {}"
         assert b.s.docs[0].name() == "new.blood"
-        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/copy.txt"))
+        ide_dialogs.DialogScript.answer(["/copy.txt"])
         b.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true })
         b.serve()
         assert b.s.docs[0].path == "/copy.txt"
@@ -125,11 +125,11 @@ test "a new file asks for its name, and cancelling saves nothing" {
 }
 
 test "opening files adds tabs, and an open file is shown instead of opened twice" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.write("/a", std.bytes.of_str("A"))?
         std.sys.Fs.write("/b", std.bytes.of_str("B"))?
         let b = opened([])
-        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/a", "/b", "/a"]))
+        ide_dialogs.DialogScript.answer(["/a", "/b", "/a"])
         b.press('o')
         assert (b.s.docs.len(), b.s.active) == (2u64, 0u64)
         assert b.text() == "A"
@@ -139,12 +139,12 @@ test "opening files adds tabs, and an open file is shown instead of opened twice
 }
 
 test "one file has one tab, whatever name it is opened by" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.write("/a", std.bytes.of_str("A"))?
         let b = opened(["/a", "/./a", "//a", "/b"])
         assert b.s.docs.len() == 2u64
         b.s.type_text("1")
-        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/b"))
+        ide_dialogs.DialogScript.answer(["/b"])
         b.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true })
         b.serve()
         assert b.s.status.contains("open in another tab") && b.s.docs[0].path == "/a"
@@ -152,7 +152,7 @@ test "one file has one tab, whatever name it is opened by" {
 }
 
 test "a binary file is refused" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.write("/bin", [0u8, 1u8, 13u8, 10u8])?
         let b = opened(["/bin"])
         assert b.s.docs[0].name() == "Untitled" && b.s.status.contains("binary")
@@ -160,7 +160,7 @@ test "a binary file is refused" {
 }
 
 test "saving and closing in one go leaves no question behind" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = opened(["/a", "/b"])
         b.s.type_text("1")
         b.key(.Char { ch: 's' }, CTRL)
@@ -171,13 +171,13 @@ test "saving and closing in one go leaves no question behind" {
 }
 
 test "a click beside the buttons leaves Enter working, and composed text survives a new tab" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = opened([])
         b.w.input_with(mut b.s, .Preedit { text: "に" }, no_terminal, on)
         b.press('n')
         assert b.s.docs.len() == 2u64 && b.s.docs[0].buffer.text() == "に"
         b.s.select_tab(0u64)
-        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/n"))
+        ide_dialogs.DialogScript.answer(["/n"])
         b.press('w')
         b.click(0.0, 0.0, false)
         assert b.s.question is .Some(.Unsaved)
@@ -188,7 +188,7 @@ test "a click beside the buttons leaves Enter working, and composed text survive
 }
 
 test "closing a tab with changes asks, and each answer does what it says" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.write("/a", std.bytes.of_str("A"))?
         std.sys.Fs.write("/b", std.bytes.of_str("B"))?
         let b = opened(["/a", "/b"])
@@ -221,7 +221,7 @@ test "closing a tab with changes asks, and each answer does what it says" {
 }
 
 test "closing the window saves every changed file first, and stops when a name is not given" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.write("/a", std.bytes.of_str("A"))?
         let b = opened(["/a"])
         b.s.type_text("1")
@@ -233,7 +233,7 @@ test "closing the window saves every changed file first, and stops when a name i
         update(mut b.s, .Answer { answer: .Save }, mut cmds)
         b.serve()
         assert on_disk("/a") == "1A" && !b.s.quit
-        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/u.txt"))
+        ide_dialogs.DialogScript.answer(["/u.txt"])
         update(mut b.s, .CloseWindow, mut cmds)
         update(mut b.s, .Answer { answer: .Save }, mut cmds)
         b.serve()
@@ -242,7 +242,7 @@ test "closing the window saves every changed file first, and stops when a name i
 }
 
 test "the button on a tab closes that tab" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = opened(["/one.txt", "/two.txt", "/three.txt"])
         let id = ui.key("window").child("root").child("tabs").index(0u64).child("close")
         b.w.input_with(mut b.s, .Activate { id }, no_terminal, on)
@@ -251,7 +251,7 @@ test "the button on a tab closes that tab" {
 }
 
 test "saving right after a paste includes the pasted text" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = opened(["/a"])
         b.key(.Char { ch: 'v' }, CTRL)
         b.key(.Char { ch: 's' }, CTRL)
@@ -261,7 +261,7 @@ test "saving right after a paste includes the pasted text" {
 }
 
 test "a double click on Save does not also replace another program's version" {
-    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.write("/a", std.bytes.of_str("one"))?
         let b = opened(["/a"])
         b.s.type_text("mine ")

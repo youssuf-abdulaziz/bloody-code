@@ -18,7 +18,7 @@ its own access rules.
 
 There is no crash recovery yet: changes that were not saved are lost if the app
 is killed, and Windows may not wait for an answer when you sign out or shut down. Open
-files do not reload when they change on disk. The file dialogs do not work on Linux. There is also no
+files do not reload when they change on disk. The file dialogs work on Windows only. There is also no
 file explorer, search or settings, and painted text is not exposed to screen readers.
 
 ## Measuring typing

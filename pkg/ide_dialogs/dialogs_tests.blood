@@ -1,0 +1,18 @@
+namespace ide_dialogs
+
+test "paths come apart at the NULs, and the codes keep their meaning" {
+    let bytes = std.bytes.of_str("C:\\a b.txt\0C:\\é\0rest")
+    assert split_paths(bytes, 17i64)? == ["C:\\a b.txt", "C:\\é"]
+    assert split_paths(bytes, 0i64)?.len() == 0u64
+    assert (try split_paths(bytes, -1i64)) is .Err(.Unsupported)
+    assert (try split_paths(bytes, -2i64)) is .Err(.Failed)
+    assert (try split_paths(bytes, 999i64)) is .Err(.Failed)
+}
+
+test "a system without dialogs says so" {
+    if std.os.target() is .Windows { return }
+    provide { DialogSys, Dialogs.Live } {
+        assert (try Dialogs.open_files("")) is .Err(.Unsupported)
+        assert (try Dialogs.save_file("/", "a.txt")) is .Err(.Unsupported)
+    }
+}

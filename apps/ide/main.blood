@@ -12,7 +12,7 @@ fn open_documents(paths: Vec<str>) -> App needs { std.sys.Fs } {
     s
 }
 
-fn run_app(move s: App) -> u8 needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio } {
+fn run_app(move s: App) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let term: Vec<ide_terminal.Session> = []
@@ -23,7 +23,7 @@ fn run_app(move s: App) -> u8 needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, ide_dialogs.DialogSys, ide_dialogs.Dialogs.Live } {
         let paths: Vec<str> = []
         let measure = false
         let i = 0u64

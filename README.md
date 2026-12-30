@@ -46,6 +46,7 @@ Phase 0 ran six feasibility spikes on Windows 11 x64 with Blood `0.0.26`. Full r
 | Package | What it does today |
 |---|---|
 | `pkg/ide_text` | Line-based text buffer with edits, undo/redo and find |
+| `pkg/ide_dialogs` | The system's open and save dialogs, on Windows only so far |
 | `pkg/ide_editor` | Viewport geometry, incremental highlighting, bracket matching, and the document renderer with selection, find, bracket, current-line and diagnostic decorations |
 | `pkg/ide_theme` | Blood Dark/Light tokens and the syntax color for each token kind |
 | `pkg/ide_terminal` | Integrated terminal session: shell choice, process lifetime, theme colors |

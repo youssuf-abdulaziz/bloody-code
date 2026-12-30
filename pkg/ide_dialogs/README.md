@@ -1,0 +1,8 @@
+# ide_dialogs
+
+The system's dialogs for opening and saving files. Windows only so far; elsewhere they answer
+`Unsupported`.
+
+`ui.desktop` from the Blood repository has the same dialogs, also for macOS, but Blood 0.0.26 refuses to
+compile its C source on Windows ("inline assembly keyword `__asm__` is not allowed on MSVC x86
+targets"). Switch to it once that is fixed.
