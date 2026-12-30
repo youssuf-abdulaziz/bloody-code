@@ -82,6 +82,19 @@ jobs:
           blood build spikes/s1_shell -o dist/blood-ide-phase0.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build the app
+        shell: pwsh
+        run: |
+          blood build --release apps/ide -o dist/bloody-code.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: bloody-code-windows-x64
+          path: dist/bloody-code.exe
+          if-no-files-found: error
+
       - name: Upload S1 shell artifact
         uses: actions/upload-artifact@v4
         with:

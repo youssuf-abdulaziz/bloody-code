@@ -1,0 +1,176 @@
+namespace ide
+
+/// Highlighting time per frame, leaving most of a 16 ms frame for everything else.
+const LEX_BUDGET_NS: u64 = 4_000_000u64
+
+const TAB_SIZE: u64 = 4u64
+
+/// One open file: its text, caret and scroll position.
+struct Document {
+    path: str
+    buffer: ide_text.TextBuffer
+    cache: ide_editor.HighlightCache
+    vp: ide_editor.Viewport = ide_editor.Viewport {}
+    caret: ide_text.Position
+    /// The other end of the selection; equal to `caret` when nothing is selected.
+    anchor: ide_text.Position
+    /// Cell the caret returns to when it moves up or down past shorter lines.
+    goal_cell: Option<u64> = .None
+    decorations: ide_editor.Decorations = ide_editor.Decorations {}
+    /// Brackets need matching again, because the text, the caret or the colors changed.
+    stale: bool = true
+    /// Everything visible has its colors.
+    colored: bool = false
+}
+
+fn pos(line: u64, col: u64) -> ide_text.Position { ide_text.Position { line, col } }
+
+fn before(a: ide_text.Position, b: ide_text.Position) -> bool { a.line < b.line || (a.line == b.line && a.col < b.col) }
+
+/// The language name `syntax` knows a file by, from its extension.
+fn language_of(path: str) -> str {
+    let dot = path.len()
+    while dot > 0u64 && path.byte(dot - 1u64) != '.' && path.byte(dot - 1u64) != '/' && path.byte(dot - 1u64) != '\\' { dot -= 1u64 }
+    if dot == 0u64 || path.byte(dot - 1u64) != '.' { return "" }
+    path[dot..path.len()].clone()
+}
+
+fn Document.new(path: str, text: str) -> Document {
+    Document {
+        path: path.clone(),
+        // The buffer splits on `\n` only, and a kept `\r` would show at the end of every line.
+        buffer: ide_text.TextBuffer.from_text(if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text.clone() }),
+        cache: ide_editor.HighlightCache.new(language_of(path)),
+        caret: pos(0, 0),
+        anchor: pos(0, 0),
+    }
+}
+
+fn Document.name(d: Document) -> str {
+    if d.path.len() == 0u64 { return "Untitled" }
+    let i = d.path.len()
+    while i > 0u64 && d.path.byte(i - 1u64) != '/' && d.path.byte(i - 1u64) != '\\' { i -= 1u64 }
+    d.path[i..d.path.len()].clone()
+}
+
+fn Document.selection(d: Document) -> Option<ide_editor.Range> {
+    if d.caret == d.anchor { return .None }
+    if before(d.anchor, d.caret) { return .Some(ide_editor.Range { start: d.anchor, end: d.caret }) }
+    .Some(ide_editor.Range { start: d.caret, end: d.anchor })
+}
+
+fn Document.selected_text(d: Document) -> str {
+    let .Some(r) = d.selection() else { return "" }
+    let out = ""
+    for line in r.start.line..r.end.line + 1u64 {
+        let text = d.buffer.line(line)
+        let from = if line == r.start.line { r.start.col } else { 0u64 }
+        let to = if line == r.end.line { r.end.col } else { text.len() }
+        out.push(text[from..to])
+        if line != r.end.line { out.push("\n") }
+    }
+    out
+}
+
+/// Puts the caret at `to`, keeping the anchor when `extend` grows a selection, and scrolls to it.
+fn Document.move_to(mut d: Document, to: ide_text.Position, extend: bool) {
+    d.caret = to
+    if !extend { d.anchor = to }
+    d.goal_cell = .None
+    d.vp.scroll_to_line(to.line, d.buffer.line_count())
+    d.stale = true
+}
+
+/// Brings colors in line with the text right away, so nothing drawn before the next `prepare` can use
+/// spans from the old text.
+fn Document.edited(mut d: Document, caret: ide_text.Position) {
+    d.cache.sync(mut d.buffer)
+    d.decorations.brackets = .None
+    d.move_to(caret, false)
+}
+
+fn end_of(at: ide_text.Position, text: str) -> ide_text.Position {
+    let end = at
+    for i in 0u64..text.len() {
+        if text.byte(i) == '\n' { end = pos(end.line + 1u64, 0) } else { end.col += 1u64 }
+    }
+    end
+}
+
+/// Types or pastes `text` over the selection.
+fn Document.replace_selection(mut d: Document, text: str) {
+    let at = d.caret
+    if d.selection() is .Some(r) {
+        let n = d.selected_text().len()
+        let _ = d.buffer.delete(r.start.line, r.start.col, n)
+        at = r.start
+    }
+    if d.buffer.insert(at.line, at.col, text) { at = end_of(at, text) }
+    d.edited(at)
+}
+
+fn Document.step_left(d: Document) -> ide_text.Position {
+    let at = d.caret
+    if at.col > 0u64 { return pos(at.line, std.text.prev_grapheme(d.buffer.line(at.line), at.col)) }
+    if at.line == 0u64 { return at }
+    pos(at.line - 1u64, d.buffer.line_len(at.line - 1u64))
+}
+
+fn Document.step_right(d: Document) -> ide_text.Position {
+    let at = d.caret
+    if at.col < d.buffer.line_len(at.line) { return pos(at.line, std.text.next_grapheme(d.buffer.line(at.line), at.col)) }
+    if at.line + 1u64 >= d.buffer.line_count() { return at }
+    pos(at.line + 1u64, 0)
+}
+
+/// Deletes the selection, or else from the caret to `to`.
+fn Document.erase(mut d: Document, to: ide_text.Position) {
+    if d.caret == d.anchor { d.anchor = to }
+    if d.caret != d.anchor { d.replace_selection("") }
+}
+
+fn Document.move_lines(mut d: Document, delta: i64, extend: bool) {
+    let last = d.buffer.line_count() - 1u64
+    let want = d.caret.line.to_i64() + delta
+    let line = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), last) }
+    let cell = match d.goal_cell {
+        .Some(c) => c
+        .None => ide_editor.cell_at(d.buffer.line(d.caret.line), d.caret.col, TAB_SIZE)
+    }
+    d.move_to(pos(line, ide_editor.column_at_cell(d.buffer.line(line), cell.to_f64(), TAB_SIZE)), extend)
+    d.goal_cell = .Some(cell)
+}
+
+fn is_word_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 128u8
+}
+
+/// The run of word characters touching `at`, or an empty range when there is none.
+fn Document.word_at(d: Document, at: ide_text.Position) -> ide_editor.Range {
+    let text = d.buffer.line(at.line)
+    let from = at.col
+    let to = at.col
+    while from > 0u64 && is_word_byte(text.byte(from - 1u64)) { from -= 1u64 }
+    while to < text.len() && is_word_byte(text.byte(to)) { to += 1u64 }
+    ide_editor.Range { start: pos(at.line, from), end: pos(at.line, to) }
+}
+
+/// Undo and redo do not record a caret, so it stays where it was, clamped to the text.
+fn Document.history(mut d: Document, redo: bool) {
+    let done = if redo { d.buffer.redo() } else { d.buffer.undo() }
+    if !done { return }
+    let line = std.num.min<u64>(d.caret.line, d.buffer.line_count() - 1u64)
+    let text = d.buffer.line(line)
+    d.edited(pos(line, text.floor_char_boundary(std.num.min<u64>(d.caret.col, text.len()))))
+}
+
+/// Finishes the work a frame needs. Leaves `colored` false while a far jump is still being colored:
+/// draw anyway and call again on the next frame.
+fn Document.prepare(mut d: Document) {
+    d.colored = d.cache.advance(mut d.buffer, d.vp, LEX_BUDGET_NS)
+    d.decorations.selection = d.selection()
+    if d.stale && d.colored {
+        d.decorations.brackets = ide_editor.match_bracket(mut d.cache, d.buffer, d.caret)
+        d.stale = false
+    }
+}

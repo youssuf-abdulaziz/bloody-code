@@ -1,0 +1,91 @@
+namespace ide
+
+/// `ui` calls the main shortcut modifier `cmd` everywhere: Ctrl on Windows and Linux, Cmd on macOS.
+fn terminal_mods(m: ui.Mods) -> vt.KeyMods {
+    let mac = std.os.target() is .MacOs
+    vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: if mac { m.ctrl } else { m.cmd }, super_key: if mac { m.cmd } else { m.ctrl } }
+}
+
+fn terminal_key(key: ui.KeyIn) -> Option<vt.Key> {
+    match key {
+        .Tab => .Some(vt.Key.Tab)
+        .Enter => .Some(vt.Key.Enter)
+        .Escape => .Some(vt.Key.Escape)
+        .Backspace => .Some(vt.Key.Backspace)
+        .Space => .Some(vt.Key.Char(32u32))
+        .Insert => .Some(vt.Key.Insert)
+        .Delete => .Some(vt.Key.Delete)
+        .Home => .Some(vt.Key.Home)
+        .End => .Some(vt.Key.End)
+        .PageUp => .Some(vt.Key.PageUp)
+        .PageDown => .Some(vt.Key.PageDown)
+        .Left => .Some(vt.Key.Left)
+        .Right => .Some(vt.Key.Right)
+        .Up => .Some(vt.Key.Up)
+        .Down => .Some(vt.Key.Down)
+        .F { n } => .Some(vt.Key.F(n))
+        .Char { ch } => .Some(vt.Key.Char(ch))
+        .Hotkey { .. } => .None
+    }
+}
+
+fn mouse_button(b: ui.Button) -> vt.MouseButton {
+    match b { .Left => .Left, .Right => .Right, .Middle => .Middle }
+}
+
+fn is_letter(key: ui.KeyIn, letter: u8) -> bool {
+    if key is .Char { ch } { return ch == letter.to_u32() || ch == letter.to_u32() - 32u32 }
+    false
+}
+
+/// The toggle shortcut must reach the window even while the terminal has the keyboard.
+fn is_toggle(key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if key is .Char { ch } { return ch == '`' && (mods.cmd || mods.ctrl) }
+    false
+}
+
+fn terminal_takes(kind: ui.InputKind) -> bool {
+    match kind {
+        .Key { key, .. } => !(key is .Hotkey { .. })
+        .KeyUp { .. } | .Mods | .Leave => false
+        _ => true
+    }
+}
+
+/// Ctrl+Shift+V everywhere, plus Ctrl+V on Windows and Cmd+V on macOS, as in VS Code.
+fn wants_paste(e: ui.InputEvent) -> bool {
+    if e.kind is .Key { key, .. } {
+        return is_letter(key, 'v') && e.mods.cmd && (e.mods.shift || !(std.os.target() is .Linux))
+    }
+    false
+}
+
+/// A window event as the terminal's own kind of input, or `.None` when it has no use for it.
+fn terminal_input(e: ui.InputEvent, cells: ui.terminal.CellMetrics, size: vt.GridSize) -> Option<ui.terminal.PaneInput> {
+    let mods = terminal_mods(e.mods)
+    let (col, row) = cells.hit_cell(e.x, e.y, size)
+    match e.kind {
+        .Key { key, .. } => {
+            if is_letter(key, 'c') && e.mods.cmd && (e.mods.shift || std.os.target() is .MacOs) { return .Some(ui.terminal.PaneInput.Copy) }
+            let k = terminal_key(key)?
+            .Some(ui.terminal.PaneInput.Key(vt.KeyEvent { key: k, mods }))
+        }
+        .Text { text } => .Some(ui.terminal.PaneInput.Commit { text: text.clone(), composed: false })
+        .Composing { text, caret } => .Some(ui.terminal.PaneInput.Preedit { text: text.clone(), cursor: caret })
+        .Focus => .Some(ui.terminal.PaneInput.Focus(true))
+        .Blur => .Some(ui.terminal.PaneInput.Focus(false))
+        .Down { button, clicks } => {
+            let kind: ui.terminal.ClickKind = if clicks >= 3u32 { .Triple } else if clicks == 2u32 { .Double } else { .Single }
+            .Some(ui.terminal.PaneInput.PointerDown { button: mouse_button(button), col, row, x_pt: e.x, y_pt: e.y, clicks: kind, mods })
+        }
+        .Up { button } => .Some(ui.terminal.PaneInput.PointerUp { button: mouse_button(button), col, row, x_pt: e.x, y_pt: e.y, mods })
+        .Move => .Some(ui.terminal.PaneInput.PointerMove { col, row, x_pt: e.x, y_pt: e.y, mods })
+        .Wheel { dy, precise, .. } => {
+            let lines = if precise { dy / cells.cell_h } else { dy * WHEEL_LINES }
+            // The pane counts lines up into the scrollback; `ui` counts down the page.
+            let up = if lines > 0.0 { -std.f32.max(lines, 1.0).to_i64() } else if lines < 0.0 { std.f32.max(-lines, 1.0).to_i64() } else { return .None }
+            .Some(ui.terminal.PaneInput.Scroll { delta_lines: up, mods, col, row, x_pt: e.x, y_pt: e.y })
+        }
+        _ => .None
+    }
+}

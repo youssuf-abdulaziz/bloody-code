@@ -1,0 +1,87 @@
+namespace ide
+
+fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+fn editor_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Key { key, .. } => if editor_takes(key, e.mods) { .Send(.EditorKey { key, mods: e.mods }) } else { .Pass }
+        .Text { text } => .Send(.EditorText { text: text.clone() })
+        .Down { button, clicks } => {
+            if button is .Left { .Send(.EditorDown { x: e.x, y: e.y, clicks, extend: e.mods.shift }) } else { .Take }
+        }
+        .Up { .. } | .Cancel => .Send(.EditorUp)
+        .Wheel { dx, dy, precise } => .Send(.EditorWheel { dx, dy, precise })
+        _ => .Pass
+    }
+}
+
+fn terminal_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    if e.kind is .Key { key, .. } {
+        if is_toggle(key, e.mods) { return .Pass }
+    }
+    if terminal_takes(e.kind) { .Send(.TerminalEvent { event: move e }) } else { .Pass }
+}
+
+fn draw_tabs(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style { bg: .Some(color(t.surface)) })
+    v.row("tabs", ui.Box { w: .Fill, h: .Fixed { pt: TAB_BAR_H }, style: bar }) { mut v =>
+        for i in 0u64..s.docs.len() {
+            let on = i == s.active
+            let tab = v.style(ui.Style { bg: .Some(color(if on { t.canvas } else { t.surface })), hover_bg: .Some(color(if on { t.canvas } else { t.hover })) })
+            let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if on { t.text_primary } else { t.text_muted })) })
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: tab }) { mut v =>
+                v.on_click(.SelectTab { index: i })
+                v.text("name", s.docs[i].name(), text)
+            }
+        }
+    }
+}
+
+fn draw_status(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style { bg: .Some(color(t.accent_bg)) })
+    let text = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_on_accent)) })
+    let button = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_on_accent)), bg: .Some(color(t.accent_bg)), pad: ui.Insets.xy(6.0, 0.0) })
+    v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: STATUS_H }, align: .Center, gap: 16.0, pad: ui.Insets.xy(12.0, 0.0), style: bar }) { mut v =>
+        let at = s.docs[s.active].caret
+        let cell = ide_editor.cell_at(s.docs[s.active].buffer.line(at.line), at.col, TAB_SIZE)
+        v.text("caret", "Ln ${at.line + 1u64}, Col ${cell + 1u64}", text)
+        v.button_styled("terminal", "Terminal", button, .ToggleTerminal)
+        v.text("message", s.status, text)
+    }
+}
+
+/// The window: tabs, editor, terminal panel and status bar. `terminal` draws the inside of the panel,
+/// because the running terminal is not part of `App`.
+@inline
+fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
+    let t = ide_theme.Theme.dark()
+    // Control on macOS, where Cmd+` switches windows.
+    v.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { ui.Mods { cmd: true } }, .ToggleTerminal)
+    let root = v.style(ui.Style { bg: .Some(color(t.canvas)) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        draw_tabs(s, t, mut v)
+        let d = s.docs[s.active]
+        v.col(EDITOR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.editor_height() } }) { mut v =>
+            let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(FONT_PT, ui.FACE_MONO), tab_size: TAB_SIZE, text_width: s.text_width() }
+            ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, d.caret, d.decorations, look)
+        }
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+            // A captured pointer moving is a drag; an uncaptured one is only passing over.
+            if e.kind is .Move && s.dragging { .Send(.EditorDrag { x: e.x, y: e.y }) } else { editor_reply(move e) }
+        })
+        if s.terminal_open {
+            let head = v.style(ui.Style { bg: .Some(color(t.surface)) })
+            let title = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_primary)) })
+            v.col("panel", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_H } }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_HEAD_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: head }) { mut v =>
+                    v.text("title", "TERMINAL  ${s.terminal_name}", title)
+                }
+                v.col(TERMINAL_KEY, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    terminal(mut v)
+                }
+                v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { terminal_reply(move e) })
+            }
+        }
+        draw_status(s, t, mut v)
+    }
+}
