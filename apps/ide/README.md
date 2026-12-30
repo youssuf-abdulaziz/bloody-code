@@ -31,9 +31,9 @@ matching capitals, whole words and regular expressions. In a regular expression 
 `Ctrl+Alt+Enter` (`Cmd+Enter` on macOS) replaces all, and one undo brings them all back. At most about 500,000 matches are shown;
 Replace All has no limit.
 
-`Ctrl+P` opens a file by a part of its name or path: the words you type can be in any order, and files you had open
-come first. `Enter` or a click shows the file as a preview, and one that you had open stays open. The list leaves out
-what `.gitignore` names, `node_modules` and `.git`, and holds at most 300,000 files. `Ctrl+Shift+P` or `F1` lists the
+`Ctrl+P` opens a file by a part of its name or path: the words you type can be in any order, and of
+equally good files the ones you had open come first. `Enter` opens the file, and a click shows it as a preview. The list
+leaves out what `.gitignore` names, `node_modules` and `.git`, and holds at most 300,000 files. `Ctrl+Shift+P` or `F1` lists the
 commands, the last used first, and `Ctrl+G` goes to a line, or to a line and a column with `12:5`. In the same box, `>`
 at the start gives the commands and `:` a line. On macOS `Cmd` takes the place of `Ctrl`. `Ctrl+P`, `Ctrl+Shift+P` and
 `F1` also work while the keyboard is in the terminal, so the shell does not get them.

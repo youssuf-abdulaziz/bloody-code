@@ -408,7 +408,10 @@ fn App.open_from_tree(mut s: App, path: str, keep: bool) needs { std.sys.Fs } {
             s.show_from_tree(move d)
             shown = true
         } catch {
-            std.sys.IoError { kind, .. } => { s.status = "Could not open ${path}: ${kind.message()}" }
+            std.sys.IoError { kind, .. } => {
+                if kind == .NotFound { let _ = s.forget_recent(path) }
+                s.status = "Could not open ${path}: ${kind.message()}"
+            }
             std.Malformed { .. } => { s.status = "Could not open ${path}: it is binary, or not UTF-8 text" }
         }
     }

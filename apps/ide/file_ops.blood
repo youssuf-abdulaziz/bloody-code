@@ -383,6 +383,12 @@ fn App.rename_path(mut s: App, old: str, to: str) needs { std.sys.Fs } fails { s
     s.tree.move_places(old, to)
     s.tree.selected = after_rename(s.tree.selected, old, to)
     s.deleting = after_rename(s.deleting, old, to)
+    let recent: Vec<str> = []
+    for r in s.recent {
+        let moved = after_rename(r, old, to)
+        if !recent.contains(moved) { recent.push(moved) }
+    }
+    s.recent = move recent
     if s.tree.menu is .Some(m) { s.tree.menu = .Some(TreeMenu { x: m.x, y: m.y, acts: m.acts.clone(), path: after_rename(m.path, old, to), folder: m.folder, at: m.at }) }
     if std.mem.take(mut s.tree.edit) is .Some(e) {
         e.folder = after_rename(e.folder, old, to)
@@ -412,6 +418,9 @@ fn App.delete_path(mut s: App, path: str) needs { std.sys.Fs, ide_dialogs.Dialog
         ide_dialogs.DialogError.Failed => { s.status = "${name} was not deleted. A program may be using it."; return }
     }
     s.status = ""
+    let recent: Vec<str> = []
+    for r in s.recent { if !is_under(r, path) { recent.push(r.clone()) } }
+    s.recent = move recent
     let at = s.tree.row_of(path)
     s.tree.move_places(path, "")
     s.tree.change_entry(folder_of(path), name, .None)

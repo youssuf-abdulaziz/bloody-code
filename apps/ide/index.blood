@@ -3,8 +3,6 @@ namespace ide
 // The names of all files in the open folder, for opening one by name. They are read on their own thread,
 // because a large project takes a while.
 
-/// A list that is older than this is read again when it is needed.
-const LIST_AGE_NS: u64 = 3_000_000_000u64
 /// Reading stops here, so that a whole drive does not fill the memory.
 const MAX_FILES: u64 = 300_000u64
 /// Folders that no project wants to see, next to what its ignore files say. VS Code skips the same ones.
@@ -13,6 +11,8 @@ const SKIPPED: Vec<str> = ["node_modules", "bower_components", "*.code-search"]
 struct ListAsk {
     id: u64
     root: str
+    /// Files that were used, to see which are gone.
+    recent: Vec<str> = []
 }
 
 struct Listing {
@@ -21,6 +21,7 @@ struct Listing {
     files: Vec<str> = []
     /// There were more files than `MAX_FILES`.
     cut: bool = false
+    gone: Vec<str> = []
 }
 
 struct Index {
@@ -33,8 +34,17 @@ struct Index {
     waiting: bool = false
     /// The question to send.
     ask: bool = false
-    /// When `files` came.
-    at: u64 = 0
+}
+
+/// Whether the folder or one above it is a repository.
+fn in_repository(root: str) -> bool needs { std.sys.Fs } {
+    let at = root.clone()
+    loop {
+        if std.sys.Fs.exists(join_path(at, ".git")) ?? false { return true }
+        let up = folder_of(at)
+        if up.len() == 0u64 || up.len() >= at.len() { return false }
+        at = move up
+    }
 }
 
 /// Lists the files below a folder. Stops early when `latest` names another question.
@@ -43,16 +53,20 @@ fn list_files(ask: ListAsk, latest: std.sync.Atomic<u64>) -> Listing needs { std
     opts.hidden = true
     // Ignore files count in a folder that is not a repository too.
     opts.gitignore = .Always
+    // Outside a repository, an ignore file above the folder is about something else, such as a home folder.
+    opts.ignore.no_ignore_parent = !in_repository(ask.root)
     for g in HIDDEN { opts.excludes.push(walk.Glob.parse(g)) }
     for g in SKIPPED { opts.excludes.push(walk.Glob.parse(g)) }
     let w = walk.Walk.new(move opts)
     let out = Listing { id: ask.id }
+    for r in ask.recent { if !(std.sys.Fs.exists(r) ?? true) { out.gone.push(r.clone()) } }
     let looked = 0u64
     loop {
         let .Some(e) = w.next() else { break }
         looked += 1u64
         if looked % 64u64 == 0u64 && latest.load(.Relaxed) != ask.id { break }
-        if e.kind == .Dir { continue }
+        // A link to a folder is not a file.
+        if e.kind == .Dir || (e.kind == .Symlink && is_folder(e.path.to_str_lossy())) { continue }
         if out.files.len() >= MAX_FILES { out.cut = true; break }
         let rel = e.rel.to_str_lossy()
         out.files.push(if rel.contains("\\") && std.os.target() is .Windows { rel.replace("\\", "/") } else { rel })
@@ -71,9 +85,12 @@ fn read_lists(asks: std.sync.Channel<ListAsk>, lists: std.sync.Channel<Listing>,
 /// Asks for a new list when another folder is open or `fresh` wants one.
 fn App.want_list(mut s: App, fresh: bool) {
     let other = s.index.root != s.tree.root
-    if other { s.index = Index { root: s.tree.root.clone(), id: s.index.id } }
+    if other {
+        s.index = Index { root: s.tree.root.clone(), id: s.index.id }
+        s.refresh_pick()
+    }
     if s.index.root.len() == 0u64 { return }
-    if other || (fresh && !s.index.waiting && now() >= s.index.at + LIST_AGE_NS) {
+    if other || (fresh && !s.index.waiting) {
         s.index.id += 1u64
         s.index.waiting = true
         s.index.ask = true
@@ -88,7 +105,7 @@ fn App.swap_lists(mut s: App, asks: std.sync.Channel<ListAsk>, lists: std.sync.C
     if s.index.ask {
         s.index.ask = false
         latest.store(s.index.id, .Relaxed)
-        let _ = asks.try_send(ListAsk { id: s.index.id, root: s.index.root.clone() })
+        let _ = asks.try_send(ListAsk { id: s.index.id, root: s.index.root.clone(), recent: s.recent.clone() })
     }
     changed
 }
@@ -96,10 +113,15 @@ fn App.swap_lists(mut s: App, asks: std.sync.Channel<ListAsk>, lists: std.sync.C
 fn App.take_list(mut s: App, move got: Listing) -> bool {
     if got.id != s.index.id { return false }
     s.index.waiting = false
-    s.index.at = now()
+    let dropped = false
+    for g in got.gone {
+        let shown = false
+        for d in s.docs { if d.path == g { shown = true } }
+        if !shown && s.forget_recent(g) { dropped = true }
+    }
     s.index.cut = got.cut
-    if got.files == s.index.files { return true }
-    s.index.files = move got.files
-    s.refresh_pick()
+    let changed = got.files != s.index.files
+    if changed { s.index.files = move got.files }
+    if changed || dropped { s.refresh_pick() }
     true
 }

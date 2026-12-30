@@ -5,7 +5,7 @@ fn Bench.read_list(mut b: Bench) needs { std.sys.Fs } {
     b.s.want_list(false)
     if !std.mem.replace(mut b.s.index.ask, false) { return }
     let id = b.s.index.id
-    let _ = b.s.take_list(list_files(ListAsk { id, root: b.s.index.root.clone() }, std.sync.Atomic.new(id)))
+    let _ = b.s.take_list(list_files(ListAsk { id, root: b.s.index.root.clone(), recent: b.s.recent.clone() }, std.sync.Atomic.new(id)))
     b.frame()
 }
 
@@ -53,7 +53,7 @@ test "typing finds files, by name first, and Enter opens one" {
         b.tap(.Up)
         b.tap(.Enter)
         assert b.s.pick is .None && b.s.focus == .Editor && b.s.docs[b.s.active].path == "/w/src/main_tests.blood"
-        assert b.s.docs[b.s.active].preview
+        assert !b.s.docs[b.s.active].preview
         // The keyboard is in the file.
         b.w.input_with(mut b.s, .Commit { text: "y" }, no_terminal, on)
         assert b.text() == "yx"
@@ -164,8 +164,108 @@ test "fifty thousand files are searched within the time for one key" {
     let files: Vec<str> = []
     for i in 0u64..50000u64 { files.push("src/module${i % 97u64}/component${i}/index_file_${i}.blood") }
     let start = std.perf.now_ns()
-    let hits = rank(pick_words("mod42 file_4"), files)
+    let hits = rank(pick_words("mod42 file_4"), files, true)
     let ms = (std.perf.now_ns() - start) / 1_000_000u64
     assert hits.len() == MAX_FOUND
     assert ms < 1000u64
+}
+
+test "ignore files above the folder count only inside a repository" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/h/p/deep") ?? ()
+        for f in ["main.blood", "deep/x", "deep/y"] { put("/h/p/${f}", "x") }
+        put("/h/.gitignore", "*\n")
+        put("/h/p/.gitignore", "x\n")
+        let ask = ListAsk { id: 1u64, root: "/h/p", recent: ["/h/p/gone", "/h/p/deep/y"] }
+        let got = list_files(ask, std.sync.Atomic.new(1u64))
+        got.files.sort()
+        assert got.files == [".gitignore", "deep/y", "main.blood"] && got.gone == ["/h/p/gone"]
+        std.sys.Fs.make_dir_all("/h/.git") ?? ()
+        put("/h/.gitignore", "main.*\n")
+        assert !list_files(ask, std.sync.Atomic.new(1u64)).files.contains("main.blood")
+    }
+}
+
+test "files that are renamed, deleted or gone do not stay in the list" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = picking("file2")
+        b.tap(.Enter)
+        b.key(.Char { ch: 'p' }, CTRL)
+        b.refocus()
+        b.write_name("file10")
+        b.tap(.Enter)
+        assert b.s.recent == ["/w/file10.txt", "/w/file2.txt"]
+        b.s.rename_path("/w/file2.txt", "/w/src/new.txt") ?? ()
+        assert b.s.recent == ["/w/file10.txt", "/w/src/new.txt"]
+        let _ = b.s.take_list(Listing { id: b.s.index.id, gone: ["/w/src/new.txt"] })
+        // A tab still shows it.
+        assert b.s.recent.len() == 2u64
+        b.s.delete_path("/w/src/new.txt")
+        assert b.s.recent == ["/w/file10.txt"]
+        // One that is gone without our doing is dropped when it does not open.
+        b.s.recent.push("/w/none.txt")
+        b.s.open_from_tree("/w/none.txt", true)
+        assert b.s.recent == ["/w/file10.txt"] && b.s.status.contains("Could not open")
+    }
+}
+
+fn best(words: str, texts: Vec<str>) -> str {
+    let hits = rank(pick_words(words), texts, true)
+    if hits.len() == 0u64 { "" } else { texts[hits[0u64].index].clone() }
+}
+
+test "the best file comes first" {
+    let files: Vec<str> = ["main.cpp", "src/very/long/main.c", "README.md", "std/text_tests.blood", "std/text.blood", "src/deep/app.ts", "app.tsx", "a/provide_wiring_tests.blood", "pg/oid.blood"]
+    for (typed, want) in [("main.c", "src/very/long/main.c"), ("MAIN.CPP", "main.cpp"), ("Readme", "README.md"), ("std text", "std/text.blood"), ("text std", "std/text.blood"), ("app.ts", "src/deep/app.ts"), ("pg oid.blood", "pg/oid.blood"), ("rdme", "README.md"), ("zzz", "")] { assert best(typed, files) == want }
+}
+
+fn row_paths(rows: Vec<PickRow>) -> str {
+    let out = ""
+    for r in rows { out.push("${r.detail}/${r.label} ") }
+    out
+}
+
+test "used files come first among equals, are found by their folder, and show once at the top of a drive" {
+    let b = bench("text")
+    b.s.recent = ["/notes/todo.md", "/w/b/main.c", "/w/main.cpp"]
+    b.s.tree.root = "/w"
+    b.s.index = Index { root: "/w", files: ["a/main.c", "b/main.c", "main.cpp"] }
+    assert row_paths(b.s.found_files("main.c")) == "b/main.c a/main.c /main.cpp "
+    assert row_paths(b.s.found_files("todo notes")) == "/notes/todo.md "
+    b.s.tree.root = "C:\\"
+    assert b.s.short_path("C:\\proj\\a.txt") == "proj\\a.txt"
+}
+
+test "Ctrl+P goes back to files, the shortcut on screen keeps the text, and a click is a preview" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = picking("file2")
+        b.key(.Char { ch: 'g' }, CTRL)
+        assert b.s.pick is .Some(p) && p.field.value == ":"
+        b.key(.F { n: 1u8 }, ui.Mods {})
+        b.refocus()
+        b.write_name("GO TO L")
+        assert b.shown().starts_with("Go: Go to Line/Column; ")
+        b.key(.F { n: 1u8 }, ui.Mods {})
+        assert b.s.pick is .Some(p) && p.field.value == ">GO TO L"
+        b.key(.Char { ch: 'p' }, CTRL)
+        b.refocus()
+        assert b.s.pick is .Some(p) && p.field.value == ""
+        b.write_name("file2")
+        b.s.pick_act(.Take { index: 0u64 })
+        b.serve_all()
+        assert b.s.docs[b.s.active].path == "/w/file2.txt" && b.s.docs[b.s.active].preview
+    }
+}
+
+test "a short window shows fewer rows, and always the chosen one" {
+    let b = bench("text")
+    let _ = b.s.resize(420.0, 230.0)
+    b.key(.F { n: 1u8 }, ui.Mods {})
+    b.refocus()
+    let rows = b.s.pick_height()
+    assert rows > 0u64 && rows < PICK_ROWS
+    for _ in 0u64..8u64 { b.key(.Down, ui.Mods {}) }
+    assert b.s.pick is .Some(p) && p.at == 8u64 && p.at < p.first + rows && p.at >= p.first
+    let _ = b.s.resize(420.0, 10.0)
+    assert b.s.pick_height() == 1u64
 }

@@ -158,7 +158,7 @@ LSP lifecycle:
 - **Command Palette** (`Mod+Shift+P` or `F1`): fuzzy search over registered commands by title and category (`Blood: Check Workspace`, `View: Toggle Terminal`, ...), shows keybinding hints, recent commands first on empty query, disabled commands hidden unless in developer mode.
 - Keyboard-first: both overlays are driven entirely by keyboard; mouse hover and click also work. They share one component.
 - Go to Symbol in Editor (`Mod+Shift+O`) backed by `blood lsp` document symbols, with `@` category prefix support deferred.
-- No `:` line mode, `#` workspace symbols, or `@` symbol search in quick open during MVP (go-to-symbol has its own shortcut).
+- `>` and `:` at the start of the same box switch to the commands and to a line. No `#` workspace symbols, or `@` symbol search in quick open during MVP (go-to-symbol has its own shortcut).
 
 ### 9. Settings, themes, and keybindings
 
