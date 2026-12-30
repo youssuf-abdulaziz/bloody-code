@@ -396,6 +396,16 @@ pub fn TextBuffer.delete(mut b: TextBuffer, line: u64, col: u64, count: u64) -> 
 /// Records that the current text is what the file holds.
 pub fn TextBuffer.mark_saved(mut b: TextBuffer) { b.saved = .Some(b.undo.len()) }
 
+/// Records that no text in the history is what the file holds.
+pub fn TextBuffer.mark_unsaved(mut b: TextBuffer) { b.saved = .None }
+
+/// Drops all undo and redo entries, to free their memory.
+pub fn TextBuffer.forget_history(mut b: TextBuffer) {
+    b.saved = if b.is_modified() { .None } else { .Some(0) }
+    b.undo.clear()
+    b.redo.clear()
+}
+
 /// Whether the text differs from what was last loaded or saved. Undoing back to that text clears it.
 pub fn TextBuffer.is_modified(b: TextBuffer) -> bool { b.saved != .Some(b.undo.len()) }
 

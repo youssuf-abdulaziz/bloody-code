@@ -1,0 +1,168 @@
+namespace ide
+
+// Notices when another program changes or deletes a file that is open.
+
+const CHECK_EVERY_NS: u64 = 1_000_000_000u64
+const RESTLESS_LOOKS: u8 = 3
+
+/// A file that is generated again and again would fill the memory with old versions. Past this many
+/// bytes its undo history starts over.
+const MAX_RELOADED: u64 = 33554432
+
+/// Where `old` and `new` differ: bytes they share at the start, and at the end after that.
+fn shared_ends(old: str, new: str) -> (u64, u64) {
+    let most = std.num.min<u64>(old.len(), new.len())
+    let head = 0u64
+    while head < most && old.byte(head) == new.byte(head) { head += 1u64 }
+    // Neither cut may fall inside a character.
+    while head > 0u64 && ((head < old.len() && is_inside_char(old.byte(head))) || (head < new.len() && is_inside_char(new.byte(head)))) { head -= 1u64 }
+    let tail = 0u64
+    while tail < most - head && old.byte(old.len() - 1u64 - tail) == new.byte(new.len() - 1u64 - tail) { tail += 1u64 }
+    while tail > 0u64 && is_inside_char(old.byte(old.len() - tail)) { tail -= 1u64 }
+    (head, tail)
+}
+
+fn is_inside_char(b: u8) -> bool { b >= 0x80u8 && b < 0xC0u8 }
+
+fn moved(at: u64, from: u64, old_end: u64, new_end: u64) -> u64 {
+    if at <= from { return at }
+    if at >= old_end { return at - old_end + new_end }
+    std.num.min<u64>(at, new_end)
+}
+
+/// Shows `text`, the file's contents now, in place of what the document held. Undo brings that back.
+/// Only the part that differs changes, so the caret stays with its text.
+fn Document.reload(mut d: Document, text: str) {
+    let (format, new) = decode(text)
+    d.format = format
+    let old = d.buffer.text()
+    if old != new {
+        let (head, tail) = shared_ends(old, new)
+        let old_end = old.len() - tail
+        let new_end = new.len() - tail
+        let caret = moved(d.buffer.offset_of(d.caret.line, d.caret.col), head, old_end, new_end)
+        let anchor = moved(d.buffer.offset_of(d.anchor.line, d.anchor.col), head, old_end, new_end)
+        let top = moved(d.buffer.offset_of(d.vp.first_line, 0u64), head, old_end, new_end)
+        let at = d.buffer.position_of(head)
+        let _ = d.buffer.replace(at.line, at.col, old_end - head, new[head..new_end])
+        d.cache.sync(mut d.buffer)
+        d.caret = whole_char(d.buffer, d.buffer.position_of(caret))
+        d.anchor = whole_char(d.buffer, d.buffer.position_of(anchor))
+        d.vp.first_line = d.buffer.position_of(top).line
+        d.reloaded += old_end - head + new_end - head
+        d.goal_cell = .None
+        d.decorations.brackets = .None
+        d.stale = true
+        d.colored = false
+    }
+    d.buffer.mark_saved()
+}
+
+fn whole_char(b: ide_text.TextBuffer, at: ide_text.Position) -> ide_text.Position {
+    let line = b.line(at.line)
+    let col = at.col
+    while col > 0u64 && col < line.len() && is_inside_char(line.byte(col)) { col -= 1u64 }
+    pos(at.line, col)
+}
+
+/// Compares one document with its file. Returns true when something on screen changed.
+fn App.check_document(mut s: App, i: u64) -> bool needs { std.sys.Fs } {
+    if s.docs[i].path.len() == 0u64 { return false }
+    // A file that cannot be looked at now, as on a lost network drive, is not a deleted one.
+    let (real, now) = try { look_up(s.docs[i].path)? } catch { std.sys.IoError { .. } => return false }
+    let gone = now is .None && s.docs[i].stamp is .Some(_)
+    let changed = gone != s.docs[i].gone
+    s.docs[i].gone = gone
+    let .Some(stamp) = now else { return changed }
+    if now == s.docs[i].stamp {
+        let stale = s.docs[i].unreadable || s.docs[i].conflict is .Some(_)
+        s.docs[i].unreadable = false
+        s.docs[i].conflict = .None
+        // Whatever comes next is new, even a version that was here before.
+        s.docs[i].seen = now
+        s.docs[i].checked = false
+        s.docs[i].restless = 0u8
+        return changed || stale
+    }
+    if now != s.docs[i].seen {
+        s.docs[i].seen = now
+        s.docs[i].checked = false
+        // Counts no further, because a locked file that keeps changing is never read.
+        if s.docs[i].restless < RESTLESS_LOOKS { s.docs[i].restless += 1u8 }
+        // Another program may be halfway through writing it. A log never settles, so don't wait forever.
+        if s.docs[i].restless < RESTLESS_LOOKS { return changed }
+    }
+    // Undoing every change settles a conflict in favor of the version on disk.
+    let settled = s.docs[i].conflict is .Some(_) && !s.docs[i].buffer.is_modified()
+    if s.docs[i].checked && !settled { return changed }
+    try {
+        let text = read_file(real)?
+        s.docs[i].take(text, Version { stamp, digest: Digest.of(text) })
+        if s.saved == s.docs[i].id && s.docs[i].conflict is .None { s.saved = 0u64 }
+    } catch {
+        // Another program may have it locked. The next look tries again.
+        std.sys.IoError { .. } => return changed
+        std.Malformed { .. } => { s.docs[i].unreadable = true }
+    }
+    s.docs[i].restless = 0u8
+    s.docs[i].checked = true
+    true
+}
+
+/// Deals with the version another program wrote: shows it, or notes the conflict with unsaved changes.
+fn Document.take(mut d: Document, text: str, v: Version) {
+    d.unreadable = false
+    if v.digest != d.disk {
+        if d.buffer.is_modified() { d.conflict = .Some(v); return }
+        d.reload(text)
+        if d.reloaded > MAX_RELOADED { d.buffer.forget_history(); d.reloaded = 0u64 }
+    }
+    d.conflict = .None
+    d.stamp = .Some(v.stamp)
+    d.disk = v.digest
+}
+
+/// Looks at every open file about once a second. Returns true when something on screen changed.
+fn App.check_disk(mut s: App) -> bool needs { std.sys.Fs } {
+    let start = now()
+    if start < s.next_check { return false }
+    // Text that is still on its way in belongs to the document as it is now.
+    if s.question is .Some(_) || s.closing is .Some(_) || s.dragging || s.requests.len() > 0u64 || s.docs[s.active].decorations.preedit.len() > 0u64 { return false }
+    let before = s.banner_height()
+    let end = s.visible_end()
+    let any = false
+    for i in 0u64..s.docs.len() { if s.check_document(i) { any = true } }
+    // A slow drive must not hold up typing again and again.
+    s.next_check = now() + CHECK_EVERY_NS + (now() - start) * 50u64
+    if s.banner_height() != before { s.relayout_around_caret(end) }
+    if any { s.settle() }
+    any
+}
+
+/// Answers the banner: take the version on disk, or keep this one and let the next save replace the other.
+fn App.resolve_conflict(mut s: App, id: u64, revert: bool) needs { std.sys.Fs } {
+    let i = s.index_of(id) ?? return
+    s.refocus = true
+    let .Some(theirs) = s.docs[i].conflict else { return }
+    if revert {
+        try {
+            let (real, now) = look_up(s.docs[i].path)?
+            let text = read_file(real)?
+            s.docs[i].reload(text)
+            s.docs[i].disk = Digest.of(text)
+            s.docs[i].stamp = now
+        } catch {
+            std.sys.IoError { kind, .. } => { s.status = "Could not read ${s.docs[i].name()}: ${kind.message()}" }
+            std.Malformed { .. } => { s.status = "${s.docs[i].name()} is binary, or not UTF-8 text" }
+        }
+    } else {
+        s.docs[i].stamp = .Some(theirs.stamp)
+        s.docs[i].disk = theirs.digest
+        // Undoing back to the text that was opened is no longer what the file holds.
+        s.docs[i].buffer.mark_unsaved()
+    }
+    s.docs[i].conflict = .None
+    s.docs[i].checked = false
+    s.saved = 0u64
+    s.relayout()
+}

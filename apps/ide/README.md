@@ -16,9 +16,13 @@ common one is used throughout. A file that another program changed is only
 replaced after asking. Replacing a file does not keep its hard links or, on Windows, its hidden flag and
 its own access rules.
 
+About once a second the app looks whether open files changed on disk. Without unsaved changes the new
+version appears, and undo brings the old one back. With unsaved changes a bar asks which version to keep.
+A deleted file is marked on its tab, closing it asks first, and saving makes it again. Undoing a reload
+keeps the new line endings, and a file that is rewritten very often loses its undo history now and then.
+
 There is no crash recovery yet: changes that were not saved are lost if the app
-is killed, and Windows may not wait for an answer when you sign out or shut down. Open
-files do not reload when they change on disk. The file dialogs work on Windows only. There is also no
+is killed, and Windows may not wait for an answer when you sign out or shut down. The file dialogs work on Windows only. There is also no
 file explorer, search or settings, and painted text is not exposed to screen readers.
 
 ## Measuring typing
@@ -36,6 +40,7 @@ keyboard, the operating system's input handling or the display. Leave the window
 
 - `app.blood`: the loop that feeds the terminal, serves the clipboard and draws.
 - `workbench.blood`: state, messages, keys and the mouse. `document.blood`: one open file.
+- `disk.blood`: noticing files that other programs change.
 - `files.blood`: opening, saving and closing files.
 - `view.blood`: what is drawn. `terminal_input.blood`: window events as terminal input.
 - `measure.blood`: `--measure-typing`.
