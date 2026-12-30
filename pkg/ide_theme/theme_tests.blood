@@ -1,0 +1,130 @@
+namespace ide_theme
+
+fn rgb(hex: u32) -> color.Rgb {
+    color.Rgb.from_srgb_u8(
+        ((hex >> 16) & 255u32).to_u8(),
+        ((hex >> 8) & 255u32).to_u8(),
+        (hex & 255u32).to_u8(),
+    )
+}
+
+fn ratio(fg: u32, bg: u32) -> f64 {
+    color.contrast_ratio(rgb(fg), rgb(bg))
+}
+
+/// Text token on an allowed surface must clear WCAG AA (4.5:1).
+fn check_text(fg: u32, bg: u32) -> f64 {
+    let r = ratio(fg, bg)
+    assert r >= 4.5
+    r
+}
+
+/// UI component boundaries and focus indicators must clear WCAG AA non-text (3:1).
+fn check_ui(fg: u32, bg: u32) -> f64 {
+    let r = ratio(fg, bg)
+    assert r >= 3.0
+    r
+}
+
+fn check_theme(t: Theme) {
+    // §3.1 body/secondary/muted text on every surface tier it can sit on.
+    let all_surfaces = [t.canvas, t.surface, t.raised, t.hover, t.active]
+    for i in 0..all_surfaces.len() {
+        let s = all_surfaces[i]
+        let _ = check_text(t.text_primary, s)
+        let _ = check_text(t.text_secondary, s)
+    }
+    // Muted is documented on canvas/surface/raised and the worst-case hovered row.
+    let muted_surfaces = [t.canvas, t.surface, t.raised, t.hover]
+    for i in 0..muted_surfaces.len() {
+        let _ = check_text(t.text_muted, muted_surfaces[i])
+    }
+
+    // Accent button / status bar label.
+    let _ = check_text(t.text_on_accent, t.accent_bg)
+    let _ = check_ui(t.accent_bg, t.canvas)
+    let _ = check_ui(t.accent_fg, t.canvas)
+    let _ = check_ui(t.accent_fg, t.raised)
+
+    // Focus ring on every surface tier.
+    for i in 0..all_surfaces.len() {
+        let _ = check_ui(t.focus, all_surfaces[i])
+    }
+
+    // Status / feedback colors used as text or squiggles on canvas and raised.
+    let _ = check_text(t.error, t.canvas)
+    let _ = check_text(t.error, t.raised)
+    let _ = check_text(t.warning, t.canvas)
+    let _ = check_text(t.warning, t.raised)
+    let _ = check_text(t.info, t.canvas)
+    let _ = check_text(t.info, t.raised)
+    let _ = check_text(t.success, t.canvas)
+    let _ = check_text(t.success, t.raised)
+
+    // §3.2 all syntax tokens meet 4.5:1 on canvas and raised.
+    let syn = t.syntax_tokens()
+    for i in 0..syn.len() {
+        let _ = check_text(syn[i], t.canvas)
+        let _ = check_text(syn[i], t.raised)
+    }
+
+    // §3.3 decorations that carry text must keep it readable.
+    let _ = check_text(t.text_primary, t.editor_selection)
+    let _ = check_text(t.text_secondary, t.editor_selection)
+    let _ = check_text(t.text_primary, t.editor_current_line)
+    let _ = check_text(t.text_primary, t.editor_find_match)
+    let _ = check_text(t.text_primary, t.editor_find_match_current)
+    let _ = check_text(t.text_primary, t.editor_match_bracket)
+    let _ = check_text(t.text_primary, t.editor_word_highlight)
+
+    // Selection, current line, find, bracket, and word highlight stay distinct tokens.
+    assert t.editor_selection != t.editor_word_highlight
+    assert t.editor_selection != t.editor_current_line
+    assert t.editor_current_line != t.editor_word_highlight
+    assert t.editor_find_match != t.editor_find_match_current
+    assert t.editor_match_bracket != t.editor_selection
+    assert t.diagnostic_error == t.error
+    assert t.diagnostic_warning == t.warning
+    assert t.diagnostic_info == t.info
+    assert t.editor_unmatched_bracket == t.warning
+    assert t.editor_drop_target == t.accent_fg
+    assert t.dirty_dot == t.accent_fg
+    assert t.deleted_badge == t.warning
+}
+
+test "blood dark tokens meet contrast and semantic rules" {
+    let t = Theme.dark()
+    assert t.is_dark
+    assert Theme.name(t) == "Blood Dark"
+    check_theme(t)
+}
+
+test "blood light tokens meet contrast and semantic rules" {
+    let t = Theme.light()
+    assert !t.is_dark
+    assert Theme.name(t) == "Blood Light"
+    check_theme(t)
+}
+
+test "theme selection and exact design values" {
+    let d = Theme.dark()
+    let l = Theme.light()
+    assert d.canvas == 0x141215
+    assert d.text_primary == 0xece7ee
+    assert d.accent_bg == 0xc93145
+    assert l.canvas == 0xfbf9fb
+    assert l.text_primary == 0x1e1a22
+    assert l.accent_bg == 0xb02437
+    assert Theme.from_dark(true) == d
+    assert Theme.from_dark(false) == l
+    assert version() == "0.1.0\n"
+
+    // The ratios called out in design.md must match the normative implementation.
+    assert (ratio(d.text_primary, d.canvas) - 15.29).abs() < 0.02
+    assert (ratio(d.text_on_accent, d.accent_bg) - 5.24).abs() < 0.02
+    assert (ratio(l.text_on_accent, l.accent_bg) - 6.66).abs() < 0.02
+    assert (ratio(d.text_muted, d.hover) - 4.82).abs() < 0.02
+    assert (ratio(l.text_muted, l.hover) - 4.74).abs() < 0.02
+    assert (ratio(d.syntax_keyword, d.canvas) - 7.59).abs() < 0.02
+    assert (ratio(l.syntax_keyword, l.raised) - 5.08).abs() < 0.02
+}

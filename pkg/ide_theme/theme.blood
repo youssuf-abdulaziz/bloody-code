@@ -1,0 +1,181 @@
+namespace ide_theme
+
+/// Blood Dark and Blood Light theme token tables from `docs/phase-0/design.md` §3.
+///
+/// Every token is stored as packed sRGB `0xRRGGBB`. All values are opaque semantic colors:
+/// views turn them into `ui.Color.from_rgb(token, 1.0)` at draw time, while WCAG tests compare
+/// them directly against the allowed surface pairs.
+@derive(Copy, Eq)
+pub struct Theme {
+    pub is_dark: bool
+
+    // Surfaces and chrome (§3.1).
+    pub canvas: u32
+    pub surface: u32
+    pub raised: u32
+    pub hover: u32
+    pub active: u32
+    pub border_subtle: u32
+    pub border_strong: u32
+    pub accent_bg: u32
+    pub accent_fg: u32
+    pub focus: u32
+
+    // Text (§3.1).
+    pub text_primary: u32
+    pub text_secondary: u32
+    pub text_muted: u32
+    pub text_on_accent: u32
+
+    // Feedback (§3.1).
+    pub error: u32
+    pub warning: u32
+    pub info: u32
+    pub success: u32
+
+    // Syntax (§3.2). Plain identifiers use `text_primary`.
+    pub syntax_keyword: u32
+    pub syntax_type: u32
+    pub syntax_function: u32
+    pub syntax_string: u32
+    pub syntax_number: u32
+    pub syntax_comment: u32
+    pub syntax_operator: u32
+    pub syntax_punctuation: u32
+    pub syntax_parameter: u32
+
+    // Editor decorations and feedback (§3.3).
+    pub editor_selection: u32
+    pub editor_current_line: u32
+    pub editor_find_match: u32
+    pub editor_find_match_current: u32
+    pub editor_match_bracket: u32
+    pub editor_unmatched_bracket: u32
+    pub editor_drop_target: u32
+    pub editor_word_highlight: u32
+    pub diagnostic_error: u32
+    pub diagnostic_warning: u32
+    pub diagnostic_info: u32
+    pub dirty_dot: u32
+    pub deleted_badge: u32
+}
+
+/// Blood Dark: the default dark theme.
+pub fn Theme.dark() -> Theme {
+    Theme {
+        is_dark: true,
+        canvas: 0x141215,
+        surface: 0x1b181d,
+        raised: 0x242027,
+        hover: 0x2b2630,
+        active: 0x352d39,
+        border_subtle: 0x2e2832,
+        border_strong: 0x443b48,
+        accent_bg: 0xc93145,
+        accent_fg: 0xff6b7a,
+        focus: 0xff8b96,
+        text_primary: 0xece7ee,
+        text_secondary: 0xb7aebd,
+        text_muted: 0x9a909f,
+        text_on_accent: 0xffffff,
+        error: 0xff6b7a,
+        warning: 0xe5b567,
+        info: 0x6cb6ff,
+        success: 0x6fcf97,
+        syntax_keyword: 0xff7aa2,
+        syntax_type: 0x7cc4ff,
+        syntax_function: 0xffd166,
+        syntax_string: 0xa8d98a,
+        syntax_number: 0xf2a65a,
+        syntax_comment: 0x9a939f,
+        syntax_operator: 0xd6cfe0,
+        syntax_punctuation: 0xb7aebd,
+        syntax_parameter: 0xe0aaff,
+        editor_selection: 0x4a2a35,
+        editor_current_line: 0x1f1b22,
+        editor_find_match: 0x4a3818,
+        editor_find_match_current: 0x6b4a1a,
+        editor_match_bracket: 0x3b2f45,
+        editor_unmatched_bracket: 0xe5b567,
+        editor_drop_target: 0xff6b7a,
+        editor_word_highlight: 0x2b2630,
+        diagnostic_error: 0xff6b7a,
+        diagnostic_warning: 0xe5b567,
+        diagnostic_info: 0x6cb6ff,
+        dirty_dot: 0xff6b7a,
+        deleted_badge: 0xe5b567,
+    }
+}
+
+/// Blood Light: the default light theme.
+pub fn Theme.light() -> Theme {
+    Theme {
+        is_dark: false,
+        canvas: 0xfbf9fb,
+        surface: 0xf3eff4,
+        raised: 0xe9e3eb,
+        hover: 0xe4dde8,
+        active: 0xdcd3e1,
+        border_subtle: 0xd8d0dc,
+        border_strong: 0xb9adbf,
+        accent_bg: 0xb02437,
+        accent_fg: 0xb02437,
+        focus: 0xb02437,
+        text_primary: 0x1e1a22,
+        text_secondary: 0x544c5b,
+        text_muted: 0x655d6c,
+        text_on_accent: 0xffffff,
+        error: 0xb32634,
+        warning: 0x8a5a00,
+        info: 0x0b63a8,
+        success: 0x1b7040,
+        syntax_keyword: 0xb02462,
+        syntax_type: 0x0b63a8,
+        syntax_function: 0x7a5200,
+        syntax_string: 0x2a702d,
+        syntax_number: 0xa34b00,
+        syntax_comment: 0x655f6d,
+        syntax_operator: 0x3b3442,
+        syntax_punctuation: 0x544c5b,
+        syntax_parameter: 0x7a3e9d,
+        editor_selection: 0xd7c3cd,
+        editor_current_line: 0xf4eff6,
+        editor_find_match: 0xf3e2b3,
+        editor_find_match_current: 0xffd58a,
+        editor_match_bracket: 0xd9d0e6,
+        editor_unmatched_bracket: 0x8a5a00,
+        editor_drop_target: 0xb02437,
+        editor_word_highlight: 0xe4dde8,
+        diagnostic_error: 0xb32634,
+        diagnostic_warning: 0x8a5a00,
+        diagnostic_info: 0x0b63a8,
+        dirty_dot: 0xb02437,
+        deleted_badge: 0x8a5a00,
+    }
+}
+
+pub fn Theme.from_dark(is_dark: bool) -> Theme {
+    if is_dark { Theme.dark() } else { Theme.light() }
+}
+
+pub fn Theme.name(t: Theme) -> str {
+    if t.is_dark { "Blood Dark" } else { "Blood Light" }
+}
+
+/// All syntax token colors in stable order: keyword, type, function, string, number,
+/// comment, operator, punctuation, parameter.
+pub fn Theme.syntax_tokens(t: Theme) -> [u32; 9] {
+    [
+        t.syntax_keyword,
+        t.syntax_type,
+        t.syntax_function,
+        t.syntax_string,
+        t.syntax_number,
+        t.syntax_comment,
+        t.syntax_operator,
+        t.syntax_punctuation,
+        t.syntax_parameter,
+    ]
+}
+
+pub fn version() -> str { "0.1.0\n" }

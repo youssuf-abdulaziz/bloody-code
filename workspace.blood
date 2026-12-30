@@ -3,9 +3,17 @@ Workspace {
     members: [
         "pkg/ide_text",
         "pkg/ide_editor",
+        "pkg/ide_theme",
+        "pkg/ide_terminal",
         "spikes/s1_shell",
         "spikes/s2_editor",
         "spikes/s3_collab",
         "spikes/s4_ext_host",
+    ]
+    grants: [
+        Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["ui.terminal", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["ui.terminal", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }

@@ -1,0 +1,6 @@
+namespace ide_terminal
+
+test "terminal package is locked for phase 1" {
+    assert capabilities() == 1u64
+    assert version() == "0.1.0\n"
+}
