@@ -1,0 +1,9 @@
+Package {
+    name: "ide_search"
+    version: "0.0.1"
+    caps: []
+    deps: [
+        Dep { name: "ide_text" },
+        Dep { name: "regex", source: .Blood },
+    ]
+}

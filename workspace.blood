@@ -5,6 +5,7 @@ Workspace {
         "pkg/ide_dialogs",
         "pkg/ide_text",
         "pkg/ide_editor",
+        "pkg/ide_search",
         "pkg/ide_theme",
         "pkg/ide_terminal",
         "spikes/s1_shell",

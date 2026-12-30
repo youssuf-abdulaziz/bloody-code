@@ -1,0 +1,223 @@
+namespace ide_search
+
+/// What the user searches for.
+@derive(Eq, Show)
+pub struct Query {
+    pub text: str = ""
+    pub match_case: bool = false
+    pub whole_word: bool = false
+    pub regex: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct Found {
+    pub start: ide_text.Position
+    pub end: ide_text.Position
+}
+
+@derive(Eq, Show)
+pub struct SearchError { pub why: str }
+
+/// One pass over a document, from the top. It works in short steps, so a window can draw in between, and
+/// must start over when the text changes.
+pub struct Search {
+    priv matcher: regex.PcreMatcher
+    priv scratch: regex.PcreScratch
+    priv whole_word: bool
+    /// The pattern can match a line break, so the lines are searched as one text.
+    priv across: bool
+    priv text: Option<str> = .None
+    priv line: u64 = 0
+    /// Where the next match may start, in bytes of the line or of the whole text.
+    priv at: u64 = 0
+    /// Where `line` starts in the whole text.
+    priv line_start: u64 = 0
+    pub done: bool = false
+}
+
+const STEP_BYTES: u64 = 65536
+const STEP_MATCHES: u64 = 512
+
+/// A pattern that matches exactly `text`.
+fn literal(text: str) -> str {
+    let out = ""
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        let plain = b >= 0x80u8 || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '\n' || b == ' '
+        if !plain { out.push("\\") }
+        // Bytes of one character stay together.
+        let end = i + 1u64
+        if b < 0x80u8 { out.push(text[i..end]) } else if !inside_char(b) {
+            while end < text.len() && inside_char(text.byte(end)) { end += 1u64 }
+            out.push(text[i..end])
+        }
+    }
+    out
+}
+
+fn inside_char(b: u8) -> bool { b >= 0x80u8 && b < 0xC0u8 }
+
+/// Whether a regular expression names a line break.
+fn names_newline(pattern: str) -> bool {
+    let i = 0u64
+    while i + 1u64 < pattern.len() {
+        if pattern.byte(i) == '\\' {
+            if pattern.byte(i + 1u64) == 'n' { return true }
+            i += 1u64
+        }
+        i += 1u64
+    }
+    pattern.contains("\n")
+}
+
+fn is_word(b: u8) -> bool { b >= 0x80u8 || b == '_' || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
+
+/// Whether the text has no word that crosses `at`.
+fn is_edge(text: str, at: u64) -> bool { at == 0u64 || at >= text.len() || !is_word(text.byte(at - 1u64)) || !is_word(text.byte(at)) }
+
+/// Fails when a regular expression is not valid.
+pub fn Search.new(q: Query) -> Search fails { SearchError } {
+    let pattern = if q.regex { q.text.clone() } else { literal(q.text) }
+    try {
+        let matcher = regex.compile_pcre_with(pattern, regex.PcreOptions { case_insensitive: !q.match_case, multi_line: true })?
+        let scratch = matcher.scratch()
+        Search { matcher: move matcher, scratch: move scratch, whole_word: q.whole_word, across: if q.regex { names_newline(q.text) } else { q.text.contains("\n") } }
+    } catch { regex.Refused { why, .. } => fail SearchError { why } }
+}
+
+/// Finds the next match in `text` from `at` on, and moves `at` past it.
+fn Search.next(mut s: Search, text: str, mut at: u64) -> Option<(u64, u64)> fails { SearchError } {
+    while at <= text.len() {
+        let hit = try { s.matcher.try_find_at_scratch(text, at, mut s.scratch)? } catch { regex.MatchLimitExceeded { .. } => fail SearchError { why: "it takes too long on this text" } }
+        let .Some(m) = hit else { break }
+        at = m.hi
+        if m.hi <= m.lo {
+            at = m.lo + 1u64
+            while at < text.len() && inside_char(text.byte(at)) { at += 1u64 }
+        }
+        if s.whole_word && !(is_edge(text, m.lo) && is_edge(text, m.hi)) { continue }
+        return .Some((m.lo, m.hi))
+    }
+    at = text.len() + 1u64
+    .None
+}
+
+/// Searches a little further and adds what it finds to `out`, in order. `done` tells when it is over.
+pub fn Search.step(mut s: Search, b: ide_text.TextBuffer, mut out: Vec<Found>) fails { SearchError } {
+    if s.across { s.step_across(b, mut out)?; return }
+    let bytes = 0u64
+    let stop = out.len() + STEP_MATCHES
+    while bytes < STEP_BYTES && out.len() < stop {
+        if s.line >= b.line_count() { s.done = true; return }
+        let line = b.line(s.line)
+        let at = s.at
+        while out.len() < stop {
+            let .Some((lo, hi)) = s.next(line, mut at)? else { break }
+            out.push(Found { start: ide_text.Position { line: s.line, col: lo }, end: ide_text.Position { line: s.line, col: hi } })
+        }
+        s.at = at
+        if at > line.len() { bytes += line.len() + 1u64; s.line += 1u64; s.at = 0u64 }
+    }
+}
+
+priv fn Search.step_across(mut s: Search, b: ide_text.TextBuffer, mut out: Vec<Found>) fails { SearchError } {
+    let text = std.mem.take(mut s.text).unwrap_or("")
+    if s.at == 0u64 { text = b.text() }
+    let at = s.at
+    for _ in 0u64..STEP_MATCHES {
+        // After a failure the search is over, so nothing needs putting back.
+        let .Some((lo, hi)) = s.next(text, mut at)? else { s.done = true; break }
+        let start = s.position(b, lo)
+        out.push(Found { start, end: s.position(b, hi) })
+    }
+    s.at = at
+    s.text = .Some(move text)
+}
+
+/// Position of a byte of the whole text. Only goes forward.
+priv fn Search.position(mut s: Search, b: ide_text.TextBuffer, at: u64) -> ide_text.Position {
+    while s.line + 1u64 < b.line_count() && at > s.line_start + b.line_len(s.line) { s.line_start += b.line_len(s.line) + 1u64; s.line += 1u64 }
+    ide_text.Position { line: s.line, col: at - s.line_start }
+}
+
+/// Every match at once.
+pub fn find_all(q: Query, b: ide_text.TextBuffer) -> Vec<Found> fails { SearchError } {
+    let s = Search.new(q)?
+    let out: Vec<Found> = []
+    while !s.done { s.step(b, mut out)? }
+    out
+}
+
+/// What takes the place of the match at `m`. In a regular expression `$1` stands for the first group, `$0` or
+/// `$&` for the whole match and `$$` for a dollar sign, and `\n` and `\t` for a line break and a tab.
+pub fn replacement(q: Query, b: ide_text.TextBuffer, m: Found, template: str) -> str fails { SearchError } {
+    if !q.regex { return template.clone() }
+    let s = Search.new(q)?
+    let text = if s.across { b.text() } else { b.line(m.start.line).clone() }
+    let at = m.start.col
+    if s.across { for i in 0u64..m.start.line { at += b.line_len(i) + 1u64 } }
+    s.expand(text, at, template)?
+}
+
+priv fn Search.expand(mut s: Search, text: str, at: u64, template: str) -> str fails { SearchError } {
+    let hit = try { s.matcher.try_captures_at_scratch(text, at, mut s.scratch)? } catch { regex.MatchLimitExceeded { .. } => fail SearchError { why: "it takes too long on this text" } }
+    let groups = hit.unwrap_or([])
+    let out = ""
+    let i = 0u64
+    let kept = 0u64
+    while i + 1u64 < template.len() {
+        let b = template.byte(i)
+        let c = template.byte(i + 1u64)
+        let used = 0u64
+        let put = ""
+        if b == '\\' && (c == 'n' || c == 't' || c == '\\') {
+            put = if c == 'n' { "\n" } else if c == 't' { "\t" } else { "\\" }
+            used = 2u64
+        } else if b == '$' && c == '$' { put = "$"; used = 2u64 } else if b == '$' && c == '&' { put = group(groups, text, 0u64); used = 2u64 } else if b == '$' && c >= '0' && c <= '9' {
+            let n = (c - '0').to_u64()
+            used = 2u64
+            // `$12` is group 12 only when there are that many.
+            if i + 2u64 < template.len() {
+                let d = template.byte(i + 2u64)
+                if d >= '0' && d <= '9' {
+                    let two = n * 10u64 + (d - '0').to_u64()
+                    if two > 0u64 && two < groups.len() { n = two; used = 3u64 }
+                }
+            }
+            if n < groups.len() { put = group(groups, text, n) } else { used = 0u64 }
+        }
+        if used == 0u64 { i += 1u64; continue }
+        out.push(template[kept..i])
+        out.push(put)
+        i += used
+        kept = i
+    }
+    out.push(template[kept..])
+    out
+}
+
+fn group(groups: Vec<Option<regex.Span>>, text: str, i: u64) -> str {
+    if i >= groups.len() { return "" }
+    if groups[i] is .Some(g) { text[g.lo..g.hi].clone() } else { "" }
+}
+
+/// The whole text with every match replaced, and how many there were.
+pub fn replace_all(q: Query, b: ide_text.TextBuffer, template: str) -> (str, u64) fails { SearchError } {
+    let found = find_all(q, b)?
+    let s = Search.new(q)?
+    let text = b.text()
+    let out = ""
+    let kept = 0u64
+    let line = 0u64
+    let line_start = 0u64
+    for m in found {
+        while line < m.start.line { line_start += b.line_len(line) + 1u64; line += 1u64 }
+        let lo = line_start + m.start.col
+        out.push(text[kept..lo])
+        if !q.regex { out.push(template) } else if s.across { out.push(s.expand(text, lo, template)?) } else { out.push(s.expand(b.line(line), m.start.col, template)?) }
+        while line < m.end.line { line_start += b.line_len(line) + 1u64; line += 1u64 }
+        kept = line_start + m.end.col
+    }
+    out.push(text[kept..])
+    (out, found.len())
+}
