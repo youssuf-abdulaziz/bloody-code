@@ -228,3 +228,18 @@ test "a restored caret is on screen, and a file that comes back unchanged is no 
         assert again.s.docs[0].conflict is .None && again.s.docs[0].buffer.is_modified()
     }
 }
+
+test "the same text left twice is offered once" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        for _ in 0u64..2u64 {
+            let b = opened([])
+            b.s.type_text("draft")
+            crash(mut b)
+        }
+        let b = opened([])
+        assert restart(mut b, true).contains("in Untitled.")
+        assert b.s.docs.len() == 1u64 && b.text() == "draft"
+        assert restart(mut opened([]), false).contains("in Untitled.")
+        assert opened_backups() == 0u64
+    }
+}

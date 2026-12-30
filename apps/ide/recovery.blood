@@ -119,8 +119,11 @@ fn read_backups(mut s: App, dir: str) -> Found needs { std.sys.Fs } {
         // One that a newer version wrote, or a damaged one, is left alone.
         let .Some(snap) = Snapshot.decode(bytes) else { unreadable = true; continue }
         if snap.path.len() > 0u64 && holds(snap.path, Digest.of(snap.format.encode(snap.text))) { continue }
-        s.recovered.push(move snap)
         offered.push(path)
+        // An app that died while restoring can leave the same text in two folders.
+        let twice = false
+        for r in s.recovered { if r.path == snap.path && r.text == snap.text { twice = true } }
+        if !twice { s.recovered.push(move snap) }
     }
     if offered.len() > 0u64 { s.old_backups.push(OldBackup { dir: dir.clone(), files: move offered }); return .Work }
     if unreadable { .Unreadable } else { .Nothing }
