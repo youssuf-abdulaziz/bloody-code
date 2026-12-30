@@ -1,0 +1,107 @@
+namespace ide
+
+/// What the command list offers.
+@derive(Copy, Eq, Show)
+enum Command {
+    NewFile
+    OpenFile
+    OpenFolder
+    Save
+    SaveAs
+    Close
+    Undo
+    Redo
+    Find
+    Replace
+    GoToFile
+    GoToLine
+    ToggleTerminal
+    ToggleSidebar
+    ShowTree
+    TreeNewFile
+    TreeNewFolder
+    RefreshTree
+    CollapseTree
+}
+
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .Save, .SaveAs, .Close, .Undo, .Redo, .Find, .Replace, .GoToFile, .GoToLine, .ToggleTerminal, .ToggleSidebar, .ShowTree, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree]
+
+fn Command.title(c: Command) -> str {
+    match c {
+        .NewFile => "File: New File"
+        .OpenFile => "File: Open File"
+        .OpenFolder => "File: Open Folder"
+        .Save => "File: Save"
+        .SaveAs => "File: Save As"
+        .Close => "File: Close Editor"
+        .Undo => "Edit: Undo"
+        .Redo => "Edit: Redo"
+        .Find => "Edit: Find"
+        .Replace => "Edit: Replace"
+        .GoToFile => "Go: Go to File"
+        .GoToLine => "Go: Go to Line/Column"
+        .ToggleTerminal => "View: Toggle Terminal"
+        .ToggleSidebar => "View: Toggle Side Bar"
+        .ShowTree => "View: Show Explorer"
+        .TreeNewFile => "Explorer: New File"
+        .TreeNewFolder => "Explorer: New Folder"
+        .RefreshTree => "Explorer: Refresh"
+        .CollapseTree => "Explorer: Collapse Folders"
+    }
+}
+
+/// The keys that do the same, as people read them.
+fn Command.keys(c: Command) -> str {
+    let mac = std.os.target() is .MacOs
+    let keys = match c {
+        .NewFile => "Ctrl+N"
+        .OpenFile => "Ctrl+O"
+        .Save => "Ctrl+S"
+        .SaveAs => "Ctrl+Shift+S"
+        .Close => "Ctrl+W"
+        .Undo => "Ctrl+Z"
+        .Redo => if mac { "Ctrl+Shift+Z" } else { "Ctrl+Y" }
+        .Find => "Ctrl+F"
+        .Replace => if mac { "Ctrl+Option+F" } else { "Ctrl+H" }
+        .GoToFile => "Ctrl+P"
+        .GoToLine => "Ctrl+G"
+        .ToggleTerminal => return "Ctrl+`"
+        .ToggleSidebar => "Ctrl+B"
+        .ShowTree => "Ctrl+Shift+E"
+        .OpenFolder | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree => ""
+    }
+    if mac { keys.replace("Ctrl", "Cmd") } else { keys }
+}
+
+/// Whether it can do anything now.
+fn App.can_run(s: App, c: Command) -> bool {
+    match c {
+        .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree => s.tree.root.len() > 0u64
+        _ => true
+    }
+}
+
+fn Command.message(c: Command) -> Msg {
+    let ctrl = ui.Mods { cmd: true }
+    match c {
+        .NewFile => .NewFile
+        .OpenFile => .OpenFile
+        .OpenFolder => .OpenFolder
+        .Save => .Save { rename: false }
+        .SaveAs => .Save { rename: true }
+        .Close => .CloseTab { id: .None }
+        .Undo => .EditorKey { key: .Char { ch: 'z' }, mods: ctrl }
+        .Redo => .EditorKey { key: .Char { ch: 'y' }, mods: ctrl }
+        .Find => .Find { act: .Open { replace: false } }
+        .Replace => .Find { act: .Open { replace: true } }
+        .GoToFile => .Pick { act: .Open { text: "" } }
+        .GoToLine => .Pick { act: .Open { text: ":" } }
+        .ToggleTerminal => .ToggleTerminal
+        .ToggleSidebar => .ToggleSidebar
+        .ShowTree => .ShowTree
+        .TreeNewFile => .TreeAct { act: .NewFile }
+        .TreeNewFolder => .TreeAct { act: .NewFolder }
+        .RefreshTree => .RefreshTree
+        .CollapseTree => .CollapseTree
+    }
+}

@@ -31,6 +31,13 @@ matching capitals, whole words and regular expressions. In a regular expression 
 `Ctrl+Alt+Enter` (`Cmd+Enter` on macOS) replaces all, and one undo brings them all back. At most about 500,000 matches are shown;
 Replace All has no limit.
 
+`Ctrl+P` opens a file by a part of its name or path: the words you type can be in any order, and of
+equally good files the ones you had open come first. `Enter` opens the file, and a click shows it as a preview. The list
+leaves out what `.gitignore` names, `node_modules` and `.git`, and holds at most 300,000 files. `Ctrl+Shift+P` or `F1` lists the
+commands, the last used first, and `Ctrl+G` goes to a line, or to a line and a column with `12:5`. In the same box, `>`
+at the start gives the commands and `:` a line. On macOS `Cmd` takes the place of `Ctrl`. `Ctrl+P`, `Ctrl+Shift+P` and
+`F1` also work while the keyboard is in the terminal, so the shell does not get them.
+
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
 Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
 common one is used throughout. A file that another program changed is only
@@ -64,6 +71,8 @@ keyboard, the operating system's input handling or the display. Leave the window
 - `app.blood`: the loop that feeds the terminal, serves the clipboard and draws.
 - `workbench.blood`: state, messages, keys and the mouse. `document.blood`: one open file.
 - `find.blood`: the find bar. The search itself is `pkg/ide_search`.
+- `pick.blood`: the box for files, commands and lines. `commands.blood` has the commands, and `index.blood` reads the
+  names of all files on its own thread.
 - `disk.blood`: noticing files that other programs change.
 - `files.blood`: opening, saving and closing files.
 - `view.blood`: what is drawn. `terminal_input.blood`: window events as terminal input.

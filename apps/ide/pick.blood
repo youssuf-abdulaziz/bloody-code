@@ -1,0 +1,472 @@
+namespace ide
+
+// The box at the top for opening a file by name, running a command and going to a line. The first
+// character says which: `>` for commands, `:` for a line, anything else for files.
+
+const PICK_KEY: str = "pick"
+const PICK_W: f32 = 600.0
+const PICK_TOP: f32 = 40.0
+const PICK_FIELD_H: f32 = 30.0
+const PICK_ROW_H: f32 = 24.0
+/// Rows on screen at once, and results in all.
+const PICK_ROWS: u64 = 10
+const MAX_FOUND: u64 = 200
+const MAX_RECENT: u64 = 100
+/// A match in a file's own name always comes before one in its folders.
+const NAME_BONUS: i64 = 100_000i64
+/// Between equally good files the ones used before come first, but a file with exactly the typed name still wins.
+const RECENT_BONUS: i64 = 50_000i64
+/// For a word that is in the path as it is typed, such as `src/main`.
+const PATH_BONUS: i64 = 60_000i64
+
+enum PickAct {
+    /// Shows the box with this at the start.
+    Open { text: str }
+    Close
+    Typed { change: ui.FieldChange }
+    Up
+    Down
+    /// `Ctrl+P` again: the next file, or back to the files from another list.
+    Next
+    PageUp
+    PageDown
+    Enter
+    /// A row was clicked.
+    Take { index: u64 }
+    Wheel { dy: f32, precise: bool }
+}
+
+@derive(Eq, Show)
+enum PickTarget {
+    File { path: str }
+    Run { command: Command }
+}
+
+struct PickRow {
+    label: str
+    /// In grey after the label.
+    detail: str = ""
+    keys: str = ""
+    target: PickTarget
+}
+
+struct Pick {
+    field: ui.TextField = ui.TextField {}
+    rows: Vec<PickRow> = []
+    at: u64 = 0
+    first: u64 = 0
+    /// What is wrong with the line number.
+    error: str = ""
+}
+
+fn pick_field_id() -> ui.Id { ui.key("window").child(PICK_KEY).child("panel").child("field") }
+
+/// The words of a search.
+fn pick_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for i in 0u64..text.len() {
+        if text.byte(i) == ' ' { if word.len() > 0u64 { out.push(std.mem.take(mut word)) }; continue }
+        if is_inside_char(text.byte(i)) { continue }
+        let end = i + 1u64
+        while end < text.len() && is_inside_char(text.byte(end)) { end += 1u64 }
+        word.push(text[i..end])
+    }
+    if word.len() > 0u64 { out.push(word) }
+    out
+}
+
+/// How well a path fits all the words, or `.None` when one of them is missing.
+///
+/// Letters that are spread over a name say no more than letters spread over the path.
+fn path_score(mut m: fuzzy.Matcher, words: Vec<str>, path: str) -> Option<i64> {
+    let slash = path.len()
+    while slash > 0u64 && path.byte(slash - 1u64) != '/' { slash -= 1u64 }
+    let total = 0i64
+    for w in words {
+        let .Some(n) = m.score_only(w, path) else { return .None }
+        total += n
+        let word = w.lower()
+        let whole = path.lower()
+        if whole == word && slash > 0u64 { total += NAME_BONUS * 3i64; continue }
+        let named = false
+        if m.score_only(w, path[slash..]) is .Some(k) {
+            total += std.num.max<i64>(k - n, 0i64)
+            let name = path[slash..].lower()
+            named = name.contains(word)
+            if named { total += NAME_BONUS }
+            // The whole name, or all of it before the ending.
+            if name == word { total += NAME_BONUS * 2i64 } else if name.starts_with("${word}.") && !name[word.len() + 1u64..].contains(".") { total += NAME_BONUS }
+        }
+        if !named && whole.contains(word) { total += PATH_BONUS }
+    }
+    .Some(total)
+}
+
+@derive(Copy)
+struct Ranked {
+    index: u64
+    score: i64
+    len: u64
+}
+
+/// The best score first, then the shorter path, then the order of the list.
+fn ranked_order(a: Ranked, b: Ranked) -> std.Ordering {
+    if a.score != b.score { return if a.score > b.score { .Less } else { .Greater } }
+    if a.len != b.len { return if a.len < b.len { .Less } else { .Greater } }
+    if a.index < b.index { .Less } else if a.index > b.index { .Greater } else { .Equal }
+}
+
+/// How well a title fits all the words.
+fn title_score(mut m: fuzzy.Matcher, words: Vec<str>, title: str) -> Option<i64> {
+    let total = 0i64
+    for w in words {
+        let .Some(n) = m.score_only(w, title) else { return .None }
+        total += n
+    }
+    .Some(total)
+}
+
+/// The best `MAX_FOUND` of `texts` for `words`. Capitals make no difference.
+fn rank(words: Vec<str>, texts: Vec<str>, paths: bool) -> Vec<Ranked> {
+    let m = fuzzy.Matcher.new(.Insensitive)
+    let out: Vec<Ranked> = []
+    for i in 0u64..texts.len() {
+        let .Some(score) = if paths { path_score(mut m, words, texts[i]) } else { title_score(mut m, words, texts[i]) } else { continue }
+        out.push(Ranked { index: i, score, len: texts[i].len() })
+        // Only the best are needed, so the rest is dropped now and then.
+        if out.len() >= MAX_FOUND * 20u64 { out.sort_by(|a, b| ranked_order(a, b)); out.truncate(MAX_FOUND) }
+    }
+    out.sort_by(|a, b| ranked_order(a, b))
+    out.truncate(MAX_FOUND)
+    out
+}
+
+/// Remembers the shown file as the one used last.
+fn App.note_recent(mut s: App) {
+    let path = s.docs[s.active].path.clone()
+    if path.len() == 0u64 || (s.recent.len() > 0u64 && s.recent[0u64] == path) { return }
+    let kept: Vec<str> = [path.clone()]
+    for r in s.recent { if r != path && kept.len() < MAX_RECENT { kept.push(r.clone()) } }
+    s.recent = move kept
+}
+
+/// Takes a file that is gone off the list. Returns whether it was on it.
+fn App.forget_recent(mut s: App, path: str) -> bool {
+    for i in 0u64..s.recent.len() { if s.recent[i] == path { let _ = s.recent.remove(i) ?? ""; return true } }
+    false
+}
+
+/// A path below the open folder without that folder, or the whole path.
+fn App.short_path(s: App, path: str) -> str {
+    let top = s.tree.root
+    if top.len() > 0u64 && path.len() > top.len() && is_under(path, top) {
+        let rest = path[top.len()..]
+        return if rest.starts_with("/") || rest.starts_with("\\") { rest[1u64..].clone() } else { rest.clone() }
+    }
+    if (top.ends_with("/") || top.ends_with("\\")) && path.starts_with(top) { return path[top.len()..].clone() }
+    path.clone()
+}
+
+fn file_row(shown: str, path: str) -> PickRow {
+    let name = file_name(shown)
+    let folder = if shown.len() > name.len() { shown[..shown.len() - name.len() - 1u64].clone() } else { "" }
+    PickRow { label: name, detail: folder, target: .File { path: path.clone() } }
+}
+
+/// A path to compare: outside Linux, capitals make no other file.
+fn same_name(path: str) -> str { if std.os.target() is .Linux { path.clone() } else { path.lower() } }
+
+/// The files that fit, or the ones used last when nothing is typed.
+fn App.found_files(s: App, text: str) -> Vec<PickRow> {
+    let out: Vec<PickRow> = []
+    let words = pick_words(text.replace("\\", "/"))
+    if words.len() == 0u64 {
+        for r in s.recent { if r != s.docs[s.active].path { out.push(file_row(s.short_path(r), r)) } }
+        return out
+    }
+    let seen: Vec<str> = []
+    // Files that were used can also be outside the folder.
+    let used: Vec<str> = []
+    for r in s.recent { used.push(s.short_path(r).replace("\\", "/")) }
+    let before = rank(words, used, true)
+    let next = 0u64
+    let windows = s.tree.root.contains("\\") && std.os.target() is .Windows
+    for hit in rank(words, s.index.files, true) {
+        while next < before.len() && before[next].score + RECENT_BONUS >= hit.score {
+            let at = before[next].index
+            next += 1u64
+            seen.push(same_name(used[at]))
+            out.push(file_row(used[at], s.recent[at]))
+        }
+        let rel = s.index.files[hit.index]
+        if seen.contains(same_name(rel)) { continue }
+        out.push(file_row(rel, join_path(s.index.root, if windows { rel.replace("/", "\\") } else { rel.clone() })))
+    }
+    while next < before.len() {
+        let at = before[next].index
+        next += 1u64
+        if !seen.contains(same_name(used[at])) { out.push(file_row(used[at], s.recent[at])) }
+    }
+    out
+}
+
+fn App.found_commands(s: App, text: str) -> Vec<PickRow> {
+    let list: Vec<Command> = []
+    for c in s.recent_commands { if s.can_run(c) { list.push(c) } }
+    for c in COMMANDS { if s.can_run(c) && !s.recent_commands.contains(c) { list.push(c) } }
+    let titles: Vec<str> = []
+    for c in list { titles.push(c.title()) }
+    let out: Vec<PickRow> = []
+    let words = pick_words(text)
+    if words.len() == 0u64 { for c in list { out.push(PickRow { label: c.title(), keys: c.keys(), target: .Run { command: c } }) } } else {
+        for hit in rank(words, titles, false) { out.push(PickRow { label: titles[hit.index].clone(), keys: list[hit.index].keys(), target: .Run { command: list[hit.index] } }) }
+    }
+    out
+}
+
+/// A line and a column from `12`, `12:5` or `12,5`, counted from 1. `.None` when it is something else.
+fn parse_place(text: str) -> Option<(u64, u64)> {
+    let nums: Vec<u64> = [0u64]
+    let empty = true
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        if b == ' ' { continue }
+        if is_digit(b) {
+            let last = nums.len() - 1u64
+            // More digits make no difference: no file has that many lines.
+            nums[last] = std.num.min<u64>(nums[last] * 10u64 + (b - 48u8).to_u64(), 1_000_000_000_000u64)
+            empty = false
+        } else if (b == ':' || b == ',') && !empty && nums.len() == 1u64 { nums.push(0u64); empty = true } else { return .None }
+    }
+    // `12:` is on its way to a column.
+    if nums.len() == 2u64 && empty { nums[1u64] = 1u64 }
+    if nums.len() == 1u64 { if empty { return .None }; nums.push(1u64) }
+    if nums[0u64] == 0u64 || nums[1u64] == 0u64 { return .None }
+    .Some((nums[0u64], nums[1u64]))
+}
+
+/// Makes the list again for what is typed.
+fn App.fill_pick(mut s: App) {
+    let .Some(p) = std.mem.take(mut s.pick) else { return }
+    let text = p.field.value.clone()
+    p.error = ""
+    p.rows = if text.starts_with(">") { s.found_commands(text[1u64..]) } else if text.starts_with(":") { [] } else { s.found_files(text) }
+    p.at = 0u64
+    p.first = 0u64
+    s.pick = .Some(move p)
+}
+
+/// The list of files changed while the box is open.
+fn App.refresh_pick(mut s: App) {
+    let .Some(p) = s.pick else { return }
+    if !is_for_files(p.field.value) { return }
+    let chosen: Option<PickTarget> = .None
+    // Without a choice of the user the best one is chosen again.
+    if p.at > 0u64 && p.at < p.rows.len() { chosen = .Some(p.rows[p.at].target.clone()) }
+    let first = p.first
+    s.fill_pick()
+    let rows = s.pick_height()
+    let .Some(q) = std.mem.take(mut s.pick) else { return }
+    // The list stays where it was scrolled to.
+    q.first = std.num.min<u64>(first, if q.rows.len() > rows { q.rows.len() - rows } else { 0u64 })
+    if chosen is .Some(want) { for i in 0u64..q.rows.len() { if q.rows[i].target == want { q.move_to(i.to_i64(), rows); break } } }
+    s.pick = .Some(move q)
+}
+
+/// How many rows fit in the window.
+fn App.pick_height(s: App) -> u64 {
+    let room = (s.height - PICK_TOP - PICK_FIELD_H - 26.0) / PICK_ROW_H
+    if room < 1.0 { 1u64 } else { std.num.min<u64>(room.to_u64(), PICK_ROWS) }
+}
+
+fn Pick.move_to(mut p: Pick, to: i64, rows: u64) {
+    let n = p.rows.len()
+    if n == 0u64 { return }
+    p.at = if to < 0i64 { 0u64 } else { std.num.min<u64>(to.to_u64(), n - 1u64) }
+    if p.at < p.first { p.first = p.at }
+    if p.at >= p.first + rows { p.first = p.at + 1u64 - rows }
+}
+
+/// Whether the box shows files for this text.
+fn is_for_files(text: str) -> bool { !text.starts_with(">") && !text.starts_with(":") }
+
+fn App.open_pick(mut s: App, text: str) {
+    s.finish_composing()
+    s.end_edit(false)
+    s.tree.menu = .None
+    let p = Pick {}
+    // The shortcut for the list on screen keeps what was typed.
+    let old = if s.pick is .Some(q) { q.field.value.clone() } else { "" }
+    p.field.set(if text.len() > 0u64 && old.starts_with(text) { old } else { text.clone() })
+    s.pick = .Some(move p)
+    s.fill_pick()
+    if is_for_files(text) { s.want_list(true) }
+}
+
+/// Shows a line in the middle unless it is in view already.
+fn App.show_line(mut s: App, line: u64, covered: u64) {
+    let i = s.active
+    let vp = s.docs[i].vp
+    if line >= vp.first_line + covered && line < vp.first_line + vp.rows { return }
+    let half = vp.rows / 2u64
+    let top = ide_editor.max_first_line(s.docs[i].buffer.line_count(), vp.rows)
+    s.docs[i].vp.first_line = std.num.min<u64>(if line > half { line - half } else { 0u64 }, top)
+}
+
+fn App.go_to_place(mut s: App, line: u64, column: u64) {
+    let i = s.active
+    // Past the end means the end.
+    let at = std.num.min<u64>(line, s.docs[i].buffer.line_count()) - 1u64
+    let col = ide_editor.column_at_cell(s.docs[i].buffer.line(at), (column - 1u64).to_f64(), TAB_SIZE)
+    s.show_line(at, 0u64)
+    s.find.jump = .None
+    s.docs[i].move_to(pos(at, col), false)
+    s.reveal_caret()
+    s.focus = .Editor
+}
+
+/// Does what the chosen row says, or goes to the line. A file that was clicked is only a preview.
+fn App.use_pick(mut s: App, index: u64, enter: bool) {
+    let .Some(p) = s.pick else { return }
+    let text = p.field.value.clone()
+    if text.starts_with(":") {
+        if parse_place(text[1u64..]) is .Some((line, column)) { s.pick = .None; s.go_to_place(line, column); return }
+        let last = s.docs[s.active].buffer.line_count()
+        let q = std.mem.take(mut s.pick).unwrap_or(Pick {})
+        q.error = "Type a line from 1 to ${last}, or a line and a column like 12:5"
+        s.pick = .Some(move q)
+        return
+    }
+    if index >= p.rows.len() { return }
+    let target = p.rows[index].target.clone()
+    s.pick = .None
+    match target {
+        .File { path } => {
+            s.focus = .Editor
+            s.requests.push(.OpenFromTree { path: path.clone(), keep: enter })
+        }
+        .Run { command } => {
+            let kept: Vec<Command> = [command]
+            for c in s.recent_commands { if c != command { kept.push(c) } }
+            s.recent_commands = move kept
+            s.run = .Some(command.message())
+        }
+    }
+}
+
+fn App.pick_act(mut s: App, act: PickAct) {
+    if act is .Open { text } { s.open_pick(text); s.refocus = true; return }
+    if s.pick is .None { return }
+    if act is .Next && s.pick is .Some(q) && !is_for_files(q.field.value) { s.open_pick(""); s.refocus = true; return }
+    if act is .Close { s.pick = .None; s.refocus = true; return }
+    if act is .Enter || act is .Take { .. } {
+        let at = if act is .Take { index } { index } else if s.pick is .Some(p) { p.at } else { 0u64 }
+        s.use_pick(at, act is .Enter)
+        s.refocus = true
+        return
+    }
+    let .Some(p) = std.mem.take(mut s.pick) else { return }
+    let typed = false
+    let before = p.field.value.clone()
+    let n = p.rows.len()
+    let rows = s.pick_height()
+    let page = rows.to_i64()
+    match act {
+        .Typed { change } => {
+            let _ = p.field.apply_change(change)
+            typed = p.field.value != before
+        }
+        // The ends lead to each other, but a page stops there.
+        .Up => p.move_to(if p.at == 0u64 { n.to_i64() - 1i64 } else { p.at.to_i64() - 1i64 }, rows)
+        .Down | .Next => p.move_to(if p.at + 1u64 >= n { 0i64 } else { p.at.to_i64() + 1i64 }, rows)
+        .PageUp => p.move_to(p.at.to_i64() - page, rows)
+        .PageDown => p.move_to(p.at.to_i64() + page, rows)
+        .Wheel { dy, precise } => {
+            let want = p.first.to_i64() + s.wheel_lines(dy, precise, PICK_ROW_H, rows)
+            let most = if n > rows { n - rows } else { 0u64 }
+            p.first = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), most) }
+        }
+        _ => {}
+    }
+    s.pick = .Some(move p)
+    if typed {
+        s.fill_pick()
+        if !is_for_files(before) && s.pick is .Some(q) && is_for_files(q.field.value) { s.want_list(true) }
+    }
+}
+
+/// What the box says in place of a list.
+fn App.pick_message(s: App, p: Pick) -> str {
+    let text = p.field.value
+    if p.error.len() > 0u64 { return p.error.clone() }
+    if text.starts_with(":") {
+        let d = s.docs[s.active]
+        if parse_place(text[1u64..]) is .Some((line, column)) {
+            let to = std.num.min<u64>(line, d.buffer.line_count())
+            return if column > 1u64 { "Go to line ${to} and column ${column}" } else { "Go to line ${to}" }
+        }
+        return "Line ${d.caret.line + 1u64} of ${d.buffer.line_count()}. Type a line to go to, or a line and a column like 12:5"
+    }
+    if p.rows.len() > 0u64 { return "" }
+    if text.starts_with(">") { return "No matching commands" }
+    if s.index.root.len() == 0u64 { return "Open a folder to find its files by name" }
+    if s.index.waiting && s.index.files.len() == 0u64 { return "Reading the folder…" }
+    if text.trim().len() == 0u64 { "Type a part of a file's name" } else if s.index.cut { "No matching files among the first ${MAX_FILES}" } else { "No matching files" }
+}
+
+fn send_pick(move change: ui.FieldChange) -> Msg { .Pick { act: .Typed { change: move change } } }
+
+/// The box, in front of everything but a question.
+fn draw_pick(s: App, p: Pick, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let w = std.f32.min(PICK_W, std.f32.max(s.width - 32.0, 0.0))
+    let behind = v.style(ui.Style { overlay: true, blocks_input: true })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.all(6.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
+    let field = v.style(ui.Style { font: ui.Font.sized(13.0, 0u8), color: .Some(color(if p.field.value.len() == 0u64 { t.text_muted } else { t.text_primary })), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(if p.error.len() > 0u64 { t.error } else { t.border_strong })), radius: 3.0, pad: ui.Insets.xy(8.0, 5.0) })
+    v.col(PICK_KEY, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.f32.max((s.width - w) / 2.0, 0.0), top: PICK_TOP, right: 0.0, bottom: 0.0 }, style: behind }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0, style: panel }) { mut v =>
+            v.text_field("field", "Search files by name (> for commands, : for a line)", p.field, ui.FieldSpec { h: .Fixed { pt: PICK_FIELD_H }, style: field }, send_pick)
+            pick_keys(mut v)
+            let end = std.num.min<u64>(p.first + s.pick_height(), p.rows.len())
+            v.col("rows", ui.Box { w: .Fill, h: .Hug }) { mut v => for i in p.first..end { draw_pick_row(p.rows[i], i, i == p.at, t, mut v) } }
+            let message = s.pick_message(p)
+            if message.len() > 0u64 {
+                let look = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if p.error.len() > 0u64 { t.error } else { t.text_secondary })), pad: ui.Insets.xy(8.0, 4.0) })
+                v.text_box("message", message, .Fill, .Fixed { pt: PICK_ROW_H }, look)
+                v.describe_live_polite()
+            }
+        }
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+            match e.kind { .Wheel { dy, precise, .. } => .Send(.Pick { act: .Wheel { dy, precise } }), .Down { .. } => .Take, .Up { .. } => .Send(.FocusPane { pane: s.focus }), _ => .Pass }
+        })
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { if e.kind is .Down { .. } { .Send(.Pick { act: .Close }) } else { .Pass } })
+}
+
+fn pick_keys(mut v: ui.View<Msg>) {
+    let ctrl = ui.Mods { cmd: true }
+    v.on_key(.Enter, ui.Mods {}, .Pick { act: .Enter })
+    v.on_key(.Escape, ui.Mods {}, .Pick { act: .Close })
+    v.on_key(.Up, ui.Mods {}, .Pick { act: .Up })
+    v.on_key(.Down, ui.Mods {}, .Pick { act: .Down })
+    v.on_key(.PageUp, ui.Mods {}, .Pick { act: .PageUp })
+    v.on_key(.PageDown, ui.Mods {}, .Pick { act: .PageDown })
+    v.on_key(.Tab, ui.Mods {}, .Pick { act: .Down })
+    v.on_key(.Tab, ui.Mods { shift: true }, .Pick { act: .Up })
+    v.on_key(.Char { ch: 'p' }, ctrl, .Pick { act: .Next })
+    v.on_key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .Pick { act: .Open { text: ">" } })
+    v.on_key(.F { n: 1u8 }, ui.Mods {}, .Pick { act: .Open { text: ">" } })
+    v.on_key(.Char { ch: 'g' }, ctrl, .Pick { act: .Open { text: ":" } })
+}
+
+fn draw_pick_row(r: PickRow, i: u64, on: bool, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let row = v.style(ui.Style { bg: .Some(if on { color(t.accent_bg) } else { ui.Color.clear() }), hover_bg: .Some(color(if on { t.accent_bg } else { t.active })), radius: 3.0, clip_children: true })
+    let text = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(if on { t.text_on_accent } else { t.text_primary })), pad: ui.Insets.xy(0.0, 2.0) })
+    let small = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(if on { t.text_on_accent } else { t.text_muted })), pad: ui.Insets.xy(0.0, 2.0), clip_children: true })
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: PICK_ROW_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v =>
+        v.on_click(.Pick { act: .Take { index: i } })
+        v.text("label", r.label, text)
+        v.text_box("detail", r.detail, .Fill, .Hug, small)
+        if r.keys.len() > 0u64 { v.text("keys", r.keys, small) }
+    }
+}

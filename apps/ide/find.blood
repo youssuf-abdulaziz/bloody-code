@@ -147,13 +147,7 @@ fn App.do_jump(mut s: App, done: bool) {
 fn App.show_match(mut s: App, at: u64) {
     let i = s.active
     let m = s.docs[i].decorations.matches[at]
-    let vp = s.docs[i].vp
-    let covered = ((FIND_TOP + s.find_height()) / s.metrics.line_height.to_f32()).to_u64() + 1u64
-    if m.start.line < vp.first_line + covered || m.start.line >= vp.first_line + vp.rows {
-        let half = vp.rows / 2u64
-        let top = ide_editor.max_first_line(s.docs[i].buffer.line_count(), vp.rows)
-        s.docs[i].vp.first_line = std.num.min<u64>(if m.start.line > half { m.start.line - half } else { 0u64 }, top)
-    }
+    s.show_line(m.start.line, ((FIND_TOP + s.find_height()) / s.metrics.line_height.to_f32()).to_u64() + 1u64)
     s.docs[i].caret = m.start
     s.reveal_caret()
     s.docs[i].caret = m.end

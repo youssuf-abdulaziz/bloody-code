@@ -46,6 +46,7 @@ enum Msg {
     EditName { change: ui.FieldChange }
     EndEdit { keep: bool }
     Find { act: FindAct }
+    Pick { act: PickAct }
     FocusPane { pane: Pane }
     /// The keyboard has moved there, for example with Tab.
     TookFocus { pane: Pane }
@@ -90,6 +91,14 @@ struct App {
     sidebar_open: bool = false
     tree: Tree = Tree {}
     find: Find = Find {}
+    /// The box for files, commands and lines, while it is open.
+    pick: Option<Pick> = .None
+    index: Index = Index {}
+    /// Files that were shown, the last one first, by their whole path.
+    recent: Vec<str> = []
+    recent_commands: Vec<Command> = []
+    /// A command that was chosen and has to be carried out.
+    run: Option<Msg> = .None
     /// The path that `Question.Delete` asks about.
     deleting: str = ""
     terminal_name: str = ""
@@ -177,6 +186,7 @@ fn App.new(move docs: Vec<Document>) -> App {
 /// The node that takes the keyboard: the focused pane, or the question in front of it.
 fn App.focus_id(s: App) -> ui.Id {
     if s.question is .Some(q) { return default_button_id(q) }
+    if s.pick is .Some(_) { return pick_field_id() }
     if s.tree.menu is .Some(_) { return ui.key("window").child(MENU_KEY).child("panel") }
     if s.focus == .Find && s.find.in_with { return find_field_id(true) }
     let id = pane_id(s.focus)
@@ -226,6 +236,10 @@ fn App.resize(mut s: App, width: f32, height: f32) -> bool {
     s.height = height
     s.relayout()
     s.tree.clamp(s.tree_rows())
+    if std.mem.take(mut s.pick) is .Some(p) {
+        p.move_to(p.at.to_i64(), s.pick_height())
+        s.pick = .Some(move p)
+    }
     true
 }
 
@@ -411,6 +425,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 /// Leaves the active document ready to draw.
 fn App.settle(mut s: App) {
     s.after_drop()
+    s.note_recent()
     s.find_work()
     let i = s.active
     // An edit makes a preview an ordinary tab.
@@ -436,7 +451,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -461,6 +476,7 @@ fn editor_input(mut s: App, msg: Msg) {
         .EndEdit { keep } => { s.focus = .Tree; if keep { s.end_edit(true) } else { s.status = ""; s.drop_edit() } }
         .TreeDown { y, clicks } => { s.finish_composing(); s.tree_down(y, clicks) }
         .Find { act } => s.find_act(act)
+        .Pick { act } => s.pick_act(act)
         .Save { rename } => {
             s.finish_composing()
             s.requests.push(.Save { id: s.docs[s.active].id, how: if rename { .Rename } else { .Plain }, closing: false })
@@ -540,6 +556,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Answer { answer } => { s.answer(answer); cmds.focus(s.focus_id()) }
         other => {
             editor_input(mut s, other)
+            if std.mem.take(mut s.run) is .Some(chosen) { s.refocus = false; handle(mut s, chosen, mut cmds); cmds.focus(s.focus_id()); return }
             if std.mem.replace(mut s.refocus, false) { cmds.focus(s.focus_id()) }
         }
     }

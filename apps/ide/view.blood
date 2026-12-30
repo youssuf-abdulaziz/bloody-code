@@ -20,7 +20,7 @@ fn editor_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
 
 fn terminal_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
     if e.kind is .Key { key, .. } {
-        if is_toggle(key, e.mods) { return .Pass }
+        if is_toggle(key, e.mods) || is_pick(key, e.mods) { return .Pass }
     }
     if terminal_takes(e.kind) { .Send(.TerminalEvent { event: move e }) } else { .Pass }
 }
@@ -314,6 +314,10 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     v.key(.Char { ch: 'b' }, ctrl, .ToggleSidebar)
     v.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true }, .ShowTree)
     v.key(.Char { ch: 'w' }, ctrl, .CloseTab { id: .None })
+    v.key(.Char { ch: 'p' }, ctrl, .Pick { act: .Open { text: "" } })
+    v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .Pick { act: .Open { text: ">" } })
+    v.key(.F { n: 1u8 }, ui.Mods {}, .Pick { act: .Open { text: ">" } })
+    v.key(.Char { ch: 'g' }, ctrl, .Pick { act: .Open { text: ":" } })
     v.key(.Char { ch: 'f' }, ctrl, .Find { act: .Open { replace: false } })
     // Cmd+H hides the app on macOS.
     if std.os.target() is .MacOs { v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Find { act: .Open { replace: true } }) } else { v.key(.Char { ch: 'h' }, ctrl, .Find { act: .Open { replace: true } }) }
@@ -362,6 +366,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
         }
         if s.find.open { draw_find(s, t, mut v) }
         if s.tree.menu is .Some(m) { draw_menu(m, t, mut v) }
+        if s.pick is .Some(p) { draw_pick(s, p, t, mut v) }
         if s.question is .Some(q) { draw_question(s, q, t, mut v) }
     }
 }
