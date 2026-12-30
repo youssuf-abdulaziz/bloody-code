@@ -199,7 +199,8 @@ test "one wheel notch scrolls three lines, and small steps add up" {
     assert b.s.docs[0].vp.first_line >= 5 && b.s.docs[0].vp.first_line <= 6
     b.wheel(-notch * 2.0)
     assert b.s.docs[0].vp.first_line == 0
-    assert b.s.wheel_lines(notch, false, 19.0) == 3
+    assert b.s.wheel_lines(notch, false, 19.0, 12) == 3
+    assert b.s.wheel_lines(720.0, false, 19.0, 12) == 12
 }
 
 test "typing after undo continues where the text changed" {
@@ -257,7 +258,7 @@ test "Tab and Shift+Tab move whole lines" {
     b.key(.End, SHIFT)
     b.key(.Tab, ui.Mods {})
     assert b.text() == "    a\n\n    \tb\nc\n"
-    assert b.s.docs[0].selected_text() == "a\n\n    \tb"
+    assert b.s.docs[0].selected_text() == "    a\n\n    \tb"
     b.key(.Tab, SHIFT)
     b.key(.Tab, SHIFT)
     assert b.text() == "a\n\nb\nc\n"
@@ -303,4 +304,32 @@ test "the terminal's paste warning can be answered from the keyboard" {
         }
     }
     assert entered && clicked
+}
+
+test "moving away while composing keeps the text where it was typed" {
+    for tab in [false, true] {
+        let b = bench("abcdef\n")
+        b.s.docs.push(Document.new("two", "two\n"))
+        b.frame()
+        b.w.input_with(mut b.s, .Preedit { text: "に", cursor_start: 3, cursor_end: 3 }, no_terminal, on)
+        if tab { b.s.select_tab(1) } else { b.click(5.0, 0.0, false) }
+        assert b.s.docs[0].buffer.text() == "にabcdef\n"
+        assert b.s.docs[1].buffer.text() == "two\n"
+        assert b.s.docs[0].decorations.preedit == "" && b.s.ime_cancel
+    }
+}
+
+test "choosing a tab waits for a paste into the old one" {
+    let b = bench("one\n")
+    b.s.docs.push(Document.new("two", "two\n"))
+    b.key(.Char { ch: 'v' }, CTRL)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut b.s, .SelectTab { index: 1 }, mut cmds)
+    assert b.s.active == 0 && b.s.deferred.len() == 1
+}
+
+test "a held key is a repeat, which the paste warning ignores" {
+    let e = ui.InputEvent { kind: .Key { key: .Enter, repeat: true }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+    let .Some(input) = terminal_input(e, ui.terminal.CellMetrics.default_mono(), vt.GridSize.new(24, 80), 0) else { assert false; return () }
+    assert input is .Key(k) && k.action == vt.KeyAction.Repeat
 }

@@ -134,8 +134,9 @@ fn Document.indent(mut d: Document, left: bool) {
         if add > 0u64 { out.push("    ") }
         out.push(text[cut..])
         old += text.len()
-        if caret.line == line { caret.col = caret.col + add - std.num.min<u64>(cut, caret.col) }
-        if anchor.line == line { anchor.col = anchor.col + add - std.num.min<u64>(cut, anchor.col) }
+        // An end of the selection at the start of a line stays there, so it covers the new indentation.
+        if caret.line == line && (left || caret.col > 0u64) { caret.col = caret.col + add - std.num.min<u64>(cut, caret.col) }
+        if anchor.line == line && (left || anchor.col > 0u64) { anchor.col = anchor.col + add - std.num.min<u64>(cut, anchor.col) }
     }
     if out.len() == old { return }
     let _ = d.buffer.replace(r.start.line, 0u64, old, out)

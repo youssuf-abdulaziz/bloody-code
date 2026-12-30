@@ -66,10 +66,10 @@ fn terminal_input(e: ui.InputEvent, cells: ui.terminal.CellMetrics, size: vt.Gri
     let mods = terminal_mods(e.mods)
     let (col, row) = cells.hit_cell(e.x, e.y, size)
     match e.kind {
-        .Key { key, .. } => {
+        .Key { key, repeat } => {
             if is_letter(key, 'c') && e.mods.cmd && (e.mods.shift || std.os.target() is .MacOs) { return .Some(ui.terminal.PaneInput.Copy) }
             let k = terminal_key(key)?
-            .Some(ui.terminal.PaneInput.Key(vt.KeyEvent { key: k, mods }))
+            .Some(ui.terminal.PaneInput.Key(vt.KeyEvent { key: k, mods, action: if repeat { .Repeat } else { .Press } }))
         }
         .Text { text } => .Some(ui.terminal.PaneInput.Commit { text: text.clone(), composed: false })
         .Composing { text, caret } => .Some(ui.terminal.PaneInput.Preedit { text: text.clone(), cursor: caret })

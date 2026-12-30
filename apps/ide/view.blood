@@ -7,7 +7,7 @@ fn editor_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
         .Key { key, .. } => if editor_takes(key, e.mods) { .Send(.EditorKey { key, mods: e.mods }) } else { .Pass }
         .Text { text } => .Send(.EditorText { text: text.clone() })
         .Composing { text, .. } => .Send(.EditorComposing { text: text.clone() })
-        .Blur => .Send(.EditorComposing { text: "" })
+        .Blur => .Send(.EditorBlur)
         .Down { button, clicks } => {
             if button is .Left { .Send(.EditorDown { x: e.x, y: e.y, clicks, extend: e.mods.shift }) } else { .Take }
         }
