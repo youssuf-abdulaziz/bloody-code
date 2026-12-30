@@ -333,11 +333,11 @@ fn bench(name: str, target_lines: u64, target_bytes: u64, typing_iters: u64, scr
         say("FIND_ALL dataset=${name} kind=${kind} matches=${hits} iters=${rounds} p95_ms=${ms2(p95)} budget_ms=50.00 verdict=${if !gate_find { "INFO" } else if ok { "PASS" } else { "FAIL" }}")
     }
     let r0 = std.perf.now_ns()
-    let (replaced, count) = ide_search.replace_all(regex, doc.buffer, "$2_$1") ?? ("", 0u64)
+    let replaced = ide_search.replace_all(regex, doc.buffer, "$2_$1", []) ?? ide_search.Replaced { text: "", count: 0u64, kept: [] }
     let r1 = std.perf.now_ns()
-    let replaced_ok = count > 0u64 && replaced.contains("end_needle")
+    let replaced_ok = replaced.count > 0u64 && replaced.text.contains("end_needle")
     if !replaced_ok { passed = false }
-    say("REPLACE_ALL dataset=${name} count=${count} ms=${ms2(r1 - r0)} verdict=${if replaced_ok { "PASS" } else { "FAIL" }}")
+    say("REPLACE_ALL dataset=${name} count=${replaced.count} ms=${ms2(r1 - r0)} verdict=${if replaced_ok { "PASS" } else { "FAIL" }}")
 
     // --- viewport jumps (cold line ranges): every frame until the target is fully colored ---
     let jump_times = Vec.with_capacity<u64>(scroll_iters)

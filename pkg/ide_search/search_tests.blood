@@ -37,17 +37,19 @@ test "escaped text is found as it is" {
 test "replacing uses groups, and keeps the rest" {
     let b = ide_text.TextBuffer.from_text("x = 1\ny = 22\nz")
     let q = Query { text: "(\\w) = (\\d+)", regex: true }
-    let (text, n) = replace_all(q, b, "$2:$1$$ $12 \\n$9$&")?
-    assert n == 2u64 && text == "1:x$ x2 \n$9x = 1\n22:y$ y2 \n$9y = 22\nz"
+    let r = replace_all(q, b, "$2:$1$$ $12 \\n$9$&", [ide_text.Position { line: 0, col: 2 }, ide_text.Position { line: 1, col: 6 }, ide_text.Position { line: 2, col: 1 }])?
+    assert r.count == 2u64 && r.text == "1:x$ x2 \n$9x = 1\n22:y$ y2 \n$9y = 22\nz"
     assert replacement(q, b, find_all(q, b)?[1], "<$2>")? == "<22>"
-    let plain = replace_all(Query { text: "=" }, b, "$1\\n")?
-    assert plain.0 == "x $1\\n 1\ny $1\\n 22\nz"
+    // Inside a match, after one, and at the end.
+    assert r.kept[0u64] == 0u64 && r.kept[1u64] == r.text.len() - 2u64 && r.kept[2u64] == r.text.len()
+    let plain = replace_all(Query { text: "=" }, b, "$1\\n", [])?
+    assert plain.text == "x $1\\n 1\ny $1\\n 22\nz"
     let lines = Query { text: "(\\d)\\n(.)", regex: true }
-    assert replace_all(lines, b, "$2$1")?.0 == "x = y1 = 2z2"
+    assert replace_all(lines, b, "$2$1", [])?.text == "x = y1 = 2z2"
     assert replacement(lines, b, find_all(lines, b)?[1], "$2$1")? == "z2"
     // What comes before a match still counts for it.
-    assert replace_all(Query { text: "(?<=(\\w) )=", regex: true }, b, "$1")?.0 == "x x 1\ny y 22\nz"
-    assert replace_all(Query { text: "^", regex: true }, b, "// ")?.0 == "// x = 1\n// y = 22\n// z"
+    assert replace_all(Query { text: "(?<=(\\w) )=", regex: true }, b, "$1", [])?.text == "x x 1\ny y 22\nz"
+    assert replace_all(Query { text: "^", regex: true }, b, "// ", [])?.text == "// x = 1\n// y = 22\n// z"
 }
 
 test "a search in steps finds the same" {
@@ -59,8 +61,8 @@ test "a search in steps finds the same" {
         let s = Search.new(Query { text: t.clone() })?
         let out: Vec<Found> = []
         let steps = 0u64
-        while !s.done { s.step(b, mut out)?; steps += 1u64 }
-        assert steps > 10u64 && out.len() == (if t == "one" { 40000u64 } else { 19999u64 })
+        while !s.done { s.step(b, 200_000u64, mut out)?; steps += 1u64 }
+        assert steps > 1u64 && out.len() == (if t == "one" { 40000u64 } else { 19999u64 })
         assert out[out.len() - 1u64].end.line >= 19999u64
     }
 }
@@ -72,6 +74,31 @@ test "one long line is searched in steps too" {
     let s = Search.new(Query { text: "b" })?
     let out: Vec<Found> = []
     let steps = 0u64
-    while !s.done { s.step(b, mut out)?; steps += 1u64 }
-    assert steps > 100u64 && out.len() == 100000u64 && out[99999u64].start.col == 299998u64
+    while !s.done { s.step(b, 200_000u64, mut out)?; steps += 1u64 }
+    assert steps > 1u64 && out.len() == 100000u64 && out[99999u64].start.col == 299998u64
+}
+
+test "patterns that could split a character or lose text" {
+    assert found(q("(?-u)."), "éa")? == "0:2-0:3 "
+    assert (try found(q("foo\\Kbar"), "foobar")) is .Err(_)
+}
+
+test "a slow pattern does not hold up a step, and is given up" {
+    let text = ""
+    for _ in 0u64..400u64 { text.push("aaaaaaaaaaaaaaaa c\n") }
+    let b = ide_text.TextBuffer.from_text(text)
+    let s = Search.new(q("(a+)+b"))?
+    let out: Vec<Found> = []
+    let start = std.perf.now_ns()
+    s.step(b, 1_000_000u64, mut out)?
+    assert !s.done && std.perf.now_ns() - start < 500_000_000u64
+    s.spent = MAX_SEARCH_NS
+    assert (try s.step(b, 1u64, mut out)) is .Err(_)
+}
+
+test "replacing in one long line takes time in proportion to its length" {
+    let text = ""
+    for _ in 0u64..200000u64 { text.push("12 ") }
+    let r = replace_all(q("(\\d)(\\d)"), ide_text.TextBuffer.from_text(text), "$2$1", [])?
+    assert r.count == 200000u64 && r.text.starts_with("21 21 ")
 }

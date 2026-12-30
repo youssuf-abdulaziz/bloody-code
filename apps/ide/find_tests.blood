@@ -230,3 +230,77 @@ test "a long search goes on over several frames" {
     while b.s.find_due() { b.s.settle(); turns += 1u64 }
     assert turns > 1u64 && b.at_match() == "60000:0-60000:6 1 of 1"
 }
+
+test "going on in the editor calls off a jump" {
+    let b = finding("foo one\nbar\nfoo two", "foo")
+    b.key(.Down, ui.Mods {})
+    b.key(.Up, ui.Mods {})
+    assert b.s.find.jump is .None
+    b.click(3.0, 1.0, false)
+    for t in ["x", "y"] { b.w.input_with(mut b.s, .Commit { text: t.clone() }, no_terminal, on); b.frame() }
+    assert b.text() == "foo one\nbarxy\nfoo two"
+    // A search that is still running.
+    let text = ""
+    for _ in 0u64..60000u64 { text.push("some words on a line\n") }
+    text.push("needle")
+    let c = bench(text)
+    c.s.find.open = true
+    c.s.find.term.set("needle")
+    c.s.jump_here()
+    c.w.input_with(mut c.s, .Commit { text: "x" }, no_terminal, on)
+    while c.s.find_due() { c.s.settle() }
+    assert c.caret() == (0u64, 1u64)
+}
+
+test "replacing everything keeps the place, and undo goes back to it" {
+    let text = ""
+    for i in 0u64..3000u64 { text.push("line a ${i}\n") }
+    let b = finding(text, "a")
+    b.s.find.with.set("longer name")
+    b.s.docs[0].vp.first_line = 1490u64
+    b.s.docs[0].move_to(pos(1500, 9), false)
+    let first = b.s.docs[0].vp.first_line
+    b.find(.ReplaceAll)
+    assert b.caret() == (1500u64, 19u64) && b.s.docs[0].vp.first_line == first && b.s.docs[0].anchor == b.s.docs[0].caret
+    b.find(.Close)
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.caret() == (1500u64, 9u64) && b.s.docs[0].vp.first_line == first && b.text() == text
+    b.key(.Char { ch: 'y' }, CTRL)
+    assert b.caret() == (1500u64, 19u64)
+}
+
+test "selected tabs, replacing right after a paste, and F3 with the bar closed" {
+    let b = bench("a\tb a b")
+    b.s.docs[0].caret = pos(0, 3)
+    b.key(.Char { ch: 'f' }, CTRL)
+    b.refocus()
+    assert b.s.find.term.value == ""
+    b.find(.Close)
+    b.s.find.regex = true
+    b.key(.Char { ch: 'f' }, CTRL)
+    b.refocus()
+    assert b.s.find.term.value == "a\\tb" && b.at_match() == "0:0-0:3 1 of 1"
+    b.find(.Close)
+    b.s.docs[0].move_to(pos(0, 4), false)
+    b.key(.F { n: 3u8 }, ui.Mods {})
+    b.refocus()
+    assert b.s.find.open && b.s.focus == .Editor && b.at_match() == "0:0-0:3 1 of 1"
+    // The paste changed the text, so there is no match to replace any more.
+    b.s.find.with.set("Z")
+    b.s.type_text("PASTED")
+    editor_input(mut b.s, .Find { act: .Replace })
+    b.s.settle()
+    assert b.text() == "PASTED a b"
+}
+
+test "the find bar fits a narrow window" {
+    for width in [260.0f32, 300.0, 340.0, 420.0, 800.0] {
+        let b = finding("aa", "a")
+        let _ = b.s.resize(width, 600.0)
+        b.w.input_with(mut b.s, .Resize { width, height: 600.0 }, no_terminal, on)
+        b.frame()
+        let field = b.w.rect_of(find_field_id(false)) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+        let close = b.w.rect_of(find_part("find", "close")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+        assert field.w >= 60.0 && close.x + close.w <= width - 16.0
+    }
+}

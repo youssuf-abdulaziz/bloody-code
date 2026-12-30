@@ -360,6 +360,7 @@ fn App.select_tab(mut s: App, index: u64) {
 }
 
 fn App.type_text(mut s: App, text: str) {
+    s.find.jump = .None
     let i = s.active
     s.docs[i].decorations.preedit = ""
     s.docs[i].replace_selection(text)
@@ -444,6 +445,8 @@ fn App.behind_question(s: App, msg: Msg) -> bool {
 }
 
 fn editor_input(mut s: App, msg: Msg) {
+    // Going on in the editor calls off a search that has not got to its match yet.
+    if msg is .EditorKey { .. } || msg is .EditorDown { .. } { s.find.jump = .None }
     match msg {
         .NewFile => { s.finish_composing(); s.add_document(Document.new("", "")); s.refocus = true }
         .OpenFile => { s.finish_composing(); s.requests.push(.Open) }

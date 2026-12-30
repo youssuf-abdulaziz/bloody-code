@@ -14,6 +14,8 @@ pub struct Edit {
     pub col: u64
     pub removed: str
     pub inserted: str
+    /// Where the caret goes after undoing and after redoing, when not to the end of the text.
+    pub carets: Option<(Position, Position)> = .None
 }
 
 /// UTF-8 text stored as lines without their trailing `\n`. A trailing newline yields a final empty line.
@@ -409,6 +411,11 @@ pub fn TextBuffer.forget_history(mut b: TextBuffer) {
 /// Whether the text differs from what was last loaded or saved. Undoing back to that text clears it.
 pub fn TextBuffer.is_modified(b: TextBuffer) -> bool { b.saved != .Some(b.undo.len()) }
 
+/// Says where the caret was before and after the last edit, for one that covers more than the caret's place.
+pub fn TextBuffer.set_carets(mut b: TextBuffer, before: Position, after: Position) {
+    if b.undo.len() > 0 { b.undo[b.undo.len() - 1].carets = .Some((before, after)) }
+}
+
 /// Where the caret belongs after the last `undo` or `redo`: the end of the text it put back, or the
 /// place it took text from.
 pub fn TextBuffer.history_caret(b: TextBuffer) -> Position { b.history_caret }
@@ -419,7 +426,7 @@ pub fn TextBuffer.undo(mut b: TextBuffer) -> bool {
     }
     let edit = b.undo.pop() ?? Edit { line: 0, col: 0, removed: "", inserted: "" }
     let _ = apply_replace(mut b, edit.line, edit.col, edit.inserted.len(), edit.removed)
-    b.history_caret = advance(b, edit.line, edit.col, edit.removed.len())
+    b.history_caret = if edit.carets is .Some(c) { c.0 } else { advance(b, edit.line, edit.col, edit.removed.len()) }
     b.redo.push(move edit)
     true
 }
@@ -430,7 +437,7 @@ pub fn TextBuffer.redo(mut b: TextBuffer) -> bool {
     }
     let edit = b.redo.pop() ?? Edit { line: 0, col: 0, removed: "", inserted: "" }
     let _ = apply_replace(mut b, edit.line, edit.col, edit.removed.len(), edit.inserted)
-    b.history_caret = advance(b, edit.line, edit.col, edit.inserted.len())
+    b.history_caret = if edit.carets is .Some(c) { c.1 } else { advance(b, edit.line, edit.col, edit.inserted.len()) }
     b.undo.push(move edit)
     true
 }
