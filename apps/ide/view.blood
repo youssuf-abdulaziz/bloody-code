@@ -108,11 +108,18 @@ fn draw_question(s: App, q: Question, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             }
             v.text("warning", if replace { "Another program changed this file. Saving replaces those changes with yours." } else { "If you don't save, your changes will be lost." }, v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0) }))
             v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
-                answer_button(mut v, "cancel", "Cancel", t.text_primary, t.active, t.border_strong, .Cancel)
-                if !replace { answer_button(mut v, "discard", "Don't Save", t.error, t.active, t.border_strong, .Discard) }
-                answer_button(mut v, "save", if replace { "Replace" } else if many { "Save All" } else { "Save" }, t.text_on_accent, t.accent_bg, t.accent_bg, .Save)
+                if replace {
+                    // Cancel is where "Save" was, so a double click there does not replace anything.
+                    answer_button(mut v, "save", "Replace", t.error, t.active, t.border_strong, .Save)
+                    answer_button(mut v, "cancel", "Cancel", t.text_on_accent, t.accent_bg, t.accent_bg, .Cancel)
+                } else {
+                    answer_button(mut v, "cancel", "Cancel", t.text_primary, t.active, t.border_strong, .Cancel)
+                    answer_button(mut v, "discard", "Don't Save", t.error, t.active, t.border_strong, .Discard)
+                    answer_button(mut v, "save", if many { "Save All" } else { "Save" }, t.text_on_accent, t.accent_bg, t.accent_bg, .Save)
+                }
             }
         }
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
     }
     // A click beside the buttons must not take the keyboard from them.
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })

@@ -47,6 +47,11 @@ fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.s
     try {
         let (real, now) = look_up(path)?
         if !replace && now is .Some(_) && now != s.docs[i].stamp {
+            // One question at a time: the first one stays.
+            if s.question is .Some(.Replace { .. }) {
+                s.status = "${name} was not saved: another program changed it"
+                return false
+            }
             s.question = .Some(.Replace { id: s.docs[i].id })
             s.refocus = true
             return false

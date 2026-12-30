@@ -78,7 +78,7 @@ test "a file another program changed is only replaced after asking" {
         b.serve()
         assert on_disk("/a") == "someone else's" && b.s.question is .None
         b.press('s')
-        b.key(.Tab, ui.Mods {})
+        b.key(.Tab, SHIFT)
         b.key(.Enter, ui.Mods {})
         b.serve()
         assert on_disk("/a") == "mine one"
@@ -257,5 +257,33 @@ test "saving right after a paste includes the pasted text" {
         b.key(.Char { ch: 's' }, CTRL)
         assert b.s.requests.len() == 1u64
         assert b.s.deferred.len() == 1u64
+    }
+}
+
+test "a double click on Save does not also replace another program's version" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        let b = opened(["/a"])
+        b.s.type_text("mine ")
+        std.sys.Fs.write("/a", std.bytes.of_str("someone else's"))?
+        b.press('w')
+        let (x, y): (f32, f32) = (576.0, 352.0)
+        for _ in 0u64..2u64 {
+            b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+            b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
+            b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+            b.serve()
+        }
+        // The second click was Cancel, so both clicks landed on buttons.
+        assert b.s.question is .None && b.s.closing is .None && b.s.docs.len() == 1u64
+        assert on_disk("/a") == "someone else's"
+        // Clicking the text of the question leaves Enter on its default button.
+        b.press('w')
+        b.w.input_with(mut b.s, .Move { x: 200.0, y: 280.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x: 200.0, y: 280.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x: 200.0, y: 280.0 }, no_terminal, on)
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert b.s.question is .Some(.Replace { .. })
     }
 }
