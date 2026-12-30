@@ -1,7 +1,6 @@
-# Blood IDE
-
+# Bloody Code
 **Status:** Phase 0 feasibility gates complete — **conditional pass** for Windows 11 x64 as the MVP target; Phase 1 implementation has not started.  
-**Working name:** Blood IDE (`blood-ide`, with a drop-in CLI shim named `code`).  
+**Working name:** Bloody Code (`bloody-code`, with a drop-in CLI shim named `code`).  
 **Baselines recorded on the development machine:** Blood `0.0.26`, VS Code `1.136.2`, Node `26.15.1`, Git `2.50.1`.  
 **Gate 0 report:** [docs/phase-0/report.md](docs/phase-0/report.md)
 
