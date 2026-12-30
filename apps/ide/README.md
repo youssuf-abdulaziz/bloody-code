@@ -23,6 +23,13 @@ nothing is deleted, and Windows itself asks about a file that is too large for i
 Open files follow a rename, and keep unsaved text when they are deleted. Deleting and showing files works on
 Windows only so far.
 
+Brackets and quotes close themselves, and typing the closing one steps over it. `Enter` keeps the indentation, goes one
+level deeper after a bracket and goes on with a comment that fills its line. The level is a tab or 2, 4 or 8 spaces,
+whatever the file mostly uses; the status bar shows it. `Ctrl+Left` and `Ctrl+Right` move by word, and `Ctrl+Backspace`
+and `Ctrl+Delete` delete one (`Option` on macOS). `Ctrl+/` turns lines into comments and back, `Ctrl+C` and `Ctrl+X`
+without a selection take the whole line, a triple click selects it, and `Ctrl+PageUp` and `Ctrl+PageDown` change the
+tab. Undo takes back one typed word at a time.
+
 `Ctrl+F` finds in the open file while you type, and `Ctrl+H` also replaces. On macOS that is `Cmd+F` and `Cmd+Option+F`.
 `Enter` or `F3` goes to the next match and `Shift` with either to the one before; `Up` and `Down` bring back the last ten
 terms, `Tab` goes to the replacement and `Escape` closes the bar. `Alt+C`, `Alt+W` and `Alt+R` (with `Cmd` on macOS) switch
@@ -70,6 +77,7 @@ keyboard, the operating system's input handling or the display. Leave the window
 
 - `app.blood`: the loop that feeds the terminal, serves the clipboard and draws.
 - `workbench.blood`: state, messages, keys and the mouse. `document.blood`: one open file.
+- `typing.blood`: what the editor adds to plain typing.
 - `find.blood`: the find bar. The search itself is `pkg/ide_search`.
 - `pick.blood`: the box for files, commands and lines. `commands.blood` has the commands, and `index.blood` reads the
   names of all files on its own thread.

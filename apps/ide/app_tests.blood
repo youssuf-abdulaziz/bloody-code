@@ -65,13 +65,10 @@ test "keys pressed in the window edit the file" {
     b.key(.Space, ui.Mods {})
     b.s.type_text("é(")
     b.key(.Enter, ui.Mods {})
-    b.key(.Tab, ui.Mods {})
     assert b.text() == "one\ntwo é(\n    \n"
     assert b.caret() == (2, 4)
     b.key(.Home, ui.Mods {})
-    b.key(.Backspace, ui.Mods {})
-    b.key(.Backspace, ui.Mods {})
-    b.key(.Backspace, ui.Mods {})
+    for _ in 0u64..3u64 { b.key(.Backspace, ui.Mods {}) }
     assert b.text() == "one\ntwo     \n"
     assert b.caret() == (1, 4)
     b.key(.Delete, ui.Mods {})
@@ -112,7 +109,8 @@ test "clicking and dragging select text, and a double click takes a word" {
 test "copy, cut and paste go through the clipboard in order" {
     let b = bench("abc\n")
     b.key(.Char { ch: 'c' }, CTRL)
-    assert b.s.requests.len() == 0
+    assert b.s.requests[0] is .Copy { text } && text == "abc\n"
+    b.s.requests.clear()
     b.key(.Char { ch: 'a' }, CTRL)
     b.key(.Char { ch: 'x' }, CTRL)
     b.key(.Char { ch: 'v' }, CTRL)
@@ -219,8 +217,9 @@ test "clicks land on the drawn line after the editor grows at the end of the fil
     b.key(.End, CTRL)
     toggle(mut b)
     let (first, _) = ide_editor.visible_range(b.s.docs[0].buffer.line_count(), b.s.docs[0].vp)
-    b.click(0.0, 0.0, false)
-    assert b.caret() == (first, 0)
+    // Not where the click before was, or it is a double click.
+    b.click(1.0, 0.0, false)
+    assert b.caret() == (first, 1)
 }
 
 test "clicking an empty part of a bar keeps the keyboard in the editor" {
@@ -257,8 +256,8 @@ test "Tab and Shift+Tab move whole lines" {
     b.key(.Down, SHIFT)
     b.key(.End, SHIFT)
     b.key(.Tab, ui.Mods {})
-    assert b.text() == "    a\n\n    \tb\nc\n"
-    assert b.s.docs[0].selected_text() == "    a\n\n    \tb"
+    assert b.text() == "\ta\n\n\t\tb\nc\n"
+    assert b.s.docs[0].selected_text() == "\ta\n\n\t\tb"
     b.key(.Tab, SHIFT)
     b.key(.Tab, SHIFT)
     assert b.text() == "a\n\nb\nc\n"

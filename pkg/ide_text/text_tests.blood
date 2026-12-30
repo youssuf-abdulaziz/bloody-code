@@ -168,3 +168,46 @@ test "replacing all after an undo cannot pass for the saved text" {
     assert b.replace_all("a", "z") == 1
     assert b.is_modified()
 }
+
+/// Types one byte at a time from `col` on.
+fn typed(mut b: TextBuffer, col: u64, text: str) { for i in 0u64..text.len() { let _ = b.type_step(0, col + i, 0, text[i..i + 1u64]) } }
+
+test "typing is undone by words, and deleting in one go" {
+    let b = TextBuffer.from_text("")
+    typed(mut b, 0, "let one = 1")
+    assert b.stats().undo == 4
+    let _ = b.undo()
+    assert b.text() == "let one =" && b.history_caret().col == 9
+    let _ = b.redo()
+    assert b.text() == "let one = 1"
+    for at in [10u64, 9, 8] { assert b.type_step(0, at, 1, "") }
+    assert b.text() == "let one " && b.stats().undo == 5
+    let _ = b.undo()
+    assert b.text() == "let one = 1" && b.history_caret().col == 11
+    for _ in 0u64..3u64 { assert b.type_step(0, 0, 1, "") }
+    assert b.text() == " one = 1"
+    let _ = b.undo()
+    assert b.text() == "let one = 1"
+}
+
+test "a new entry starts after a save, a pause of the caret, an undo and elsewhere" {
+    let b = TextBuffer.from_text("ab")
+    typed(mut b, 2, "c")
+    b.mark_saved()
+    typed(mut b, 3, "d")
+    assert b.is_modified()
+    let _ = b.undo()
+    assert !b.is_modified()
+    typed(mut b, 3, "e")
+    assert b.stats().undo == 2
+    b.end_typing()
+    typed(mut b, 4, "f")
+    typed(mut b, 0, "g")
+    assert b.stats().undo == 4 && b.text() == "gabcef"
+    // Typing over a selection and going on is one step.
+    b.end_typing()
+    let _ = b.type_step(0, 0, 3, "x")
+    typed(mut b, 1, "yz")
+    let _ = b.undo()
+    assert b.text() == "gabcef"
+}

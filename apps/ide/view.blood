@@ -171,6 +171,8 @@ fn draw_status(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         let cell = ide_editor.cell_at(s.docs[s.active].buffer.line(at.line), at.col, TAB_SIZE)
         v.text("caret", "Ln ${at.line + 1u64}, Col ${cell + 1u64}", text)
         let f = s.docs[s.active].format
+        let step = s.docs[s.active].indent
+        v.text("indent", if step == "\t" { "Tabs" } else { "Spaces: ${step.len()}" }, text)
         v.text("format", "${if f.bom { "UTF-8 with BOM" } else { "UTF-8" }}   ${if f.crlf { "CRLF" } else { "LF" }}", text)
         v.button_styled("files", "Files", button, .ToggleSidebar)
         v.button_styled("terminal", "Terminal", button, .ToggleTerminal)
@@ -314,6 +316,9 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     v.key(.Char { ch: 'b' }, ctrl, .ToggleSidebar)
     v.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true }, .ShowTree)
     v.key(.Char { ch: 'w' }, ctrl, .CloseTab { id: .None })
+    let n = s.docs.len()
+    v.key(.PageDown, ctrl, .SelectTab { index: (s.active + 1u64) % n })
+    v.key(.PageUp, ctrl, .SelectTab { index: (s.active + n - 1u64) % n })
     v.key(.Char { ch: 'p' }, ctrl, .Pick { act: .Open { text: "" } })
     v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .Pick { act: .Open { text: ">" } })
     v.key(.F { n: 1u8 }, ui.Mods {}, .Pick { act: .Open { text: ">" } })

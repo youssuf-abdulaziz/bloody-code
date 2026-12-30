@@ -72,6 +72,10 @@ struct Document {
     caret: ide_text.Position
     /// The other end of the selection; equal to `caret` when nothing is selected.
     anchor: ide_text.Position
+    /// One level of indentation in this file.
+    indent: str = "    "
+    /// Closing brackets and quotes that were added by themselves, the innermost last.
+    closers: Vec<Closer> = []
     /// Cell the caret returns to when it moves up or down past shorter lines.
     goal_cell: Option<u64> = .None
     decorations: ide_editor.Decorations = ide_editor.Decorations {}
@@ -122,11 +126,13 @@ fn decode(text: str) -> (Format, str) {
 
 fn Document.new(path: str, text: str) -> Document {
     let (format, clean) = decode(text)
+    let buffer = ide_text.TextBuffer.from_text(clean)
     Document {
+        indent: guess_indent(buffer),
         format,
         path: path.clone(),
         disk: Digest.of(text),
-        buffer: ide_text.TextBuffer.from_text(clean),
+        buffer: move buffer,
         cache: ide_editor.HighlightCache.new(language_of(path)),
         caret: pos(0, 0),
         anchor: pos(0, 0),
@@ -172,6 +178,13 @@ fn Document.selected_text(d: Document) -> str {
 
 /// Puts the caret at `to`, keeping the anchor when `extend` grows a selection, and scrolls to it.
 fn Document.move_to(mut d: Document, to: ide_text.Position, extend: bool) {
+    d.buffer.end_typing()
+    d.place(to, extend)
+}
+
+fn Document.place(mut d: Document, to: ide_text.Position, extend: bool) {
+    // Elsewhere on the line the closing characters are still the ones that were added.
+    if to.line != d.caret.line { d.closers.clear() }
     d.caret = to
     if !extend { d.anchor = to }
     d.goal_cell = .None
@@ -182,9 +195,16 @@ fn Document.move_to(mut d: Document, to: ide_text.Position, extend: bool) {
 /// Brings colors in line with the text right away, so nothing drawn before the next `prepare` can use
 /// spans from the old text.
 fn Document.edited(mut d: Document, caret: ide_text.Position) {
+    d.buffer.end_typing()
+    d.typed(caret)
+}
+
+/// `edited` after a step of typing, which the next step may continue.
+fn Document.typed(mut d: Document, caret: ide_text.Position) {
     d.cache.sync(mut d.buffer)
     d.decorations.brackets = .None
-    d.move_to(caret, false)
+    d.closers.clear()
+    d.place(caret, false)
 }
 
 fn end_of(at: ide_text.Position, text: str) -> ide_text.Position {
@@ -202,11 +222,11 @@ fn Document.replace_selection(mut d: Document, text: str) {
     d.edited(at)
 }
 
-/// Bytes of indentation one step to the left removes from a line.
-fn indent_len(text: str) -> u64 {
+/// Bytes of indentation one step of `size` spaces to the left removes from a line.
+fn indent_len(text: str, size: u64) -> u64 {
     if text.len() > 0u64 && text.byte(0u64) == '\t' { return 1u64 }
     let n = 0u64
-    while n < TAB_SIZE && n < text.len() && text.byte(n) == ' ' { n += 1u64 }
+    while n < size && n < text.len() && text.byte(n) == ' ' { n += 1u64 }
     n
 }
 
@@ -219,12 +239,13 @@ fn Document.indent(mut d: Document, left: bool) {
     let anchor = d.anchor
     let out = ""
     let old = 0u64
+    let size = if d.indent == "\t" { TAB_SIZE } else { d.indent.len() }
     for line in r.start.line..last + 1u64 {
         let text = d.buffer.line(line)
-        let cut = if left { indent_len(text) } else { 0u64 }
-        let add = if left || text.len() == 0u64 { 0u64 } else { TAB_SIZE }
+        let cut = if left { indent_len(text, size) } else { 0u64 }
+        let add = if left || text.len() == 0u64 { 0u64 } else { d.indent.len() }
         if line > r.start.line { out.push("\n"); old += 1u64 }
-        if add > 0u64 { out.push("    ") }
+        if add > 0u64 { out.push(d.indent) }
         out.push(text[cut..])
         old += text.len()
         // An end of the selection at the start of a line stays there, so it covers the new indentation.
@@ -254,7 +275,7 @@ fn Document.step_right(d: Document) -> ide_text.Position {
 /// Deletes the selection, or else from the caret to `to`.
 fn Document.erase(mut d: Document, to: ide_text.Position) {
     if d.caret == d.anchor { d.anchor = to }
-    if d.caret != d.anchor { d.replace_selection("") }
+    if d.caret != d.anchor { d.type_plain("") }
 }
 
 fn Document.move_lines(mut d: Document, delta: i64, extend: bool) {

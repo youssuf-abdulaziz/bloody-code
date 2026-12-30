@@ -97,6 +97,8 @@ struct App {
     /// Files that were shown, the last one first, by their whole path.
     recent: Vec<str> = []
     recent_commands: Vec<Command> = []
+    /// The line that was last copied without a selection.
+    line_copy: str = ""
     /// A command that was chosen and has to be carried out.
     run: Option<Msg> = .None
     /// The path that `Question.Delete` asks about.
@@ -291,11 +293,15 @@ fn App.drag_position(s: App, x: f32, y: f32) -> ide_text.Position {
 
 /// Whether the editor handles this key. The rest go on to window shortcuts.
 fn editor_takes(key: ui.KeyIn, mods: ui.Mods) -> bool {
-    if mods.opt || mods.ctrl { return false }
+    if mods.ctrl { return false }
+    let mac = std.os.target() is .MacOs
+    // Option on macOS and Ctrl elsewhere move and delete by word.
+    if key is .Left || key is .Right || key is .Backspace || key is .Delete { return if mac { !mods.cmd || key is .Left || key is .Right } else { !mods.opt } }
+    if mods.opt { return false }
     match key {
-        .Char { ch } => mods.cmd && (ch == 'a' || ch == 'c' || ch == 'v' || ch == 'x' || ch == 'y' || ch == 'z')
+        .Char { ch } => mods.cmd && (ch == '/' || ch == 'a' || ch == 'c' || ch == 'v' || ch == 'x' || ch == 'y' || ch == 'z')
         .Home | .End => true
-        .Enter | .Tab | .Space | .Backspace | .Delete | .Left | .Right | .Up | .Down | .PageUp | .PageDown => !mods.cmd
+        .Enter | .Tab | .Space | .Up | .Down | .PageUp | .PageDown => !mods.cmd
         _ => false
     }
 }
@@ -308,21 +314,22 @@ fn editor_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
     }
     let i = s.active
     let at = s.docs[i].caret
+    let word = if std.os.target() is .MacOs { mods.opt } else { mods.cmd }
     match key {
-        .Enter => s.docs[i].replace_selection("\n")
+        .Enter => s.docs[i].new_line()
         .Tab => {
-            if mods.shift || at.line != s.docs[i].anchor.line { s.docs[i].indent(mods.shift) } else { s.docs[i].replace_selection("    ") }
+            if mods.shift || at.line != s.docs[i].anchor.line { s.docs[i].indent(mods.shift) } else { s.docs[i].tab() }
         }
-        .Space => s.docs[i].replace_selection(" ")
-        .Backspace => { let to = s.docs[i].step_left(); s.docs[i].erase(to) }
-        .Delete => { let to = s.docs[i].step_right(); s.docs[i].erase(to) }
-        .Left => { let to = s.docs[i].step_left(); s.docs[i].move_to(to, mods.shift) }
-        .Right => { let to = s.docs[i].step_right(); s.docs[i].move_to(to, mods.shift) }
+        .Space => s.docs[i].type_plain(" ")
+        .Backspace => { if word { let to = s.docs[i].word_cut(true); s.docs[i].erase(to) } else { s.docs[i].backspace() } }
+        .Delete => { let to = if word { s.docs[i].word_cut(false) } else { s.docs[i].step_right() }; s.docs[i].erase(to) }
+        .Left => { let to = if word { s.docs[i].word_left() } else if mods.cmd { s.docs[i].line_home() } else { s.docs[i].step_left() }; s.docs[i].move_to(to, mods.shift) }
+        .Right => { let to = if word { s.docs[i].word_right() } else if mods.cmd { pos(at.line, s.docs[i].buffer.line_len(at.line)) } else { s.docs[i].step_right() }; s.docs[i].move_to(to, mods.shift) }
         .Up => s.docs[i].move_lines(-1i64, mods.shift)
         .Down => s.docs[i].move_lines(1i64, mods.shift)
         .PageUp => s.docs[i].move_lines(-rows, mods.shift)
         .PageDown => s.docs[i].move_lines(rows, mods.shift)
-        .Home => s.docs[i].move_to(if mods.cmd { pos(0, 0) } else { pos(at.line, 0) }, mods.shift)
+        .Home => s.docs[i].move_to(if mods.cmd { pos(0, 0) } else { s.docs[i].line_home() }, mods.shift)
         .End => {
             let line = if mods.cmd { s.docs[i].buffer.line_count() - 1u64 } else { at.line }
             let col = s.docs[i].buffer.line_len(line)
@@ -347,11 +354,19 @@ fn editor_chord(mut s: App, ch: u32, shift: bool) {
     if ch == 'v' { s.requests.push(.Paste { pane: .Editor }); return }
     if ch == 'c' || ch == 'x' {
         let text = s.docs[i].selected_text()
-        if text.len() == 0u64 { return }
+        s.line_copy = ""
+        if text.len() == 0u64 {
+            // Without a selection it is the whole line.
+            s.line_copy = s.docs[i].whole_line()
+            s.requests.push(.Copy { text: s.line_copy.clone() })
+            if ch == 'x' { s.docs[i].cut_line(); s.reveal_caret() }
+            return
+        }
         s.requests.push(.Copy { text: move text })
         if ch == 'c' { return }
         s.docs[i].replace_selection("")
     }
+    if ch == '/' { s.docs[i].toggle_comment() }
     if ch == 'z' { s.docs[i].history(shift) }
     if ch == 'y' { s.docs[i].history(true) }
     s.reveal_caret()
@@ -378,6 +393,27 @@ fn App.type_text(mut s: App, text: str) {
     let i = s.active
     s.docs[i].decorations.preedit = ""
     s.docs[i].replace_selection(text)
+    s.docs[i].colored = false
+    s.reveal_caret()
+}
+
+/// Text from the keyboard. One character can bring its closing partner or new indentation with it.
+fn App.type_keys(mut s: App, text: str) {
+    if text.len() != 1u64 || text.byte(0u64) < 32u8 { s.type_text(text); return }
+    s.find.jump = .None
+    let i = s.active
+    s.docs[i].decorations.preedit = ""
+    s.docs[i].type_char(text)
+    s.docs[i].colored = false
+    s.reveal_caret()
+}
+
+/// Text from the clipboard. A line that was copied whole goes above the caret's line.
+fn App.paste_text(mut s: App, text: str) {
+    let i = s.active
+    if text.len() == 0u64 || text != s.line_copy || s.docs[i].caret != s.docs[i].anchor { s.type_text(text); return }
+    s.find.jump = .None
+    s.docs[i].paste_line(text)
     s.docs[i].colored = false
     s.reveal_caret()
 }
@@ -488,7 +524,7 @@ fn editor_input(mut s: App, msg: Msg) {
         .Resolve { .. } if now() - s.recovered_at < DOUBLE_CLICK_NS => {}
         .Resolve { id, revert } => { s.finish_composing(); s.requests.push(.Resolve { id, revert }) }
         .EditorKey { key, mods } => editor_key(mut s, key, mods)
-        .EditorText { text } => s.type_text(text)
+        .EditorText { text } => s.type_keys(text)
         .EditorComposing { text } => { let i = s.active; s.docs[i].decorations.preedit = text.clone() }
         .EditorBlur => s.finish_composing()
         .SelectTab { index } => { s.select_tab(index); s.refocus = true }
@@ -501,6 +537,12 @@ fn editor_input(mut s: App, msg: Msg) {
                 let word = s.docs[i].word_at(at)
                 s.docs[i].anchor = word.start
                 s.docs[i].caret = word.end
+            }
+            if clicks >= 3u32 {
+                // The whole line, with its line break where it has one.
+                let more = at.line + 1u64 < s.docs[i].buffer.line_count()
+                s.docs[i].anchor = pos(at.line, 0u64)
+                s.docs[i].caret = if more { pos(at.line + 1u64, 0u64) } else { pos(at.line, s.docs[i].buffer.line_len(at.line)) }
             }
             s.focus = .Editor
             s.dragging = clicks < 2u32

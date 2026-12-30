@@ -11,6 +11,7 @@ enum Command {
     Close
     Undo
     Redo
+    ToggleComment
     Find
     Replace
     GoToFile
@@ -24,7 +25,7 @@ enum Command {
     CollapseTree
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .Save, .SaveAs, .Close, .Undo, .Redo, .Find, .Replace, .GoToFile, .GoToLine, .ToggleTerminal, .ToggleSidebar, .ShowTree, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .ToggleTerminal, .ToggleSidebar, .ShowTree, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -36,6 +37,7 @@ fn Command.title(c: Command) -> str {
         .Close => "File: Close Editor"
         .Undo => "Edit: Undo"
         .Redo => "Edit: Redo"
+        .ToggleComment => "Edit: Toggle Line Comment"
         .Find => "Edit: Find"
         .Replace => "Edit: Replace"
         .GoToFile => "Go: Go to File"
@@ -61,6 +63,7 @@ fn Command.keys(c: Command) -> str {
         .Close => "Ctrl+W"
         .Undo => "Ctrl+Z"
         .Redo => if mac { "Ctrl+Shift+Z" } else { "Ctrl+Y" }
+        .ToggleComment => "Ctrl+/"
         .Find => "Ctrl+F"
         .Replace => if mac { "Ctrl+Option+F" } else { "Ctrl+H" }
         .GoToFile => "Ctrl+P"
@@ -92,6 +95,7 @@ fn Command.message(c: Command) -> Msg {
         .Close => .CloseTab { id: .None }
         .Undo => .EditorKey { key: .Char { ch: 'z' }, mods: ctrl }
         .Redo => .EditorKey { key: .Char { ch: 'y' }, mods: ctrl }
+        .ToggleComment => .EditorKey { key: .Char { ch: '/' }, mods: ctrl }
         .Find => .Find { act: .Open { replace: false } }
         .Replace => .Find { act: .Open { replace: true } }
         .GoToFile => .Pick { act: .Open { text: "" } }

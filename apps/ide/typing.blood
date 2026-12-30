@@ -1,0 +1,432 @@
+namespace ide
+
+// What the editor adds to plain typing: indentation, closing brackets, comments and moves by word.
+
+/// A closing bracket or quote that was added by itself. Typing it again steps over it.
+@derive(Copy, Eq)
+struct Closer {
+    line: u64
+    /// Bytes from it to the end of the line, itself included. Typing before it does not change that.
+    tail: u64
+}
+
+fn closer_of(b: u8) -> Option<u8> {
+    match b {
+        '(' => .Some(')')
+        '[' => .Some(']')
+        '{' => .Some('}')
+        '"' => .Some('"')
+        '\'' => .Some('\'')
+        _ => .None
+    }
+}
+
+fn is_quote(b: u8) -> bool { b == '"' || b == '\'' }
+
+fn is_closing(b: u8) -> bool { b == ')' || b == ']' || b == '}' }
+
+fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+/// The spaces and tabs a line starts with.
+fn indent_of(text: str) -> str {
+    let n = 0u64
+    while n < text.len() && is_blank(text.byte(n)) { n += 1u64 }
+    text[..n].clone()
+}
+
+/// What one more level of indentation is in this text: a tab, or two, four or eight spaces.
+fn guess_indent(buffer: ide_text.TextBuffer) -> str {
+    let tabs = 0u64
+    let steps = [0u64, 0u64, 0u64]
+    let last = 0u64
+    for line in 0u64..std.num.min<u64>(buffer.line_count(), 2_000u64) {
+        let text = buffer.line(line)
+        let n = 0u64
+        while n < text.len() && text.byte(n) == ' ' { n += 1u64 }
+        if n == text.len() { continue }
+        if text.byte(0u64) == '\t' { tabs += 1u64; continue }
+        // The first line of a block says how deep one level is.
+        if n > last {
+            let by = n - last
+            if by == 2u64 { steps[0] += 1u64 } else if by == 4u64 { steps[1] += 1u64 } else if by == 8u64 { steps[2] += 1u64 }
+        }
+        last = n
+    }
+    if tabs > steps[0] + steps[1] + steps[2] { return "\t" }
+    if steps[0] > steps[1] && steps[0] >= steps[2] { return "  " }
+    if steps[2] > steps[1] { "        " } else { "    " }
+}
+
+/// Whether the text around the caret is inside a string or a comment.
+fn Document.in_text(d: Document) -> bool {
+    let at = d.caret
+    if at.col == 0u64 { return false }
+    match d.cache.tone_at(at.line, at.col - 1u64) {
+        .Comment => true
+        .StringLit => at.col < d.buffer.line_len(at.line) && d.cache.tone_at(at.line, at.col) == .StringLit
+        _ => false
+    }
+}
+
+/// Whether the closing character after the caret was added by itself.
+fn Document.at_closer(d: Document) -> bool {
+    if d.closers.len() == 0u64 { return false }
+    let c = d.closers[d.closers.len() - 1u64]
+    c.line == d.caret.line && c.tail == d.buffer.line_len(c.line) - d.caret.col
+}
+
+/// Brings the colors up to the caret, which say what is a string or a comment. Not in a file so large that
+/// they are still far behind.
+fn Document.know_place(mut d: Document) {
+    d.cache.sync(mut d.buffer)
+    if d.cache.valid_lines() + 1_000u64 > d.caret.line { d.cache.ensure(d.buffer, d.caret.line) }
+}
+
+/// Puts one character where the caret is, as the keyboard does.
+fn Document.type_char(mut d: Document, ch: str) {
+    d.know_place()
+    let b = ch.byte(0u64)
+    if d.selection() is .Some(r) {
+        if closer_of(b) is .Some(_) { d.wrap(r, ch) } else { d.type_plain(ch) }
+        return
+    }
+    let at = d.caret
+    let line = d.buffer.line(at.line)
+    let next = if at.col < line.len() { line.byte(at.col) } else { ' ' }
+    if d.at_closer() && at.col < line.len() && next == b {
+        d.closers.truncate(d.closers.len() - 1u64)
+        let rest = std.mem.take(mut d.closers)
+        d.move_to(pos(at.line, at.col + 1u64), false)
+        d.closers = move rest
+        return
+    }
+    if is_closing(b) && indent_of(line).len() >= at.col && d.close_block(ch) { return }
+    if closer_of(b) is .Some(_) && d.wants_closer(b, next) {
+        let two = match b { '(' => "()", '[' => "[]", '{' => "{}", '"' => "\"\"", _ => "''" }
+        let rest = std.mem.take(mut d.closers)
+        if d.buffer.replace(at.line, at.col, 0u64, two) {
+            d.buffer.set_carets(at, pos(at.line, at.col + 1u64))
+            d.edited(pos(at.line, at.col + 1u64))
+            rest.push(Closer { line: at.line, tail: line.len() - at.col + 1u64 })
+        }
+        d.closers = move rest
+        return
+    }
+    d.type_plain(ch)
+}
+
+/// Whether an opening character gets its partner here: not in front of a word, and quotes not after one.
+fn Document.wants_closer(d: Document, b: u8, next: u8) -> bool {
+    if !(is_blank(next) || is_closing(next) || next == ';' || next == ':' || next == '.' || next == ',' || next == '=' || next == '>') { return false }
+    if d.in_text() { return false }
+    if !is_quote(b) { return true }
+    if language_of(d.path).len() == 0u64 || comment_of(d.path).1 == " -->" { return false }
+    let at = d.caret
+    if at.col == 0u64 { return true }
+    let before = d.buffer.line(at.line).byte(at.col - 1u64)
+    !is_word_byte(before) && before != b && before != '\\'
+}
+
+/// Types without adding anything. What closes by itself later on the line stays known.
+fn Document.type_plain(mut d: Document, text: str) {
+    let r = d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }
+    let rest = if r.start.line == r.end.line { std.mem.take(mut d.closers) } else { [] }
+    let at = r.start
+    if d.buffer.type_step(at.line, at.col, d.selected_text().len(), text) { at = end_of(at, text) }
+    d.typed(at)
+    d.closers = move rest
+}
+
+/// Puts brackets or quotes around the selection and keeps it selected.
+fn Document.wrap(mut d: Document, r: ide_editor.Range, open: str) {
+    let inner = d.selected_text()
+    let close = match open.byte(0u64) { '(' => ")", '[' => "]", '{' => "}", _ => open }
+    let back = before(d.caret, d.anchor)
+    if !d.buffer.replace(r.start.line, r.start.col, inner.len(), "${open}${inner}${close}") { return }
+    let from = pos(r.start.line, r.start.col + 1u64)
+    let to = end_of(from, inner)
+    d.buffer.set_carets(d.caret, if back { from } else { to })
+    d.edited(if back { from } else { to })
+    d.anchor = if back { to } else { from }
+}
+
+/// Types a closing bracket at the start of a line and gives the line the indentation of the opening one.
+fn Document.close_block(mut d: Document, ch: str) -> bool {
+    let at = d.caret
+    if !d.buffer.insert(at.line, at.col, ch) { return false }
+    d.cache.sync(mut d.buffer)
+    let found = ide_editor.match_bracket(mut d.cache, d.buffer, pos(at.line, at.col))
+    // Only one undo entry is left behind.
+    let _ = d.buffer.undo()
+    d.cache.sync(mut d.buffer)
+    let .Pair { open, .. } = found else { return false }
+    if open.line >= at.line { return false }
+    let indent = indent_of(d.buffer.line(open.line))
+    let text = "${indent}${ch}"
+    if !d.buffer.replace(at.line, 0u64, at.col, text) { return false }
+    let to = pos(at.line, text.len())
+    d.buffer.set_carets(at, to)
+    d.edited(to)
+    true
+}
+
+/// `Enter`: a new line that is indented like this one, deeper after an opening bracket, and goes on with a comment.
+fn Document.new_line(mut d: Document) {
+    let r = d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }
+    let was = d.caret
+    d.caret = r.start
+    d.know_place()
+    let line = d.buffer.line(r.start.line)
+    let head = line[..r.start.col].clone()
+    let tail = d.buffer.line(r.end.line)[r.end.col..].clone()
+    let indent = indent_of(head)
+    let count = d.count_bytes(r)
+    let at = r.start
+    let in_text = d.in_text()
+    let add = "\n${indent}"
+    let after = ""
+    let mark = comment_of(d.path)
+    if in_text && mark.1.len() == 0u64 && mark.0.len() > 0u64 && head[indent.len()..].starts_with(mark.0) {
+        // `///` and `//!` go on as they are.
+        let n = indent.len() + mark.0.len()
+        while n < head.len() && (head.byte(n) == '/' || head.byte(n) == '!') { n += 1u64 }
+        add.push(head[indent.len()..n])
+        if n < head.len() && head.byte(n) == ' ' { add.push(" ") }
+    } else if in_text {
+        // Spaces would become a part of a string.
+        if d.cache.tone_at(at.line, at.col - 1u64) == .StringLit { add = "\n" }
+    } else {
+        let n = head.len()
+        while n > 0u64 && is_blank(head.byte(n - 1u64)) { n -= 1u64 }
+        let open = if n > 0u64 { head.byte(n - 1u64) } else { ' ' }
+        if (open == '(' || open == '[' || open == '{') && d.cache.tone_at(at.line, n - 1u64) != .StringLit {
+            let k = 0u64
+            while k < tail.len() && is_blank(tail.byte(k)) { k += 1u64 }
+            if k < tail.len() && closer_of(open) == .Some(tail.byte(k)) { after = "\n${indent}"; count += k }
+            add.push(d.indent)
+        } else if indent.len() == head.len() && head.len() > 0u64 && tail.trim().len() == 0u64 {
+            // A line that holds nothing but indentation gives it to the next one.
+            at = pos(at.line, 0u64)
+            count += head.len()
+        }
+    }
+    if !d.buffer.replace(at.line, at.col, count, "${add}${after}") { return }
+    let to = end_of(at, add)
+    d.buffer.set_carets(was, to)
+    d.edited(to)
+}
+
+/// How long the text of a range is.
+fn Document.count_bytes(d: Document, r: ide_editor.Range) -> u64 {
+    if r.start.line == r.end.line { return r.end.col - r.start.col }
+    let n = d.buffer.line_len(r.start.line) - r.start.col + 1u64 + r.end.col
+    for line in r.start.line + 1u64..r.end.line { n += d.buffer.line_len(line) + 1u64 }
+    n
+}
+
+/// `Tab` without a selection over several lines: up to the next place that is a whole number of levels.
+fn Document.tab(mut d: Document) {
+    if d.indent == "\t" { d.type_plain("\t"); return }
+    let at = if d.selection() is .Some(r) { r.start } else { d.caret }
+    let cell = ide_editor.cell_at(d.buffer.line(at.line), at.col, TAB_SIZE)
+    d.type_plain(d.indent[..d.indent.len() - cell % d.indent.len()].clone())
+}
+
+/// `Backspace`: the selection, an empty pair that was added by itself, or what is before the caret.
+fn Document.backspace(mut d: Document) {
+    let at = d.caret
+    if d.anchor == at && d.at_closer() && at.col > 0u64 {
+        let line = d.buffer.line(at.line)
+        if closer_of(line.byte(at.col - 1u64)) == .Some(line.byte(at.col)) {
+            d.closers.truncate(d.closers.len() - 1u64)
+            let rest = std.mem.take(mut d.closers)
+            if d.buffer.replace(at.line, at.col - 1u64, 2u64, "") {
+                d.buffer.set_carets(at, pos(at.line, at.col - 1u64))
+                d.edited(pos(at.line, at.col - 1u64))
+            }
+            d.closers = move rest
+            return
+        }
+    }
+    let to = d.step_left()
+    d.erase(to)
+}
+
+// Moves by word.
+
+fn word_class(b: u8) -> u8 { if is_blank(b) { 0u8 } else if is_word_byte(b) { 1u8 } else { 2u8 } }
+
+/// The start of the word before the caret.
+fn Document.word_left(d: Document) -> ide_text.Position {
+    let at = d.caret
+    if at.col == 0u64 {
+        if at.line == 0u64 { return at }
+        at = pos(at.line - 1u64, d.buffer.line_len(at.line - 1u64))
+    }
+    let text = d.buffer.line(at.line)
+    let n = at.col
+    while n > 0u64 && is_blank(text.byte(n - 1u64)) { n -= 1u64 }
+    if n > 0u64 {
+        let class = word_class(text.byte(n - 1u64))
+        while n > 0u64 && word_class(text.byte(n - 1u64)) == class { n -= 1u64 }
+    }
+    pos(at.line, n)
+}
+
+/// The end of the word after the caret.
+fn Document.word_right(d: Document) -> ide_text.Position {
+    let at = d.caret
+    if at.col == d.buffer.line_len(at.line) {
+        if at.line + 1u64 >= d.buffer.line_count() { return at }
+        at = pos(at.line + 1u64, 0u64)
+    }
+    let text = d.buffer.line(at.line)
+    let n = at.col
+    while n < text.len() && is_blank(text.byte(n)) { n += 1u64 }
+    if n < text.len() {
+        let class = word_class(text.byte(n))
+        while n < text.len() && word_class(text.byte(n)) == class { n += 1u64 }
+    }
+    pos(at.line, n)
+}
+
+/// Where deleting a word stops. Several spaces go alone, and so does a line break.
+fn Document.word_cut(d: Document, left: bool) -> ide_text.Position {
+    let at = d.caret
+    let text = d.buffer.line(at.line)
+    let n = at.col
+    if left {
+        if n == 0u64 { return d.step_left() }
+        while n > 0u64 && is_blank(text.byte(n - 1u64)) { n -= 1u64 }
+        return if at.col - n > 1u64 { pos(at.line, n) } else { d.word_left() }
+    }
+    if n == text.len() { return d.step_right() }
+    while n < text.len() && is_blank(text.byte(n)) { n += 1u64 }
+    if n - at.col > 1u64 { pos(at.line, n) } else { d.word_right() }
+}
+
+/// `Home`: the first character that is not indentation, and from there the start of the line.
+fn Document.line_home(d: Document) -> ide_text.Position {
+    let n = indent_of(d.buffer.line(d.caret.line)).len()
+    pos(d.caret.line, if d.caret.col == n { 0u64 } else { n })
+}
+
+// Comments.
+
+/// What a comment starts with in this file, and what ends it.
+fn comment_of(path: str) -> (str, str) {
+    let name = file_name(path).lower()
+    if name == "dockerfile" || name == "makefile" || name == ".gitignore" || name == ".env" { return ("#", "") }
+    match language_of(path).lower() {
+        "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "ksh" | "toml" | "yaml" | "yml" | "rb" | "pl" | "r" | "ps1" | "psm1" | "mk" | "cmake" | "conf" | "ini" | "ex" | "exs" | "nix" => ("#", "")
+        "sql" | "lua" | "hs" | "elm" => ("--", "")
+        "html" | "htm" | "xml" | "svg" | "md" | "markdown" | "vue" => ("<!-- ", " -->")
+        "css" => ("/* ", " */")
+        "bat" | "cmd" => ("rem", "")
+        _ => ("//", "")
+    }
+}
+
+/// The part of a line that is a comment mark: where it starts and how long it is, with the space after it.
+fn mark_in(text: str, mark: (str, str)) -> Option<(u64, u64)> {
+    let n = indent_of(text).len()
+    let open = mark.0.trim()
+    if !text[n..].starts_with(open) { return .None }
+    if mark.1.len() > 0u64 && !text.trim().ends_with(mark.1.trim()) { return .None }
+    let len = open.len()
+    if n + len < text.len() && text.byte(n + len) == ' ' { len += 1u64 }
+    .Some((n, len))
+}
+
+/// `Ctrl+/`: turns the selected lines, or the caret's line, into comments, or back when all of them are.
+fn Document.toggle_comment(mut d: Document) {
+    let r = d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }
+    let last = if r.end.line > r.start.line && r.end.col == 0u64 { r.end.line - 1u64 } else { r.end.line }
+    let mark = comment_of(d.path)
+    let start = if mark.1.len() > 0u64 { mark.0.clone() } else { "${mark.0} " }
+    let one = r.start.line == last
+    let all = true
+    let any = false
+    let left: Option<u64> = .None
+    for line in r.start.line..last + 1u64 {
+        let text = d.buffer.line(line)
+        if text.trim().len() == 0u64 && !one { continue }
+        any = true
+        if mark_in(text, mark) is .None { all = false }
+        let n = indent_of(text).len()
+        left = .Some(if left is .Some(l) { std.num.min<u64>(l, n) } else { n })
+    }
+    if !any { return }
+    let col = left ?? 0u64
+    let caret = d.caret
+    let anchor = d.anchor
+    let out = ""
+    let old = 0u64
+    for line in r.start.line..last + 1u64 {
+        let text = d.buffer.line(line)
+        if line > r.start.line { out.push("\n"); old += 1u64 }
+        old += text.len()
+        if text.trim().len() == 0u64 && !one { out.push(text); continue }
+        if all {
+            let (at, len) = mark_in(text, mark) ?? (0u64, 0u64)
+            let end = text.len()
+            if mark.1.len() > 0u64 {
+                while end > at + len && is_blank(text.byte(end - 1u64)) { end -= 1u64 }
+                if end >= at + len + mark.1.trim().len() { end -= mark.1.trim().len() }
+                if end > at + len && text.byte(end - 1u64) == ' ' { end -= 1u64 }
+            }
+            out.push(text[..at])
+            out.push(text[at + len..end])
+            caret = moved_by_cut(caret, line, at, len, end)
+            anchor = moved_by_cut(anchor, line, at, len, end)
+        } else {
+            out.push(text[..col])
+            out.push(start)
+            out.push(text[col..])
+            out.push(mark.1)
+            if caret.line == line && (caret.col > col || (one && caret.col == col)) { caret.col += start.len() }
+            if anchor.line == line && (anchor.col > col || (one && anchor.col == col)) { anchor.col += start.len() }
+        }
+    }
+    if !d.buffer.replace(r.start.line, 0u64, old, out) { return }
+    d.buffer.set_carets(d.caret, caret)
+    d.edited(caret)
+    d.anchor = anchor
+}
+
+/// Where a place in a line goes when `len` bytes at `at` and all from `end` on are cut out.
+fn moved_by_cut(p: ide_text.Position, line: u64, at: u64, len: u64, end: u64) -> ide_text.Position {
+    if p.line != line || p.col <= at { return p }
+    let col = std.num.min<u64>(p.col, end)
+    pos(line, if col < at + len { at } else { col - len })
+}
+
+/// The caret's line with its line break, for copying without a selection.
+fn Document.whole_line(d: Document) -> str { "${d.buffer.line(d.caret.line)}\n" }
+
+/// Takes the caret's line out.
+fn Document.cut_line(mut d: Document) {
+    let line = d.caret.line
+    let len = d.buffer.line_len(line)
+    let was = d.caret
+    let last = line + 1u64 >= d.buffer.line_count()
+    if last && line > 0u64 {
+        let up = d.buffer.line_len(line - 1u64)
+        if !d.buffer.replace(line - 1u64, up, len + 1u64, "") { return }
+        line -= 1u64
+    } else if !d.buffer.replace(line, 0u64, if last { len } else { len + 1u64 }, "") { return }
+    let to = pos(line, std.num.min<u64>(was.col, d.buffer.line_len(line)))
+    // Not in the middle of a character.
+    to.col = ide_editor.column_at_cell(d.buffer.line(line), ide_editor.cell_at(d.buffer.line(line), to.col, TAB_SIZE).to_f64(), TAB_SIZE)
+    d.buffer.set_carets(was, to)
+    d.edited(to)
+}
+
+/// Puts a line that was copied whole above the caret's line.
+fn Document.paste_line(mut d: Document, text: str) {
+    let was = d.caret
+    if !d.buffer.replace(was.line, 0u64, 0u64, text) { return }
+    let to = pos(end_of(pos(was.line, 0u64), text).line, was.col)
+    d.buffer.set_carets(was, to)
+    d.edited(to)
+}

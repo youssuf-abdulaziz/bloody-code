@@ -136,7 +136,7 @@ fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec
                 let _ = r.with_window(ui.app.MAIN) { mut sh => got = sh.clipboard_read() }
                 let .Some(text) = move got else { continue }
                 match pane {
-                    .Editor => s.type_text(if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text })
+                    .Editor => s.paste_text(if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text })
                     .Tree | .Find => {}
                     .Terminal => {
                         if text.len() > 0u64 { feed(mut s, mut term, ui.terminal.PaneInput.Paste(text), mut out) }
