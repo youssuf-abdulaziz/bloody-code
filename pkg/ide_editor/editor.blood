@@ -107,12 +107,9 @@ pub fn caret_rect(vp: Viewport, gutter: f64, line: u64, col: u64, m: Metrics) ->
     Rect { x: caret_x(vp, gutter, col, m), y: row_y(vp, line, m), w: 2.0, h: m.line_height }
 }
 
-/// Nearest byte column for a viewport-local x coordinate inside a line of `line_len` bytes.
-pub fn column_at_x(vp: Viewport, gutter: f64, x: f64, m: Metrics, line_len: u64) -> u64 {
-    let local = x - gutter - m.text_left + vp.scroll_x
-    if local <= 0.0 { return 0 }
-    let col = (local / m.char_width + 0.5).to_u64()
-    std.num.min<u64>(col, line_len)
+/// Byte column whose left edge is nearest to a viewport-local x coordinate on a line reading `text`.
+pub fn column_at_x(vp: Viewport, gutter: f64, x: f64, m: Metrics, text: str, tab_size: u64) -> u64 {
+    column_at_cell(text, (x - gutter - m.text_left + vp.scroll_x) / m.char_width, tab_size)
 }
 
 /// Horizontal selection band `[from_col, to_col)` on one line.

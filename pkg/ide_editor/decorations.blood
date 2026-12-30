@@ -90,6 +90,21 @@ fn cell_from(text: str, at: u64, cell: u64, col: u64, tab_size: u64) -> u64 {
     out + std.text.str_width_range(text, from, end)
 }
 
+/// The reverse of `cell_at`: the byte column whose cell is nearest to `cell`. Never inside a character,
+/// even one built from several code points.
+pub fn column_at_cell(text: str, cell: f64, tab_size: u64) -> u64 {
+    let at = 0u64
+    let left = 0u64
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        let right = cell_from(text, at, left, next, tab_size)
+        if cell < (left + right).to_f64() / 2.0 { return at }
+        at = next
+        left = right
+    }
+    at
+}
+
 const BRACKET_SCAN_LINES: u64 = 5_000u64
 const BRACKET_SCAN_BYTES: u64 = 262_144u64
 

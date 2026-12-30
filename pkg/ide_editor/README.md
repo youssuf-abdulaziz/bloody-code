@@ -9,5 +9,4 @@ The code editor's view layer over `ide_text`.
 - `paint.blood`: `draw_document` paints the visible lines and decorations onto two `ui` groups, with
   no retained node per line or token.
 
-Mouse hit-testing (`column_at_x`) still counts bytes, not cells, so it is off after tabs and
-non-ASCII text. The painted text has no accessibility content yet.
+The painted text has no accessibility content yet.
