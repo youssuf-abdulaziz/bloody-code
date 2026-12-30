@@ -245,6 +245,26 @@ pub fn HighlightCache.ensure(mut c: HighlightCache, b: ide_text.TextBuffer, thro
     c.valid = target + 1u64
 }
 
+/// Lines lexed between two looks at the clock in `HighlightCache.advance`.
+const LEX_CHUNK_LINES: u64 = 1_000u64
+
+/// Syncs, then lexes toward the end of `vp` for about `budget_ns`. Returns true when everything
+/// visible is lexed; otherwise draw the frame as is and call again on the next one.
+///
+/// Jumping far into a cold file has to lex everything above the target, which can take a second for
+/// a million lines. A budget keeps each frame on time, and the text is uncolored until the cache
+/// catches up. At least one chunk is lexed however small the budget, so it always gets there.
+pub fn HighlightCache.advance(mut c: HighlightCache, mut b: ide_text.TextBuffer, vp: Viewport, budget_ns: u64) -> bool {
+    let start = std.perf.now_ns()
+    c.sync(mut b)
+    let (_, end) = visible_range(b.line_count(), vp)
+    while c.valid < end {
+        c.ensure(b, std.num.min<u64>(end, c.valid + LEX_CHUNK_LINES) - 1u64)
+        if std.perf.now_ns() - start >= budget_ns { break }
+    }
+    c.valid >= end
+}
+
 /// Convenience: sync, then ensure everything visible in `vp` is lexed and return the visible range.
 pub fn HighlightCache.visible_lines(mut c: HighlightCache, mut b: ide_text.TextBuffer, vp: Viewport) -> (u64, u64) {
     c.sync(mut b)

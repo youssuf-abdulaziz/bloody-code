@@ -1,0 +1,106 @@
+namespace ide_editor
+
+struct Fixture {
+    b: ide_text.TextBuffer
+    c: HighlightCache
+    vp: Viewport
+    caret: ide_text.Position
+    d: Decorations
+    look: Look
+}
+
+fn fixture(src: str, move d: Decorations) -> Fixture {
+    let b = ide_text.TextBuffer.from_text(src)
+    let c = HighlightCache.new("blood")
+    let vp = Viewport { first_line: 0, rows: 10, scroll_x: 0.0 }
+    let _ = c.advance(mut b, vp, 1_000_000_000)
+    let look = Look { theme: ide_theme.Theme.dark(), metrics: Metrics {}, font: ui.Font.sized(13.0, ui.FACE_MONO), text_width: 600.0 }
+    Fixture { b: move b, c: move c, vp, caret: at(9, 0), d: move d, look: move look }
+}
+
+fn draw_fixture(f: Fixture, mut v: ui.View<u64>) { draw_document(mut v, "doc", f.b, f.c, f.vp, f.caret, f.d, f.look) }
+
+fn painted(f: Fixture) -> ui.Scene<u64> {
+    let w = ui.Scene.open<u64>(64, 700.0, 400.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(f, mut sh, ui.OutlineText {}, draw_fixture)
+    w
+}
+
+/// Every filled rectangle of this color, in paint order.
+fn fills(w: ui.Scene<u64>, rgb: u32) -> Vec<ui.Rect> {
+    let want = ui.Color.from_rgb(rgb, 1.0)
+    let out: Vec<ui.Rect> = []
+    for m in w.slab.v.decl.paints { if m.mark.fill == want { out.push(m.mark.at) } }
+    out
+}
+
+/// Text runs right of the gutter as `x,y:text`, with the color checked by the caller through `rgb`.
+fn runs(w: ui.Scene<u64>, rgb: u32) -> str {
+    let want: [u8; 3] = [((rgb >> 16) & 255u32).to_u8(), ((rgb >> 8) & 255u32).to_u8(), (rgb & 255u32).to_u8()]
+    let out: Vec<str> = []
+    for r in w.slab.v.decl.paint_texts {
+        if r.rgb == want && r.align == 0u8 {
+            let from = r.byte_off.to_u64()
+            let text = std.text.from_utf8_lossy(w.slab.v.decl.bytes.view_of()[from..from + r.byte_len.to_u64()])
+            out.push("${r.x.to_u64()},${r.y.to_u64()}:${text}")
+        }
+    }
+    std.text.join(out, " ")
+}
+
+test "tokens are painted in theme colors at their cell" {
+    let f = fixture("let a = 12\n\tfn // é\n", Decorations {})
+    let w = painted(f)
+    let t = f.look.theme
+    assert runs(w, t.syntax_number) == "72,0:12"
+    assert runs(w, t.syntax_keyword) == "8,0:let 40,20:fn"
+    assert runs(w, t.syntax_comment) == "64,20:// é"
+}
+
+test "decorations cover the right cells and lines" {
+    let f = fixture("f(abc)\n\nxyz abc\n", Decorations {
+        selection: .Some(range(0, 2, 2, 1)),
+        matches: [range(0, 2, 0, 5), range(2, 4, 2, 7)],
+        current_match: .Some(1),
+        brackets: .Pair { open: at(0, 1), close: at(0, 5) },
+        diagnostics: [Diagnostic { range: range(2, 0, 2, 3), severity: .Error }, Diagnostic { range: range(1, 0, 1, 0), severity: .Warning }],
+    })
+    let w = painted(f)
+    let t = f.look.theme
+    assert fills(w, t.editor_find_match) == [ui.Rect.new(24.0, 0.0, 24.0, 20.0)]
+    assert fills(w, t.editor_find_match_current) == [ui.Rect.new(40.0, 40.0, 24.0, 20.0)]
+    // Lines that continue get half a cell for the newline, the empty one included.
+    assert fills(w, t.editor_selection) == [ui.Rect.new(24.0, 0.0, 36.0, 20.0), ui.Rect.new(8.0, 20.0, 4.0, 20.0), ui.Rect.new(8.0, 40.0, 8.0, 20.0)]
+    assert fills(w, t.editor_match_bracket) == [ui.Rect.new(16.0, 0.0, 8.0, 20.0), ui.Rect.new(48.0, 0.0, 8.0, 20.0)]
+    // Three cells of squiggle in two-point steps, and one cell for the empty warning range.
+    let wave = fills(w, t.diagnostic_error)
+    assert wave.len() == 12
+    assert wave[0].x == 8.0 && wave[11].right() == 32.0
+    assert wave[0].y != wave[1].y
+    assert fills(w, t.diagnostic_warning).len() == 4
+}
+
+test "the caret and current line follow the caret, and an unmatched bracket is underlined" {
+    let f = fixture("ab(\nx\n", Decorations { brackets: .Unmatched { at: at(0, 2) } })
+    f.caret = at(1, 1)
+    let w = painted(f)
+    let t = f.look.theme
+    assert fills(w, t.editor_current_line) == [ui.Rect.new(0.0, 20.0, 600.0, 20.0)]
+    assert fills(w, t.text_primary) == [ui.Rect.new(16.0, 20.0, 2.0, 20.0)]
+    assert fills(w, t.editor_unmatched_bracket) == [ui.Rect.new(24.0, 18.0, 8.0, 2.0)]
+}
+
+test "scrolling moves decorations with the text and skips what is off screen" {
+    let f = fixture("0123456789 tail\nsecond 7\n", Decorations { matches: [range(1, 7, 1, 8)], current_match: .None })
+    f.vp = Viewport { first_line: 1, rows: 1, scroll_x: 16.0 }
+    let w = painted(f)
+    let t = f.look.theme
+    assert fills(w, t.editor_find_match) == [ui.Rect.new(48.0, 0.0, 8.0, 20.0)]
+    assert runs(w, t.syntax_number) == "48,0:7"
+    f.vp = Viewport { first_line: 0, rows: 1, scroll_x: 0.0 }
+    f.look.text_width = 90.0
+    let w = painted(f)
+    assert runs(w, t.text_primary) == ""
+}

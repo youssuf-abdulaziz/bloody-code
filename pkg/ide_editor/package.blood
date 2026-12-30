@@ -2,5 +2,10 @@ Package {
     name: "ide_editor"
     version: "0.0.1"
     caps: []
-    deps: [Dep { name: "ide_text" }, Dep { name: "syntax", source: .Blood }]
+    deps: [
+        Dep { name: "ide_text" },
+        Dep { name: "ide_theme" },
+        Dep { name: "syntax", source: .Blood },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+    ]
 }
