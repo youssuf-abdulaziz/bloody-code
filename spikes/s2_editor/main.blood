@@ -103,6 +103,13 @@ fn all_drawn(w: ui.Scene<Msg>, t: ide_theme.Theme) -> bool {
         for m in w.slab.v.decl.paints { if m.mark.fill == want { seen = true } }
         if !seen { return false }
     }
+    for rgb in [t.text_primary, t.syntax_keyword, t.syntax_type, t.syntax_number, t.syntax_comment] {
+        let want: [u8; 3] = [((rgb >> 16) & 255u32).to_u8(), ((rgb >> 8) & 255u32).to_u8(), (rgb & 255u32).to_u8()]
+        let seen = false
+        // Line numbers are right-aligned and would hide missing text of the same color.
+        for r in w.slab.v.decl.paint_texts { if r.rgb == want && r.align == 0u8 { seen = true } }
+        if !seen { return false }
+    }
     true
 }
 
@@ -311,6 +318,7 @@ fn bench(name: str, target_lines: u64, target_bytes: u64, typing_iters: u64, scr
     let settle = 0u64
     for i in 0..scroll_iters {
         doc.vp.first_line = (i * 7919u64 * 101u64 + 12345u64) % lines
+        doc.caret = pos(doc.vp.first_line, 0u64)
         let j0 = std.perf.now_ns()
         let from = j0
         loop {
@@ -324,10 +332,11 @@ fn bench(name: str, target_lines: u64, target_bytes: u64, typing_iters: u64, scr
     }
     jump_times.sort()
     let jump_max = jump_times[jump_times.len() - 1u64]
-    let jump_ok = pct(jump_times, 0.95) <= budget_key_ns
+    // A frozen frame is what this is for, and p95 of a few frames would skip it.
+    let jump_ok = pct(jump_times, 0.95) <= budget_key_ns && jump_max <= 2u64 * budget_key_ns
     if !jump_ok { passed = false }
     let jump_v = if jump_ok { "PASS" } else { "FAIL" }
-    say("SCROLL dataset=${name} frames=${jump_times.len()} p50_ms=${ms2(pct(jump_times, 0.5))} p95_ms=${ms2(pct(jump_times, 0.95))} max_ms=${ms2(jump_max)} longest_until_colored_ms=${ms2(settle)} budget_ms=${ms2(budget_key_ns)} verdict=${jump_v}")
+    say("SCROLL dataset=${name} frames=${jump_times.len()} p50_ms=${ms2(pct(jump_times, 0.5))} p95_ms=${ms2(pct(jump_times, 0.95))} max_ms=${ms2(jump_max)} longest_until_colored_ms=${ms2(settle)} budget_ms=${ms2(budget_key_ns)} max_budget_ms=${ms2(2u64 * budget_key_ns)} verdict=${jump_v}")
 
     let verdict = if passed { "PASS" } else { "FAIL" }
     say("VERDICT dataset=${name} ${verdict}")
