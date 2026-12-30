@@ -338,8 +338,13 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if terminal_input(event, s.cells, s.terminal_size(), lines) is .Some(input) { s.requests.push(.ToTerminal { input }) }
         }
         .ToggleTerminal => {
+            let i = s.active
+            let (first, end) = ide_editor.visible_range(s.docs[i].buffer.line_count(), s.docs[i].vp)
+            let line = s.docs[i].caret.line
             s.terminal_open = !s.terminal_open
             s.relayout()
+            // The panel must not cover the line being typed on.
+            if line >= first && line < end { let n = s.docs[i].buffer.line_count(); s.docs[i].vp.scroll_to_line(line, n) }
             s.focus = if s.terminal_open { .Terminal } else { .Editor }
             cmds.focus(s.focus_id())
         }

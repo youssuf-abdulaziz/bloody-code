@@ -333,3 +333,18 @@ test "a held key is a repeat, which the paste warning ignores" {
     let .Some(input) = terminal_input(e, ui.terminal.CellMetrics.default_mono(), vt.GridSize.new(24, 80), 0) else { assert false; return () }
     assert input is .Key(k) && k.action == vt.KeyAction.Repeat
 }
+
+test "opening the terminal keeps the caret's line in view" {
+    let b = bench(numbered(100))
+    let rows = b.s.docs[0].vp.rows
+    b.click(0.0, (rows - 1).to_f64(), false)
+    toggle(mut b)
+    let (first, end) = ide_editor.visible_range(b.s.docs[0].buffer.line_count(), b.s.docs[0].vp)
+    let line = b.caret().0
+    assert line >= first && line < end
+    // A caret the user had scrolled away from does not pull the view back.
+    toggle(mut b)
+    b.s.docs[0].vp.first_line = 50
+    toggle(mut b)
+    assert b.s.docs[0].vp.first_line == 50
+}

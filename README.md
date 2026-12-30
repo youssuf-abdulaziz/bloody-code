@@ -100,4 +100,4 @@ Timelines assume **4–6 engineers** plus part-time design; they are indicative,
 
 ## Next action
 
-Review and sign off the [Gate 0 report](docs/phase-0/report.md) and the three ADRs, then start Phase 1 with its gating tasks: live event-to-GPU-present keystroke-to-paint and dropped-character tests with decorations on, and live IME, clipboard and resize checks. The decoration benchmark, git/CI bring-up, `ui.terminal` lock and theme tokens are done. Do not start feature-complete or dogfood work until the live performance gates pass; see the [Phase 1 entry checklist](docs/phase-0/report.md#6-phase-1-entry-checklist).
+Review and sign off the [Gate 0 report](docs/phase-0/report.md) and the three ADRs, then finish the last gating task of Phase 1: live IME, clipboard and resize checks on Windows. The live typing test ([passed on Windows](docs/phase-0/evidence/s2_live_typing.txt)), the decoration benchmark, git/CI bring-up, `ui.terminal` lock and theme tokens are done. Do not start feature-complete or dogfood work until the live performance gates pass; see the [Phase 1 entry checklist](docs/phase-0/report.md#6-phase-1-entry-checklist).
