@@ -16,6 +16,8 @@ const MAX_RECENT: u64 = 100
 const NAME_BONUS: i64 = 100_000i64
 /// Between equally good files the ones used before come first, but a file with exactly the typed name still wins.
 const RECENT_BONUS: i64 = 50_000i64
+/// For a word that is in the path as it is typed, such as `src/main`.
+const PATH_BONUS: i64 = 60_000i64
 
 enum PickAct {
     /// Shows the box with this at the start.
@@ -36,7 +38,7 @@ enum PickAct {
 
 @derive(Eq, Show)
 enum PickTarget {
-    File { path: str, keep: bool }
+    File { path: str }
     Run { command: Command }
 }
 
@@ -84,14 +86,19 @@ fn path_score(mut m: fuzzy.Matcher, words: Vec<str>, path: str) -> Option<i64> {
     for w in words {
         let .Some(n) = m.score_only(w, path) else { return .None }
         total += n
+        let word = w.lower()
+        let whole = path.lower()
+        if whole == word && slash > 0u64 { total += NAME_BONUS * 3i64; continue }
+        let named = false
         if m.score_only(w, path[slash..]) is .Some(k) {
             total += std.num.max<i64>(k - n, 0i64)
             let name = path[slash..].lower()
-            let word = w.lower()
-            if name.contains(word) { total += NAME_BONUS }
+            named = name.contains(word)
+            if named { total += NAME_BONUS }
             // The whole name, or all of it before the ending.
             if name == word { total += NAME_BONUS * 2i64 } else if name.starts_with("${word}.") && !name[word.len() + 1u64..].contains(".") { total += NAME_BONUS }
         }
+        if !named && whole.contains(word) { total += PATH_BONUS }
     }
     .Some(total)
 }
@@ -161,18 +168,21 @@ fn App.short_path(s: App, path: str) -> str {
     path.clone()
 }
 
-fn file_row(shown: str, path: str, keep: bool) -> PickRow {
+fn file_row(shown: str, path: str) -> PickRow {
     let name = file_name(shown)
     let folder = if shown.len() > name.len() { shown[..shown.len() - name.len() - 1u64].clone() } else { "" }
-    PickRow { label: name, detail: folder, target: .File { path: path.clone(), keep } }
+    PickRow { label: name, detail: folder, target: .File { path: path.clone() } }
 }
+
+/// A path to compare: outside Linux, capitals make no other file.
+fn same_name(path: str) -> str { if std.os.target() is .Linux { path.clone() } else { path.lower() } }
 
 /// The files that fit, or the ones used last when nothing is typed.
 fn App.found_files(s: App, text: str) -> Vec<PickRow> {
     let out: Vec<PickRow> = []
     let words = pick_words(text.replace("\\", "/"))
     if words.len() == 0u64 {
-        for r in s.recent { if r != s.docs[s.active].path { out.push(file_row(s.short_path(r), r, true)) } }
+        for r in s.recent { if r != s.docs[s.active].path { out.push(file_row(s.short_path(r), r)) } }
         return out
     }
     let seen: Vec<str> = []
@@ -186,17 +196,17 @@ fn App.found_files(s: App, text: str) -> Vec<PickRow> {
         while next < before.len() && before[next].score + RECENT_BONUS >= hit.score {
             let at = before[next].index
             next += 1u64
-            seen.push(used[at].clone())
-            out.push(file_row(used[at], s.recent[at], true))
+            seen.push(same_name(used[at]))
+            out.push(file_row(used[at], s.recent[at]))
         }
         let rel = s.index.files[hit.index]
-        if seen.contains(rel) { continue }
-        out.push(file_row(rel, join_path(s.index.root, if windows { rel.replace("/", "\\") } else { rel.clone() }), false))
+        if seen.contains(same_name(rel)) { continue }
+        out.push(file_row(rel, join_path(s.index.root, if windows { rel.replace("/", "\\") } else { rel.clone() })))
     }
     while next < before.len() {
         let at = before[next].index
         next += 1u64
-        if !seen.contains(used[at]) { out.push(file_row(used[at], s.recent[at], true)) }
+        if !seen.contains(same_name(used[at])) { out.push(file_row(used[at], s.recent[at])) }
     }
     out
 }
@@ -250,14 +260,17 @@ fn App.fill_pick(mut s: App) {
 /// The list of files changed while the box is open.
 fn App.refresh_pick(mut s: App) {
     let .Some(p) = s.pick else { return }
-    if p.field.value.starts_with(">") || p.field.value.starts_with(":") { return }
+    if !is_for_files(p.field.value) { return }
     let chosen: Option<PickTarget> = .None
     // Without a choice of the user the best one is chosen again.
     if p.at > 0u64 && p.at < p.rows.len() { chosen = .Some(p.rows[p.at].target.clone()) }
+    let first = p.first
     s.fill_pick()
-    let .Some(want) = chosen else { return }
+    let rows = s.pick_height()
     let .Some(q) = std.mem.take(mut s.pick) else { return }
-    for i in 0u64..q.rows.len() { if q.rows[i].target == want { q.move_to(i.to_i64(), s.pick_height()); break } }
+    // The list stays where it was scrolled to.
+    q.first = std.num.min<u64>(first, if q.rows.len() > rows { q.rows.len() - rows } else { 0u64 })
+    if chosen is .Some(want) { for i in 0u64..q.rows.len() { if q.rows[i].target == want { q.move_to(i.to_i64(), rows); break } } }
     s.pick = .Some(move q)
 }
 
@@ -275,6 +288,9 @@ fn Pick.move_to(mut p: Pick, to: i64, rows: u64) {
     if p.at >= p.first + rows { p.first = p.at + 1u64 - rows }
 }
 
+/// Whether the box shows files for this text.
+fn is_for_files(text: str) -> bool { !text.starts_with(">") && !text.starts_with(":") }
+
 fn App.open_pick(mut s: App, text: str) {
     s.finish_composing()
     s.end_edit(false)
@@ -284,8 +300,8 @@ fn App.open_pick(mut s: App, text: str) {
     let old = if s.pick is .Some(q) { q.field.value.clone() } else { "" }
     p.field.set(if text.len() > 0u64 && old.starts_with(text) { old } else { text.clone() })
     s.pick = .Some(move p)
-    s.want_list(true)
     s.fill_pick()
+    if is_for_files(text) { s.want_list(true) }
 }
 
 /// Shows a line in the middle unless it is in view already.
@@ -326,9 +342,9 @@ fn App.use_pick(mut s: App, index: u64, enter: bool) {
     let target = p.rows[index].target.clone()
     s.pick = .None
     match target {
-        .File { path, keep } => {
+        .File { path } => {
             s.focus = .Editor
-            s.requests.push(.OpenFromTree { path: path.clone(), keep: keep || enter })
+            s.requests.push(.OpenFromTree { path: path.clone(), keep: enter })
         }
         .Run { command } => {
             let kept: Vec<Command> = [command]
@@ -342,7 +358,7 @@ fn App.use_pick(mut s: App, index: u64, enter: bool) {
 fn App.pick_act(mut s: App, act: PickAct) {
     if act is .Open { text } { s.open_pick(text); s.refocus = true; return }
     if s.pick is .None { return }
-    if act is .Next && s.pick is .Some(q) && (q.field.value.starts_with(">") || q.field.value.starts_with(":")) { s.open_pick(""); s.refocus = true; return }
+    if act is .Next && s.pick is .Some(q) && !is_for_files(q.field.value) { s.open_pick(""); s.refocus = true; return }
     if act is .Close { s.pick = .None; s.refocus = true; return }
     if act is .Enter || act is .Take { .. } {
         let at = if act is .Take { index } { index } else if s.pick is .Some(p) { p.at } else { 0u64 }
@@ -352,14 +368,14 @@ fn App.pick_act(mut s: App, act: PickAct) {
     }
     let .Some(p) = std.mem.take(mut s.pick) else { return }
     let typed = false
+    let before = p.field.value.clone()
     let n = p.rows.len()
     let rows = s.pick_height()
     let page = rows.to_i64()
     match act {
         .Typed { change } => {
-            let old = p.field.value.clone()
             let _ = p.field.apply_change(change)
-            typed = p.field.value != old
+            typed = p.field.value != before
         }
         // The ends lead to each other, but a page stops there.
         .Up => p.move_to(if p.at == 0u64 { n.to_i64() - 1i64 } else { p.at.to_i64() - 1i64 }, rows)
@@ -374,7 +390,10 @@ fn App.pick_act(mut s: App, act: PickAct) {
         _ => {}
     }
     s.pick = .Some(move p)
-    if typed { s.fill_pick() }
+    if typed {
+        s.fill_pick()
+        if !is_for_files(before) && s.pick is .Some(q) && is_for_files(q.field.value) { s.want_list(true) }
+    }
 }
 
 /// What the box says in place of a list.

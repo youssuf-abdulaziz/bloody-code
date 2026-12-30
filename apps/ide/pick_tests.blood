@@ -232,6 +232,12 @@ test "used files come first among equals, are found by their folder, and show on
     b.s.index = Index { root: "/w", files: ["a/main.c", "b/main.c", "main.cpp"] }
     assert row_paths(b.s.found_files("main.c")) == "b/main.c a/main.c /main.cpp "
     assert row_paths(b.s.found_files("todo notes")) == "/notes/todo.md "
+    // What was typed is worth more than a file used before that only has the same letters.
+    b.s.recent = ["/w/std/sys/pal/win/fs.blood", "/w/src/domain/main.cpp"]
+    b.s.index.files = ["src/domain/main.cpp", "src/main.c", "std/sys/fs.blood", "std/sys/pal/win/fs.blood"]
+    for (typed, want) in [("std/sys/fs.blood", "std/sys/fs.blood "), ("std\\sys\\fs", "std/sys/fs.blood "), ("src/main.c", "src/main.c "), ("src/Main", "src/main.c "), ("std sys/fs", "std/sys/fs.blood ")] {
+        assert row_paths(b.s.found_files(typed)).starts_with(want)
+    }
     b.s.tree.root = "C:\\"
     assert b.s.short_path("C:\\proj\\a.txt") == "proj\\a.txt"
 }
@@ -268,4 +274,25 @@ test "a short window shows fewer rows, and always the chosen one" {
     assert b.s.pick is .Some(p) && p.at == 8u64 && p.at < p.first + rows && p.at >= p.first
     let _ = b.s.resize(420.0, 10.0)
     assert b.s.pick_height() == 1u64
+    assert b.s.pick is .Some(p) && p.at == 8u64 && p.first == 8u64
+}
+
+test "a new list keeps the place, and only looking for files asks for one" {
+    let b = bench("text")
+    b.s.tree.root = "/w"
+    let files: Vec<str> = []
+    for i in 0u64..40u64 { files.push("file${i}.txt") }
+    b.s.index = Index { root: "/w", files }
+    b.key(.Char { ch: 'g' }, CTRL)
+    b.refocus()
+    assert !b.s.index.ask
+    b.key(.Backspace, ui.Mods {})
+    assert b.s.index.ask && b.s.index.waiting
+    b.write_name("file")
+    b.s.pick_act(.Wheel { dy: 240.0, precise: true })
+    let first = if b.s.pick is .Some(p) { p.first } else { 0u64 }
+    files = b.s.index.files.clone()
+    files.push("other.txt")
+    assert first > 0u64 && b.s.take_list(Listing { id: b.s.index.id, files })
+    assert b.s.pick is .Some(p) && p.first == first && p.at == 0u64
 }

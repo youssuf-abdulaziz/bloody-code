@@ -59,7 +59,6 @@ fn list_files(ask: ListAsk, latest: std.sync.Atomic<u64>) -> Listing needs { std
     for g in SKIPPED { opts.excludes.push(walk.Glob.parse(g)) }
     let w = walk.Walk.new(move opts)
     let out = Listing { id: ask.id }
-    for r in ask.recent { if !(std.sys.Fs.exists(r) ?? true) { out.gone.push(r.clone()) } }
     let looked = 0u64
     loop {
         let .Some(e) = w.next() else { break }
@@ -70,6 +69,11 @@ fn list_files(ask: ListAsk, latest: std.sync.Atomic<u64>) -> Listing needs { std
         if out.files.len() >= MAX_FILES { out.cut = true; break }
         let rel = e.rel.to_str_lossy()
         out.files.push(if rel.contains("\\") && std.os.target() is .Windows { rel.replace("\\", "/") } else { rel })
+    }
+    // Last, because a drive that does not answer takes long.
+    for r in ask.recent {
+        if latest.load(.Relaxed) != ask.id { break }
+        if !(std.sys.Fs.exists(r) ?? true) { out.gone.push(r.clone()) }
     }
     out
 }
