@@ -23,6 +23,8 @@ enum Msg {
     CloseTab { id: Option<u64> }
     CloseWindow
     Answer { answer: Answer }
+    /// The banner about unsaved text from an app that died was answered.
+    Recover { restore: bool }
     /// The banner about a file that changed on disk was answered.
     Resolve { id: u64, revert: bool }
     ToggleTerminal
@@ -38,6 +40,7 @@ enum Request {
     Paste { pane: Pane }
     ToTerminal { input: ui.terminal.PaneInput }
     Open
+    Recover { restore: bool }
     Resolve { id: u64, revert: bool }
     /// `closing` marks a save that belongs to closing, which stops when that is called off.
     Save { id: u64, how: SaveHow, closing: bool }
@@ -67,6 +70,14 @@ struct App {
     status: str = ""
     /// The document saved last, by id.
     saved: u64 = 0
+    /// This app's folder for copies of unsaved text; empty when there is none.
+    backup_dir: str = ""
+    next_backup: u64 = 0
+    /// Work for the thread that writes the copies.
+    jobs: Vec<Job> = []
+    /// Unsaved text of apps that died, until the user says what to do with it, and the folders it is in.
+    recovered: Vec<Snapshot> = []
+    old_backups: Vec<str> = []
     /// When to look for changed files again.
     next_check: u64 = 0
     requests: Vec<Request> = []
@@ -123,8 +134,8 @@ fn App.focus_id(s: App) -> ui.Id {
     if s.focus == .Terminal && s.terminal_asks { id.child(ANSWER_KEY) } else { id }
 }
 
-/// Space above the editor for the question about a file that changed on disk.
-fn App.banner_height(s: App) -> f32 { if s.docs[s.active].conflict is .Some(_) { BANNER_H } else { 0.0 } }
+/// Space above the editor for a question that can wait.
+fn App.banner_height(s: App) -> f32 { if s.recovered.len() > 0u64 || s.docs[s.active].conflict is .Some(_) { BANNER_H } else { 0.0 } }
 
 /// What the status bar says: a problem, or that the shown file was just saved.
 fn App.status_text(s: App) -> str {
@@ -350,7 +361,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -368,6 +379,7 @@ fn editor_input(mut s: App, msg: Msg) {
         }
         .CloseTab { id } => s.close(.Tab { id: id ?? s.docs[s.active].id })
         .CloseWindow => s.close(.Window)
+        .Recover { restore } => { s.finish_composing(); s.requests.push(.Recover { restore }) }
         .Resolve { id, revert } => { s.finish_composing(); s.requests.push(.Resolve { id, revert }) }
         .EditorKey { key, mods } => editor_key(mut s, key, mods)
         .EditorText { text } => s.type_text(text)

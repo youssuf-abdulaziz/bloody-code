@@ -35,6 +35,12 @@ fn moved(at: u64, from: u64, old_end: u64, new_end: u64) -> u64 {
 fn Document.reload(mut d: Document, text: str) {
     let (format, new) = decode(text)
     d.format = format
+    d.show_text(new)
+    d.buffer.mark_saved()
+}
+
+/// Puts `new` in place of the text as one change.
+fn Document.show_text(mut d: Document, new: str) {
     let old = d.buffer.text()
     if old != new {
         let (head, tail) = shared_ends(old, new)
@@ -55,7 +61,6 @@ fn Document.reload(mut d: Document, text: str) {
         d.stale = true
         d.colored = false
     }
-    d.buffer.mark_saved()
 }
 
 fn whole_char(b: ide_text.TextBuffer, at: ide_text.Position) -> ide_text.Position {

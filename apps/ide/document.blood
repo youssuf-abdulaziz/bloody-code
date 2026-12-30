@@ -57,6 +57,8 @@ struct Document {
     unreadable: bool = false
     /// Undo history taken up by reloads, in bytes.
     reloaded: u64 = 0
+    /// Revision of the text that crash recovery has a copy of.
+    backed_up: Option<u64> = .None
     /// The file was deleted.
     gone: bool = false
     path: str

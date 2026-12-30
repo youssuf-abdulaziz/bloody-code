@@ -212,6 +212,7 @@ fn App.finish_closing(mut s: App, discard: bool) {
 
 fn App.remove_document(mut s: App, id: u64) {
     let i = s.index_of(id) ?? return
+    s.drop_backup(i)
     try { let _ = s.docs.remove(i)? } catch { std.NotFound { .. } => return }
     s.dragging = false
     if s.docs.len() == 0u64 {
@@ -251,6 +252,7 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
             let i = s.index_of(id) ?? return
             if !s.save(i, how) && (closing || s.question is .Some(.Replace { .. })) { s.closing = .None }
         }
+        .Recover { restore } => s.recover(restore)
         .Resolve { id, revert } => s.resolve_conflict(id, revert)
         _ => {}
     }
