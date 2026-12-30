@@ -4,26 +4,15 @@ fn say(text: str) needs { std.sys.Stdio } {
     let _ = std.sys.Stdio.write_out("${text}\n") ?? ()
 }
 
-fn open_document(path: str) -> Document needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    Document.new(path, std.sys.Fs.read_text(path)?)
-}
-
 /// Opens each file named on the command line. One that cannot be read is reported in the status bar.
 fn open_documents(paths: Vec<str>) -> App needs { std.sys.Fs } {
-    let docs: Vec<Document> = []
-    let problem = ""
-    for path in paths {
-        try { docs.push(open_document(path)?) } catch {
-            std.sys.IoError { kind, .. } => { problem = "Could not open ${path}: ${kind}" }
-            std.Malformed { .. } => { problem = "Could not open ${path}: it is not UTF-8 text" }
-        }
-    }
-    let s = App.new(move docs)
-    s.status = problem
+    let s = App.new([])
+    for path in paths { s.open_path(path) }
+    s.active = 0u64
     s
 }
 
-fn run_app(move s: App) -> u8 needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio } {
+fn run_app(move s: App) -> u8 needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let term: Vec<ide_terminal.Session> = []
@@ -34,7 +23,7 @@ fn run_app(move s: App) -> u8 needs { ui.WindowHost, pty.PtySys, std.os.Libc, st
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host } {
+    provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
         let paths: Vec<str> = []
         let measure = false
         let i = 0u64

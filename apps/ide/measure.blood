@@ -61,7 +61,7 @@ fn frame_drawn(mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
 }
 
 fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>, size: Size) -> bool
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
+    needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
 {
     s.docs[0] = Document.new("sample.blood", sample_text(size.lines))
     let line = size.lines / 2u64 / 6u64 * 6u64 + 5u64
@@ -117,7 +117,7 @@ fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Ve
 }
 
 /// Returns 0 when every size is within its limits, 1 when one is not, and 2 without a window.
-fn measure_typing(shot: str) -> u8 needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio } {
+fn measure_typing(shot: str) -> u8 needs { ui.WindowHost, std.sys.Fs, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio } {
     let s = App.new([])
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()

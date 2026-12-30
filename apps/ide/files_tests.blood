@@ -1,0 +1,203 @@
+namespace ide
+
+fn on_disk(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "(unreadable)" }
+
+fn opened(paths: Vec<str>) -> Bench needs { std.sys.Fs } {
+    let s = open_documents(paths)
+    let _ = s.resize(800.0, 600.0)
+    let b = Bench { s: move s, w: ui.Scene.open<Msg>(4096, 800.0, 600.0), sh: ui.FakeShell {} }
+    b.w.prefer(.Instant)
+    b.frame()
+    b.click(0.0, 0.0, false)
+    b
+}
+
+/// Does the saves and file dialogs that keys asked for, as the app loop does.
+fn Bench.serve(mut b: Bench) needs { std.sys.Fs, ui.desktop.Host } {
+    for q in move std.mem.take(mut b.s.requests) { serve_file(mut b.s, q) }
+    b.s.finish_saved_close()
+    b.s.settle()
+    b.frame()
+}
+
+fn Bench.press(mut b: Bench, ch: u32) needs { std.sys.Fs, ui.desktop.Host } {
+    b.key(.Char { ch }, CTRL)
+    b.serve()
+}
+
+test "a saved file keeps its line endings and its byte order mark" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.Fs.write("/crlf.txt", std.bytes.of_str("\u{FEFF}one\r\ntwo\r\nthree\n"))?
+        std.sys.Fs.write("/lf.txt", std.bytes.of_str("one\ntwo"))?
+        let b = opened(["/crlf.txt", "/lf.txt"])
+        b.s.type_text("é")
+        assert b.s.docs[0].buffer.is_modified()
+        b.press('s')
+        assert on_disk("/crlf.txt") == "\u{FEFF}éone\r\ntwo\r\nthree\r\n"
+        assert !b.s.docs[0].buffer.is_modified()
+        assert b.s.status == "Saved crlf.txt"
+        b.s.select_tab(1u64)
+        b.s.type_text("X\n")
+        b.press('s')
+        assert on_disk("/lf.txt") == "X\none\ntwo"
+    }
+}
+
+test "undoing back to the saved text clears the unsaved mark, and saving keeps the history" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        let b = opened(["/a"])
+        b.s.type_text("X")
+        b.press('s')
+        b.key(.Char { ch: 'z' }, CTRL)
+        assert b.text() == "one"
+        assert b.s.docs[0].buffer.is_modified()
+        b.key(.Char { ch: 'y' }, CTRL)
+        assert !b.s.docs[0].buffer.is_modified()
+        // Typing after an undo drops the saved text from the history, even at the same depth.
+        b.key(.Char { ch: 'z' }, CTRL)
+        b.s.type_text("Y")
+        assert b.s.docs[0].buffer.is_modified()
+    }
+}
+
+test "a file another program changed is not replaced until the second save" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        let b = opened(["/a"])
+        b.s.type_text("mine ")
+        std.sys.Fs.write("/a", std.bytes.of_str("someone else's"))?
+        b.press('s')
+        assert on_disk("/a") == "someone else's"
+        assert b.s.docs[0].buffer.is_modified()
+        assert b.s.status.contains("changed by another program")
+        b.press('s')
+        assert on_disk("/a") == "mine one"
+        // A deleted file is made again.
+        std.sys.Fs.remove("/a")?
+        b.press('s')
+        assert on_disk("/a") == "mine one"
+    }
+}
+
+test "a save that fails says why and keeps the changes" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let b = opened(["/missing/new.txt"])
+        b.s.type_text("text")
+        b.press('s')
+        assert b.s.status == "Could not save new.txt: No such file or directory"
+        assert b.s.docs[0].buffer.is_modified()
+        // Closing the window saves nothing here, so it stays open.
+        b.w.input_with(mut b.s, .Move { x: 0.0, y: 0.0 }, no_terminal, on)
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .CloseWindow, mut cmds)
+        update(mut b.s, .Answer { answer: .Save }, mut cmds)
+        b.serve()
+        assert !b.s.quit && !b.s.asking && b.s.closing is .None
+    }
+}
+
+test "a new file asks for its name, and cancelling saves nothing" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let b = opened([])
+        b.s.type_text("fn main() {}")
+        b.press('s')
+        assert b.s.docs[0].buffer.is_modified()
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/new.blood"))
+        b.press('s')
+        assert on_disk("/new.blood") == "fn main() {}"
+        assert b.s.docs[0].name() == "new.blood"
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/copy.txt"))
+        b.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true })
+        b.serve()
+        assert b.s.docs[0].path == "/copy.txt"
+        assert on_disk("/copy.txt") == "fn main() {}"
+    }
+}
+
+test "opening files adds tabs, and an open file is shown instead of opened twice" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("A"))?
+        std.sys.Fs.write("/b", std.bytes.of_str("B"))?
+        let b = opened([])
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/a", "/b", "/a"]))
+        b.press('o')
+        assert (b.s.docs.len(), b.s.active) == (2u64, 0u64)
+        assert b.text() == "A"
+        b.press('n')
+        assert (b.s.docs.len(), b.s.active) == (3u64, 2u64)
+    }
+}
+
+test "closing a tab with changes asks, and each answer does what it says" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("A"))?
+        std.sys.Fs.write("/b", std.bytes.of_str("B"))?
+        let b = opened(["/a", "/b"])
+        b.s.type_text("1")
+        b.press('w')
+        assert b.s.asking
+        // The question holds the keyboard: nothing reaches the text or the shortcuts behind it.
+        b.w.input_with(mut b.s, .Commit { text: "x" }, no_terminal, on)
+        b.press('n')
+        assert b.s.docs.len() == 2u64
+        assert b.text() == "1A"
+        b.key(.Escape, ui.Mods {})
+        assert !b.s.asking && b.s.docs.len() == 2u64
+        b.w.input_with(mut b.s, .Commit { text: "2" }, no_terminal, on)
+        assert b.text() == "12A"
+        // Save is the default answer.
+        b.press('w')
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert on_disk("/a") == "12A"
+        assert b.s.docs.len() == 1u64 && b.text() == "B"
+        // Closing the last tab leaves an empty one.
+        b.s.type_text("lost")
+        b.press('w')
+        b.key(.Tab, SHIFT)
+        b.key(.Enter, ui.Mods {})
+        assert on_disk("/b") == "B"
+        assert b.s.docs.len() == 1u64 && b.s.docs[0].name() == "Untitled"
+    }
+}
+
+test "closing the window saves every changed file first, and stops when a name is not given" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("A"))?
+        let b = opened(["/a"])
+        b.s.type_text("1")
+        b.press('n')
+        b.s.type_text("untitled")
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .CloseWindow, mut cmds)
+        assert b.s.unsaved().len() == 2u64 && !b.s.quit
+        update(mut b.s, .Answer { answer: .Save }, mut cmds)
+        b.serve()
+        assert on_disk("/a") == "1A" && !b.s.quit
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/u.txt"))
+        update(mut b.s, .CloseWindow, mut cmds)
+        update(mut b.s, .Answer { answer: .Save }, mut cmds)
+        b.serve()
+        assert on_disk("/u.txt") == "untitled" && b.s.quit
+    }
+}
+
+test "the button on a tab closes that tab" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let b = opened(["/one.txt", "/two.txt", "/three.txt"])
+        let id = ui.key("window").child("root").child("tabs").index(0u64).child("close")
+        b.w.input_with(mut b.s, .Activate { id }, no_terminal, on)
+        assert b.s.docs.len() == 2u64 && b.s.docs[0].name() == "two.txt"
+    }
+}
+
+test "saving right after a paste includes the pasted text" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let b = opened(["/a"])
+        b.key(.Char { ch: 'v' }, CTRL)
+        b.key(.Char { ch: 's' }, CTRL)
+        assert b.s.requests.len() == 1u64
+        assert b.s.deferred.len() == 1u64
+    }
+}

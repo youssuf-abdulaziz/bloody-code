@@ -37,10 +37,17 @@ fn draw_tabs(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             let on = i == s.active
             let tab = v.style(ui.Style { bg: .Some(color(if on { t.canvas } else { t.surface })), hover_bg: .Some(color(if on { t.canvas } else { t.hover })) })
             let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if on { t.text_primary } else { t.text_muted })) })
-            v.row_ix(i, ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: tab }) { mut v =>
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: tab }) { mut v =>
                 v.on_click(.SelectTab { index: i })
                 v.text("name", s.docs[i].name(), text)
+                let dirty = s.docs[i].buffer.is_modified()
+                let close = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(if dirty { t.dirty_dot } else { t.text_muted })), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), radius: 3.0, pad: ui.Insets.xy(0.0, 3.0) })
+                v.button_box("close", if dirty { "●" } else { "×" }, .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, close, .CloseTab { id: .Some(s.docs[i].id) })
             }
+            v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+                if e.kind is .Down { button, .. } { if button is .Middle { return .Send(.CloseTab { id: .Some(s.docs[i].id) }) } }
+                .Pass
+            })
         }
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
@@ -54,10 +61,59 @@ fn draw_status(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         let at = s.docs[s.active].caret
         let cell = ide_editor.cell_at(s.docs[s.active].buffer.line(at.line), at.col, TAB_SIZE)
         v.text("caret", "Ln ${at.line + 1u64}, Col ${cell + 1u64}", text)
+        let f = s.docs[s.active].format
+        v.text("format", "${if f.bom { "UTF-8 with BOM" } else { "UTF-8" }}   ${if f.crlf { "CRLF" } else { "LF" }}", text)
         v.button_styled("terminal", "Terminal", button, .ToggleTerminal)
         v.text("message", s.status, text)
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+}
+
+const DIALOG_W: f32 = 480.0
+const DIALOG_ROW_H: f32 = 20.0
+/// More files than this scroll.
+const DIALOG_ROWS: u64 = 6
+
+fn save_button_id() -> ui.Id { ui.key("window").child(DIALOG_KEY).child("panel").child("buttons").child("save") }
+
+/// Asks what to do with unsaved changes, in front of everything else.
+fn draw_question(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let ids = s.unsaved()
+    let many = ids.len() > 1u64
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0u32, 0.5)) })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 8.0, pad: ui.Insets.all(20.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45 })
+    let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(color(t.text_primary)) })
+    let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_secondary)) })
+    v.col(DIALOG_KEY, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: std.f32.min(DIALOG_W, std.f32.max(s.width - 32.0, 0.0)) }, h: .Hug, gap: 16.0, style: panel }) { mut v =>
+            v.describe_dialog()
+            v.key(.Escape, ui.Mods {}, .Answer { answer: .Cancel })
+            v.text("title", if many { "Save changes to the following ${ids.len()} files?" } else { "Save changes to the following file?" }, title)
+            v.scroll("files", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min<u64>(ids.len(), DIALOG_ROWS).to_f32() * DIALOG_ROW_H } }) { mut v =>
+                for i in 0u64..ids.len() {
+                    let at = s.index_of(ids[i]) ?? continue
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: DIALOG_ROW_H }, align: .Center, gap: 8.0 }) { mut v =>
+                        let name = s.docs[at].name()
+                        let path = s.docs[at].path
+                        v.text("name", name, title)
+                        // Apart from the name, so a long folder cannot push the name out of sight.
+                        if path.len() > name.len() { v.text("folder", path[..path.len() - name.len()], text) }
+                    }
+                }
+            }
+            v.text("warning", "If you don't save, your changes will be lost.", v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0) }))
+            v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                answer_button(mut v, "cancel", "Cancel", t.text_primary, t.active, t.border_strong, .Cancel)
+                answer_button(mut v, "discard", "Don't Save", t.error, t.active, t.border_strong, .Discard)
+                answer_button(mut v, "save", if many { "Save All" } else { "Save" }, t.text_on_accent, t.accent_bg, t.accent_bg, .Save)
+            }
+        }
+    }
+}
+
+fn answer_button(mut v: ui.View<Msg>, key: str, label: str, ink: u32, bg: u32, border: u32, answer: Answer) {
+    let look = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(ink)), bg: .Some(color(bg)), border_w: 1.0, border: .Some(color(border)), radius: 4.0, pad: ui.Insets.xy(8.0, 6.0) })
+    v.button_box(key, label, .Fixed { pt: 88.0 }, .Fixed { pt: 28.0 }, look, .Answer { answer })
 }
 
 /// The window: tabs, editor, terminal panel and status bar. `terminal` draws the inside of the panel,
@@ -67,37 +123,46 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     let t = ide_theme.Theme.dark()
     // Control on macOS, where Cmd+` switches windows.
     v.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { ui.Mods { cmd: true } }, .ToggleTerminal)
+    let ctrl = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'n' }, ctrl, .NewFile)
+    v.key(.Char { ch: 'o' }, ctrl, .OpenFile)
+    v.key(.Char { ch: 's' }, ctrl, .Save { rename: false })
+    v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .Save { rename: true })
+    v.key(.Char { ch: 'w' }, ctrl, .CloseTab { id: .None })
     let root = v.style(ui.Style { bg: .Some(color(t.canvas)) })
-    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
-        draw_tabs(s, t, mut v)
-        let d = s.docs[s.active]
-        v.col(EDITOR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.editor_height() } }) { mut v =>
-            let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(FONT_PT, ui.FACE_MONO), tab_size: TAB_SIZE, text_width: s.text_width() }
-            ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, d.caret, d.decorations, look)
-        }
-        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
-            // A captured pointer moving is a drag; an uncaptured one is only passing over.
-            if e.kind is .Move && s.dragging { .Send(.EditorDrag { x: e.x, y: e.y }) } else { editor_reply(move e) }
-        })
-        if s.terminal_open {
-            let head = v.style(ui.Style { bg: .Some(color(t.surface)) })
-            let title = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_primary)) })
-            v.col("panel", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_H } }) { mut v =>
-                v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_HEAD_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: head }) { mut v =>
-                    v.text("title", "TERMINAL  ${s.terminal_name}", title)
-                }
-                v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
-                v.stack(TERMINAL_KEY, ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    terminal(mut v)
-                    if s.terminal_asks {
-                        // Above the card, so its keys and clicks reach the terminal.
-                        v.col(ANSWER_KEY, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut _v => }
-                        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { terminal_reply(move e) })
-                    }
-                }
-                v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { terminal_reply(move e) })
+    v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+            draw_tabs(s, t, mut v)
+            let d = s.docs[s.active]
+            v.col(EDITOR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.editor_height() } }) { mut v =>
+                let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(FONT_PT, ui.FACE_MONO), tab_size: TAB_SIZE, text_width: s.text_width() }
+                ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, d.caret, d.decorations, look)
             }
+            v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+                // A captured pointer moving is a drag; an uncaptured one is only passing over.
+                if e.kind is .Move && s.dragging { .Send(.EditorDrag { x: e.x, y: e.y }) } else { editor_reply(move e) }
+            })
+            if s.terminal_open {
+                let head = v.style(ui.Style { bg: .Some(color(t.surface)) })
+                let title = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_primary)) })
+                v.col("panel", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_H } }) { mut v =>
+                    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_HEAD_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: head }) { mut v =>
+                        v.text("title", "TERMINAL  ${s.terminal_name}", title)
+                    }
+                    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+                    v.stack(TERMINAL_KEY, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        terminal(mut v)
+                        if s.terminal_asks {
+                            // Above the card, so its keys and clicks reach the terminal.
+                            v.col(ANSWER_KEY, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut _v => }
+                            v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { terminal_reply(move e) })
+                        }
+                    }
+                    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { terminal_reply(move e) })
+                }
+            }
+            draw_status(s, t, mut v)
         }
-        draw_status(s, t, mut v)
+        if s.asking { draw_question(s, t, mut v) }
     }
 }
