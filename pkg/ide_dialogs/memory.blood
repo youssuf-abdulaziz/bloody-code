@@ -3,14 +3,14 @@ namespace ide_dialogs
 /// Answers for `Dialogs.Memory`, given in order. Without one a dialog is cancelled.
 pub service DialogScript {
     fn answer(paths: Vec<str>)
-    /// How `trash` ends from now on. It only takes note of the path.
+    /// How `trash` ends from now on. Otherwise the file is removed.
     fn trash_fails(why: Option<DialogError>)
     /// What was moved to the trash or shown in the file manager.
     fn handled() -> Vec<str>
 }
 
 /// Dialogs for tests, answered by `DialogScript`.
-pub layer Dialogs.Memory: Dialogs, DialogScript {
+pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     let answers: Shared<Mutex<Vec<Vec<str>>>> = Shared.new_mutex([])
     let failure: Shared<Mutex<Option<DialogError>>> = Shared.new_mutex(.None)
     let done: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
@@ -34,6 +34,7 @@ pub layer Dialogs.Memory: Dialogs, DialogScript {
     fn trash(path: str) fails { DialogError } {
         let why: Option<DialogError> = failure.with_mutex { mut f => f }
         if why is .Some(e) { fail e }
+        try { std.sys.Fs.remove_tree(path)? } catch { std.sys.IoError { .. } => fail .Failed }
         done.with_mutex { mut d => d.push(path.clone()) }
     }
     fn reveal(path: str) fails { DialogError } { done.with_mutex { mut d => d.push(path.clone()) } }

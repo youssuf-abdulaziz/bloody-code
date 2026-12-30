@@ -82,8 +82,7 @@ fn run_terminal(mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs {
         close_terminals(std.mem.take(mut term))
         if s.terminal_open {
             s.terminal_open = false
-            s.focus = .Editor
-            s.refocus = true
+            if s.focus == .Terminal { s.focus = .Editor; s.refocus = true }
             s.relayout()
         }
         changed = true

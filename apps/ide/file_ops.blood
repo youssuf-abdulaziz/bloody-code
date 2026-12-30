@@ -114,10 +114,10 @@ fn is_under(path: str, top: str) -> bool {
 /// `path` after `old` was renamed to `to`.
 fn after_rename(path: str, old: str, to: str) -> str { if is_under(path, old) { "${to}${path[old.len()..]}" } else { path.clone() } }
 
-/// `is_under` for paths that people typed, on systems that ignore capitals.
-fn is_under_any_case(path: str, top: str) -> bool {
+/// `is_under` for paths that people typed, where capitals may not matter.
+fn is_under_typed(path: str, top: str, capitals: bool) -> bool {
     if is_under(path, top) { return true }
-    if std.os.target() is .Linux || path.len() < top.len() { return false }
+    if capitals || path.len() < top.len() { return false }
     // The separator also makes sure that the cut is not inside a character.
     if path.len() > top.len() && path.byte(top.len()) != '/' && path.byte(top.len()) != '\\' { return false }
     path[..top.len()].lower() == top.lower()
@@ -313,7 +313,7 @@ fn App.use_name(mut s: App, id: u64, what: Naming, folder: str, old: str, name: 
     if problem.len() == 0u64 {
         try {
             if std.sys.Fs.exists(path)? && !(what == .Rename && same_but_case(old, path)) { problem = "there is already something with that name" } else {
-                s.keep_deleted(path)
+                s.keep_deleted(path)?
                 match what {
                     .File => std.sys.Fs.close(std.sys.Fs.open(path, .CreateNew)?)?
                     .Folder => std.sys.Fs.create_dir_mode(path, 511u32)?
@@ -342,10 +342,14 @@ fn App.use_name(mut s: App, id: u64, what: Naming, folder: str, old: str, name: 
     if what == .File && here { s.open_from_tree(path, true) }
 }
 
-/// A tab whose file was deleted holds the only copy of its text. A new file under that name must not replace it.
-fn App.keep_deleted(mut s: App, path: str) needs { std.sys.Fs } {
-    for i in 0u64..s.docs.len() {
-        if s.docs[i].gone && (std.sys.Fs.resolve(s.docs[i].path) ?? s.docs[i].path.clone()) == path { s.docs[i].buffer.mark_unsaved() }
+/// A tab whose file was deleted holds the only copy of its text. Another file under that name, or in a folder
+/// under it, must not replace the text without asking. The tab may not know yet that its file is gone.
+fn App.keep_deleted(mut s: App, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Only the capitals of a name change.
+    if std.sys.Fs.exists(path)? { return }
+    for (id, _) in s.documents_under(path) {
+        let i = s.index_of(id) ?? continue
+        if s.docs[i].stamp is .Some(_) { s.docs[i].buffer.mark_unsaved() }
     }
 }
 
@@ -354,12 +358,13 @@ fn is_link(path: str) -> bool needs { std.sys.Fs } { try { let _ = std.sys.Fs.re
 /// The open documents at `top` or inside it: each one's id and the rest of its path.
 fn App.documents_under(s: App, top: str) -> Vec<(u64, str)> needs { std.sys.Fs } {
     let out: Vec<(u64, str)> = []
+    let capitals = std.os.target() is .Linux
     let real_top = if is_link(top) { top.clone() } else { std.sys.Fs.resolve(top) ?? top.clone() }
     for d in s.docs {
         if d.path.len() == 0u64 { continue }
-        if is_under_any_case(d.path, top) { out.push((d.id, d.path[top.len()..].clone())); continue }
+        if is_under_typed(d.path, top, capitals) { out.push((d.id, d.path[top.len()..].clone())); continue }
         let real = std.sys.Fs.resolve(d.path) ?? d.path.clone()
-        if is_under_any_case(real, real_top) { out.push((d.id, real[real_top.len()..].clone())) }
+        if is_under_typed(real, real_top, capitals) { out.push((d.id, real[real_top.len()..].clone())) }
     }
     out
 }
@@ -398,6 +403,8 @@ fn trash_name() -> str { if std.os.target() is .Windows { "Recycle Bin" } else {
 fn App.delete_path(mut s: App, path: str) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     let name = file_name(path)
     let open = s.documents_under(path)
+    // One may have disappeared while the question was on screen, so its tab has the only copy.
+    for (id, _) in open { let _ = s.check_document(s.index_of(id) ?? continue) }
     s.refocus = true
     try { ide_dialogs.Dialogs.trash(path)? } catch {
         ide_dialogs.DialogError.Unsupported => { s.status = "Deleting files is not supported on this system yet"; return }

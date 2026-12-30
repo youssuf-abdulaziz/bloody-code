@@ -128,7 +128,7 @@ fn edit_name(move change: ui.FieldChange) -> Msg { .EditName { change: move chan
 fn draw_name_field(s: App, r: TreeRow, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let .Some(e) = s.tree.edit else { return }
     let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
-    let look = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(if e.failed { t.error } else { t.accent_fg })), radius: 2.0, pad: ui.Insets.xy(3.0, 1.0) })
+    let look = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(if e.failed { t.error } else { t.border_strong })), radius: 2.0, pad: ui.Insets.xy(3.0, 1.0) })
     v.row("edit", ui.Box { w: .Fill, h: .Fixed { pt: TREE_ROW_H }, align: .Center, pad: ui.Insets { left: 6.0 + 12.0 * r.depth.to_f32(), top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
         v.text_box("arrow", if r.folder { "▸" } else { "" }, .Fixed { pt: 13.0 }, .Hug, text)
         v.text_field(NAME_KEY, "Name", e.field, ui.FieldSpec { h: .Fixed { pt: 20.0 }, style: look }, edit_name)

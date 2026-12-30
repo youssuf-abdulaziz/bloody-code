@@ -268,6 +268,8 @@ fn Tree.add_rows(t: Tree, path: str, depth: u64, mut out: Vec<TreeRow>) {
 fn Tree.is_open(t: Tree, path: str) -> bool { if t.places.lookup(path) is .Some(i) { t.folders[i].open } else { false } }
 
 fn Tree.row_of(t: Tree, path: str) -> Option<u64> {
+    // Nothing. The row of a new name has no path either.
+    if path.len() == 0u64 { return .None }
     for i in 0u64..t.rows.len() { if t.rows[i].path == path { return .Some(i) } }
     .None
 }
