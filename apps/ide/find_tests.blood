@@ -1,0 +1,232 @@
+namespace ide
+
+fn finding(text: str, term: str) -> Bench {
+    let b = bench(text)
+    b.key(.Char { ch: 'f' }, CTRL)
+    b.refocus()
+    b.write_name(term)
+    b
+}
+
+/// The selection as "line:col-line:col", and the count in the find bar.
+fn Bench.at_match(b: Bench) -> str {
+    let d = b.s.docs[b.s.active]
+    "${d.anchor.line}:${d.anchor.col}-${d.caret.line}:${d.caret.col} ${b.s.find_count()}"
+}
+
+fn Bench.find(mut b: Bench, move act: FindAct) {
+    b.s.find_act(act)
+    b.s.settle()
+    b.refocus()
+}
+
+fn Bench.click_id(mut b: Bench, id: ui.Id) {
+    let r = b.w.rect_of(id) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert r.w > 0.0
+    b.w.input_with(mut b.s, .Move { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, no_terminal, on)
+    b.w.input_with(mut b.s, .Down { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, no_terminal, on)
+    b.w.input_with(mut b.s, .Up { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, no_terminal, on)
+    b.refocus()
+}
+
+fn find_part(row: str, key: str) -> ui.Id { ui.key("window").child(FIND_KEY).child("panel").child(row).child(key) }
+
+test "typing a term goes to the first match, and Enter to the others" {
+    let b = finding("one two\nTwo\nx two", "two")
+    assert b.at_match() == "0:4-0:7 1 of 3" && b.text() == "one two\nTwo\nx two"
+    assert b.s.docs[0].decorations.current_match == .Some(0u64) && b.s.docs[0].decorations.selection is .None
+    b.key(.Enter, ui.Mods {})
+    assert b.at_match() == "1:0-1:3 2 of 3"
+    b.key(.Enter, ui.Mods {})
+    b.key(.Enter, ui.Mods {})
+    assert b.at_match() == "0:4-0:7 1 of 3"
+    b.key(.Enter, SHIFT)
+    assert b.at_match() == "2:2-2:5 3 of 3"
+    b.refocus()
+    b.write_name("x")
+    assert b.at_match() == "2:2-2:5 No results"
+    b.key(.Backspace, ui.Mods {})
+    assert b.at_match() == "2:2-2:5 3 of 3"
+    // Escape goes back to the editor, with the match selected.
+    b.key(.Escape, ui.Mods {})
+    b.refocus()
+    assert !b.s.find.open && b.s.focus == .Editor && b.s.docs[0].decorations.matches.len() == 0u64
+    assert b.s.docs[0].decorations.selection is .Some(_)
+    b.w.input_with(mut b.s, .Commit { text: "2" }, no_terminal, on)
+    assert b.text() == "one two\nTwo\nx 2"
+}
+
+test "the options change what is found, and a bad expression says so" {
+    let b = finding("Foo foobar foo\nf.o", "foo")
+    b.find(.MatchCase)
+    assert b.at_match() == "0:4-0:7 1 of 2"
+    b.click_id(find_part("find", "word"))
+    assert b.at_match() == "0:11-0:14 1 of 1" && b.s.focus == .Find
+    b.find(.WholeWord)
+    b.find(.MatchCase)
+    b.find(.Regex)
+    b.s.find.term.set("f.o")
+    b.s.settle()
+    assert b.s.docs[0].decorations.matches.len() == 4u64
+    let caret = b.caret()
+    b.frame()
+    b.write_name("(")
+    b.refocus()
+    assert b.s.find.error.starts_with("Invalid regular expression")
+    assert b.s.find_count() == ""
+    assert b.caret() == caret
+    assert b.s.docs[0].decorations.matches.len() == 0u64
+    b.key(.Backspace, ui.Mods {})
+    assert b.s.find.error == "" && b.s.docs[0].decorations.matches.len() == 4u64
+    // Alt with a letter does the same as the button.
+    b.key(.Char { ch: 'r' }, find_toggle_mods())
+    b.refocus()
+    assert !b.s.find.regex && b.s.docs[0].decorations.matches.len() == 1u64
+}
+
+test "the find bar starts with the selection" {
+    let b = bench("a.b axb\na.b")
+    b.s.find.regex = true
+    b.s.docs[0].caret = pos(0, 3)
+    b.key(.Char { ch: 'f' }, CTRL)
+    b.refocus()
+    assert b.s.find.term.value == "a\\.b" && b.at_match() == "0:0-0:3 1 of 2"
+    // Typing replaces what is there.
+    b.write_name("x")
+    assert b.s.find.term.value == "x"
+    b.find(.Close)
+    // Several lines are not a search term.
+    b.key(.Char { ch: 'a' }, CTRL)
+    b.key(.Char { ch: 'f' }, CTRL)
+    b.refocus()
+    assert b.s.find.term.value == "x"
+}
+
+test "editing with the find bar open updates the matches and leaves the caret" {
+    let b = finding("aa\naa\naa", "aa")
+    b.click(2.0, 1.0, false)
+    assert b.s.focus == .Editor && b.s.find.open && b.s.find_count() == "? of 3"
+    b.w.input_with(mut b.s, .Commit { text: "aa" }, no_terminal, on)
+    assert b.caret() == (1u64, 4u64) && b.s.find_count() == "? of 4"
+    // F3 works from the editor and stays there.
+    b.key(.F { n: 3u8 }, ui.Mods {})
+    b.refocus()
+    assert b.at_match() == "2:0-2:2 4 of 4" && b.s.focus == .Editor
+    b.key(.F { n: 3u8 }, SHIFT)
+    assert b.at_match() == "1:2-1:4 3 of 4"
+    b.key(.Char { ch: 'n' }, CTRL)
+    assert b.s.active == 1u64 && b.s.find_count() == "No results" && b.s.docs[0].decorations.matches.len() == 0u64
+    b.s.select_tab(0u64)
+    b.s.settle()
+    assert b.s.docs[0].decorations.matches.len() == 4u64
+}
+
+test "replacing one at a time, and all at once as one change" {
+    let b = finding("k=1\nk=22\nk=333", "k=")
+    b.key(.Char { ch: 'h' }, CTRL)
+    b.find(.Regex)
+    b.s.find.term.set("k=(\\d+)")
+    b.key(.Tab, ui.Mods {})
+    b.refocus()
+    assert b.s.find.in_with
+    b.key(.Tab, SHIFT)
+    b.refocus()
+    assert !b.s.find.in_with
+    b.key(.Tab, ui.Mods {})
+    b.refocus()
+    b.write_name("$1!")
+    b.key(.Enter, ui.Mods {})
+    b.refocus()
+    // The first Enter only selects, because the new term has not been typed.
+    assert b.text().starts_with("k=1\n") && b.at_match() == "0:0-0:3 1 of 3"
+    b.key(.Enter, ui.Mods {})
+    b.refocus()
+    assert b.text() == "1!\nk=22\nk=333" && b.at_match() == "1:0-1:4 1 of 2"
+    b.click_id(find_part("replace", "all"))
+    assert b.text() == "1!\n22!\n333!" && b.s.find.note == "Replaced 2 occurrences" && b.s.docs[0].reloaded == 0u64
+    b.find(.Close)
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == "1!\nk=22\nk=333"
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == "k=1\nk=22\nk=333"
+}
+
+test "empty matches do not hold the search in place" {
+    let b = finding("a\nb\n", "")
+    b.s.find.regex = true
+    b.write_name("^")
+    b.s.find.with.set("- ")
+    b.find(.Next)
+    let first = b.at_match()
+    b.find(.Next)
+    assert first != b.at_match()
+    b.find(.ReplaceAll)
+    assert b.text() == "- a\n- b\n- "
+    b.s.docs[0].move_to(pos(0, 0), false)
+    b.s.settle()
+    for _ in 0u64..3u64 { b.find(.Replace) }
+    assert b.text() == "- - a\n- - b\n- - "
+}
+
+test "up and down bring back earlier terms" {
+    let b = finding("one two three", "one")
+    for term in ["two", "three"] {
+        b.key(.Enter, ui.Mods {})
+        b.s.find.term.select_all()
+        b.refocus()
+        b.write_name(term)
+    }
+    b.key(.Up, ui.Mods {})
+    assert b.s.find.term.value == "two" && b.at_match() == "0:4-0:7 1 of 1"
+    b.key(.Up, ui.Mods {})
+    b.key(.Up, ui.Mods {})
+    assert b.s.find.term.value == "one"
+    b.key(.Down, ui.Mods {})
+    b.key(.Down, ui.Mods {})
+    b.key(.Down, ui.Mods {})
+    assert b.s.find.term.value == "three"
+    b.key(.Enter, ui.Mods {})
+    b.key(.Up, ui.Mods {})
+    assert b.s.find.term.value == "two"
+    b.key(.Down, ui.Mods {})
+    assert b.s.find.term.value == "three"
+}
+
+test "a match out of sight comes to the middle, not behind the find bar" {
+    let text = ""
+    for i in 0u64..500u64 { text.push(if i == 300u64 || i == 305u64 { "needle\n" } else { "line\n" }) }
+    let b = finding(text, "needle")
+    let vp = b.s.docs[0].vp
+    assert vp.first_line > 280u64 && vp.first_line + 5u64 < 300u64
+    b.s.docs[0].vp.first_line = 300u64
+    b.find(.Previous)
+    b.find(.Previous)
+    assert b.at_match() == "300:0-300:6 1 of 2" && b.s.docs[0].vp.first_line < 295u64
+}
+
+test "clicks beside the find bar reach the editor, clicks on it do not" {
+    let b = finding("aaa\nbbb\nccc\nddd\neee\nfff\nggg", "zz")
+    b.click(1.0, 0.0, false)
+    assert b.s.focus == .Editor && b.caret() == (0u64, 1u64)
+    let r = b.w.rect_of(ui.key("window").child(FIND_KEY).child("panel")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    b.w.input_with(mut b.s, .Move { x: r.x + 3.0, y: r.y + r.h - 2.0 }, no_terminal, on)
+    b.w.input_with(mut b.s, .Down { x: r.x + 3.0, y: r.y + r.h - 2.0 }, no_terminal, on)
+    b.w.input_with(mut b.s, .Up { x: r.x + 3.0, y: r.y + r.h - 2.0 }, no_terminal, on)
+    b.frame()
+    assert b.caret() == (0u64, 1u64) && b.w.focused() == b.s.focus_id()
+    b.click(1.0, 5.0, false)
+    assert b.caret() == (5u64, 1u64)
+}
+
+test "a long search goes on over several frames" {
+    let text = ""
+    for _ in 0u64..60000u64 { text.push("some words on a line\n") }
+    text.push("needle")
+    let b = bench(text)
+    b.s.find.open = true
+    b.s.find.term.set("NEEDLE")
+    b.s.jump_here()
+    let turns = 0u64
+    while b.s.find_due() { b.s.settle(); turns += 1u64 }
+    assert turns > 1u64 && b.at_match() == "60000:0-60000:6 1 of 1"
+}

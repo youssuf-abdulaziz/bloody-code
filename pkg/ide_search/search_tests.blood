@@ -30,6 +30,10 @@ test "regular expressions work line by line unless they name a line break" {
     assert (try found(q("^(a|aa)+\\1$"), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab")) is .Err(_)
 }
 
+test "escaped text is found as it is" {
+    assert escape("a_b (c) é $1.") == "a_b \\(c\\) é \\$1\\."
+}
+
 test "replacing uses groups, and keeps the rest" {
     let b = ide_text.TextBuffer.from_text("x = 1\ny = 22\nz")
     let q = Query { text: "(\\w) = (\\d+)", regex: true }
@@ -59,4 +63,15 @@ test "a search in steps finds the same" {
         assert steps > 10u64 && out.len() == (if t == "one" { 40000u64 } else { 19999u64 })
         assert out[out.len() - 1u64].end.line >= 19999u64
     }
+}
+
+test "one long line is searched in steps too" {
+    let text = ""
+    for _ in 0u64..100000u64 { text.push("ab ") }
+    let b = ide_text.TextBuffer.from_text(text)
+    let s = Search.new(Query { text: "b" })?
+    let out: Vec<Found> = []
+    let steps = 0u64
+    while !s.done { s.step(b, mut out)?; steps += 1u64 }
+    assert steps > 100u64 && out.len() == 100000u64 && out[99999u64].start.col == 299998u64
 }

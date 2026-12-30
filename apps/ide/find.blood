@@ -1,0 +1,442 @@
+namespace ide
+
+// Find and replace in the shown file.
+
+/// Searching time per frame. Together with `LEX_BUDGET_NS` it stays well below a frame.
+const FIND_BUDGET_NS: u64 = 4_000_000u64
+/// A search stops here, so that one letter in a huge file does not fill the memory.
+const MAX_MATCHES: u64 = 500_000u64
+const MAX_TERMS: u64 = 10
+/// A longer selection is not something to search for.
+const MAX_SEED: u64 = 1000
+
+const FIND_KEY: str = "find"
+const FIND_W: f32 = 440.0
+const FIND_TOP: f32 = 8.0
+const FIND_RIGHT: f32 = 16.0
+const FIND_ROW_H: f32 = 28.0
+const FIND_GAP: f32 = 4.0
+const FIND_PAD: f32 = 6.0
+
+enum FindAct {
+    Open { replace: bool }
+    Close
+    /// The search term was typed in, or its caret moved.
+    Term { change: ui.FieldChange }
+    /// The same for the replacement.
+    With { change: ui.FieldChange }
+    Next
+    Previous
+    /// Up and down in the term go through earlier terms.
+    Older
+    Newer
+    MatchCase
+    WholeWord
+    Regex
+    ShowReplace
+    /// Tab goes from the term straight to the replacement, and Shift+Tab back.
+    Switch { with: bool }
+    Replace
+    ReplaceAll
+}
+
+/// Which match to go to once the search has got that far.
+@derive(Copy, Eq)
+enum Jump {
+    /// The first one that starts at `from` or later. `past` leaves out one that starts exactly there.
+    Forward { from: ide_text.Position, past: bool }
+    /// The last one that starts before `from`.
+    Back { from: ide_text.Position }
+}
+
+struct Find {
+    open: bool = false
+    replace: bool = false
+    /// The replacement has the keyboard, not the search term.
+    in_with: bool = false
+    term: ui.TextField = ui.TextField {}
+    with: ui.TextField = ui.TextField {}
+    match_case: bool = false
+    whole_word: bool = false
+    regex: bool = false
+    /// Earlier search terms, the last one first, and which of them is shown. 0 is what was typed.
+    terms: Vec<str> = []
+    recalled: u64 = 0
+    typed: str = ""
+    /// What the matches in the document belong to.
+    doc: u64 = 0
+    revision: u64 = 0
+    query: ide_search.Query = ide_search.Query {}
+    search: Option<ide_search.Search> = .None
+    jump: Option<Jump> = .None
+    /// What is wrong with the search term, or what was replaced.
+    error: str = ""
+    note: str = ""
+}
+
+fn Find.wanted(f: Find) -> ide_search.Query { ide_search.Query { text: f.term.value.clone(), match_case: f.match_case, whole_word: f.whole_word, regex: f.regex } }
+
+/// Whether the matches are not, or not all, those of the text as it is now.
+fn App.find_due(s: App) -> bool {
+    if !s.find.open { return false }
+    let d = s.docs[s.active]
+    s.find.search is .Some(_) || s.find.doc != d.id || s.find.revision != d.buffer.revision() || s.find.query != s.find.wanted()
+}
+
+fn App.forget_matches(mut s: App) {
+    if s.index_of(s.find.doc) is .Some(i) {
+        s.docs[i].decorations.matches = []
+        s.docs[i].decorations.current_match = .None
+    }
+    s.find.search = .None
+}
+
+/// Searches for as long as a frame allows, starting over when the text or the search term changed.
+fn App.find_work(mut s: App) {
+    if !s.find_due() { return }
+    let i = s.active
+    let query = s.find.wanted()
+    if s.find.doc != s.docs[i].id || s.find.revision != s.docs[i].buffer.revision() || s.find.query != query {
+        s.forget_matches()
+        s.find.doc = s.docs[i].id
+        s.find.revision = s.docs[i].buffer.revision()
+        s.find.error = ""
+        s.find.query = move query
+        if s.find.query.text.len() == 0u64 { s.find.jump = .None; return }
+        try { s.find.search = .Some(ide_search.Search.new(s.find.query)?) } catch { ide_search.SearchError { why } => { s.find.error = "Invalid regular expression: ${why}"; s.find.jump = .None } }
+    }
+    let .Some(search) = std.mem.take(mut s.find.search) else { return }
+    let found: Vec<ide_search.Found> = []
+    let start = now()
+    let had = s.docs[i].decorations.matches.len()
+    let full = false
+    while !search.done && !full && now() - start < FIND_BUDGET_NS {
+        try { search.step(s.docs[i].buffer, mut found)? } catch { ide_search.SearchError { why } => { s.find.error = "The search stopped: ${why}"; search.done = true } }
+        full = had + found.len() >= MAX_MATCHES
+    }
+    for m in found { s.docs[i].decorations.matches.push(ide_editor.Range { start: m.start, end: m.end }) }
+    let done = search.done || full
+    if !done { s.find.search = .Some(move search) }
+    s.do_jump(done)
+}
+
+/// Goes to the match `jump` asks for, if the search has found it. After the last one comes the first.
+fn App.do_jump(mut s: App, done: bool) {
+    let .Some(jump) = s.find.jump else { return }
+    let i = s.active
+    let n = s.docs[i].decorations.matches.len()
+    if n == 0u64 { if done { s.find.jump = .None }; return }
+    let from = match jump { .Forward { from, .. } => from, .Back { from } => from }
+    let past = jump is .Forward { past: true, .. }
+    // The first match that starts at `from` or later, or after it.
+    let lo = 0u64
+    let hi = n
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        let at = s.docs[i].decorations.matches[mid].start
+        if before(at, from) || (past && at == from) { lo = mid + 1u64 } else { hi = mid }
+    }
+    // Found so far is not enough to tell.
+    if !done && (lo == n || (lo == 0u64 && jump is .Back { .. })) { return }
+    s.find.jump = .None
+    s.show_match(if jump is .Back { .. } { (lo + n - 1u64) % n } else { lo % n })
+}
+
+/// Selects a match and brings it into view, in the middle when it was out of sight or behind the find bar.
+fn App.show_match(mut s: App, at: u64) {
+    let i = s.active
+    let m = s.docs[i].decorations.matches[at]
+    let vp = s.docs[i].vp
+    let covered = ((FIND_TOP + s.find_height()) / s.metrics.line_height.to_f32()).to_u64() + 1u64
+    if m.start.line < vp.first_line + covered || m.start.line >= vp.first_line + vp.rows {
+        let half = vp.rows / 2u64
+        let top = ide_editor.max_first_line(s.docs[i].buffer.line_count(), vp.rows)
+        s.docs[i].vp.first_line = std.num.min<u64>(if m.start.line > half { m.start.line - half } else { 0u64 }, top)
+    }
+    s.docs[i].caret = m.start
+    s.reveal_caret()
+    s.docs[i].caret = m.end
+    s.docs[i].anchor = m.start
+    s.docs[i].goal_cell = .None
+    s.docs[i].stale = true
+    s.reveal_caret()
+}
+
+/// Marks the match that is selected.
+fn Document.mark_match(mut d: Document) {
+    d.decorations.current_match = .None
+    let r = d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }
+    let i = d.decorations.first_match_from(r.start.line)
+    while i < d.decorations.matches.len() && !before(r.start, d.decorations.matches[i].start) {
+        if d.decorations.matches[i] == r { d.decorations.current_match = .Some(i); return }
+        i += 1u64
+    }
+}
+
+/// How many matches there are and which one is selected.
+fn App.find_count(s: App) -> str {
+    let f = s.find
+    if f.term.value.len() == 0u64 || f.error.len() > 0u64 { return "" }
+    let d = s.docs[s.active].decorations
+    let n = d.matches.len()
+    if f.search is .Some(_) { return "${n}…" }
+    if n == 0u64 { return "No results" }
+    let of = if n >= MAX_MATCHES { "${n}+" } else { "${n}" }
+    if d.current_match is .Some(i) { "${i + 1u64} of ${of}" } else { "? of ${of}" }
+}
+
+fn App.find_message(s: App) -> str { if s.find.error.len() > 0u64 { s.find.error.clone() } else { s.find.note.clone() } }
+
+fn App.find_height(s: App) -> f32 {
+    let h = FIND_ROW_H + 2.0 * FIND_PAD
+    if s.find.replace { h += FIND_ROW_H + FIND_GAP }
+    if s.find_message().len() > 0u64 { h += 18.0 + FIND_GAP }
+    h
+}
+
+/// The text field of the find bar that takes the keyboard.
+fn find_field_id(with: bool) -> ui.Id {
+    let panel = ui.key("window").child(FIND_KEY).child("panel")
+    if with { panel.child("replace").child("with") } else { panel.child("find").child("term") }
+}
+
+/// Keeps the search term for later.
+fn Find.remember(mut f: Find) {
+    f.recalled = 0u64
+    let term = f.term.value.clone()
+    if term.len() == 0u64 { return }
+    let kept: Vec<str> = [term.clone()]
+    for t in f.terms { if t != term && kept.len() < MAX_TERMS { kept.push(t.clone()) } }
+    f.terms = move kept
+}
+
+fn Find.recall(mut f: Find, older: bool) {
+    // The term shown now can be the one kept last.
+    let most = f.terms.len()
+    if older {
+        if f.recalled == 0u64 { f.typed = f.term.value.clone() }
+        let next = f.recalled + 1u64
+        if next == 1u64 && most > 0u64 && f.terms[0u64] == f.typed { next = 2u64 }
+        if next > most { return }
+        f.recalled = next
+    } else {
+        if f.recalled == 0u64 { return }
+        f.recalled -= 1u64
+        if f.recalled == 1u64 && f.terms[0u64] == f.typed { f.recalled = 0u64 }
+    }
+    let text = if f.recalled == 0u64 { f.typed.clone() } else { f.terms[f.recalled - 1u64].clone() }
+    f.term.set(text)
+}
+
+/// Shows the first match from the selection on, after the search changed.
+fn App.jump_here(mut s: App) {
+    let d = s.docs[s.active]
+    let from = if d.selection() is .Some(r) { r.start } else { d.caret }
+    s.find.jump = .Some(.Forward { from, past: false })
+}
+
+fn App.step_match(mut s: App, back: bool) {
+    s.find.remember()
+    let d = s.docs[s.active]
+    let r = d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }
+    // An empty match at the caret would be found again and again.
+    let on_empty = r.start == r.end && d.decorations.current_match is .Some(_)
+    s.find.jump = .Some(if back { .Back { from: r.start } } else { .Forward { from: r.end, past: on_empty } })
+    s.do_jump(s.find.search is .None)
+}
+
+fn App.open_find(mut s: App, replace: bool) {
+    s.end_edit(false)
+    let d = s.docs[s.active]
+    if d.selection() is .Some(r) {
+        if r.start.line == r.end.line && r.end.col - r.start.col <= MAX_SEED {
+            let text = d.selected_text()
+            // With nothing but the match of a regular expression selected, the expression stays.
+            if !(s.find.open && d.decorations.current_match is .Some(_)) { s.find.term.set(if s.find.regex { ide_search.escape(text) } else { text }) }
+        }
+    }
+    s.find.recalled = 0u64
+    s.find.note = ""
+    s.find.open = true
+    if replace { s.find.replace = true }
+    s.find.in_with = false
+    s.find.term.select_all()
+    s.focus = .Find
+}
+
+fn App.close_find(mut s: App) {
+    if !s.find.open { return }
+    s.find.remember()
+    s.forget_matches()
+    s.find.doc = 0u64
+    s.find.open = false
+    s.find.jump = .None
+    s.find.note = ""
+    s.find.error = ""
+    if s.focus == .Find { s.focus = .Editor }
+}
+
+/// Replaces the selected match and goes to the next one. With no match selected it only goes there.
+fn App.replace_match(mut s: App) {
+    let i = s.active
+    let .Some(at) = s.docs[i].decorations.current_match else { s.jump_here(); s.do_jump(s.find.search is .None); return }
+    let m = s.docs[i].decorations.matches[at]
+    let text = ""
+    let ok = true
+    try { text = ide_search.replacement(s.find.query, s.docs[i].buffer, ide_search.Found { start: m.start, end: m.end }, s.find.with.value)? } catch { ide_search.SearchError { why } => { s.find.error = why.clone(); ok = false } }
+    if !ok { return }
+    s.find.remember()
+    s.docs[i].replace_selection(text)
+    s.docs[i].colored = false
+    s.find.jump = .Some(.Forward { from: s.docs[i].caret, past: m.start == m.end })
+}
+
+/// Replaces every match as one change.
+fn App.replace_every(mut s: App) {
+    let query = s.find.wanted()
+    if query.text.len() == 0u64 { return }
+    s.find.remember()
+    let i = s.active
+    let result: (str, u64) = ("", 0u64)
+    let ok = true
+    try { result = ide_search.replace_all(query, s.docs[i].buffer, s.find.with.value)? } catch { ide_search.SearchError { why } => { s.find.error = why.clone(); ok = false } }
+    if !ok { return }
+    if result.1 > 0u64 {
+        // Only reloads count towards the limit on them.
+        let reloaded = s.docs[i].reloaded
+        s.docs[i].show_text(result.0)
+        s.docs[i].reloaded = reloaded
+        s.docs[i].anchor = s.docs[i].caret
+    }
+    s.find.note = if result.1 == 1u64 { "Replaced 1 occurrence" } else { "Replaced ${result.1} occurrences" }
+}
+
+/// What a click or a key in the find bar does. Everything but typing gives the keyboard to its field.
+fn App.find_act(mut s: App, act: FindAct) {
+    s.finish_composing()
+    if act is .Open { replace } { s.open_find(replace); s.refocus = true; return }
+    if !s.find.open { return }
+    match act {
+        .Term { change } => { s.find_typed(false, change); return }
+        .With { change } => { s.find_typed(true, change); return }
+        _ => {}
+    }
+    s.find.note = ""
+    // F3 works from the editor too, and leaves the keyboard there.
+    let step = act is .Next || act is .Previous
+    if !step { s.focus = .Find }
+    s.refocus = true
+    match act {
+        .Close => s.close_find()
+        .Next => s.step_match(false)
+        .Previous => s.step_match(true)
+        .Older => { s.find.recall(true); s.jump_here() }
+        .Newer => { s.find.recall(false); s.jump_here() }
+        .MatchCase => { s.find.match_case = !s.find.match_case; s.jump_here() }
+        .WholeWord => { s.find.whole_word = !s.find.whole_word; s.jump_here() }
+        .Regex => { s.find.regex = !s.find.regex; s.jump_here() }
+        .ShowReplace => { s.find.replace = !s.find.replace; s.find.in_with = s.find.replace }
+        .Switch { with } => { s.find.in_with = with; if with { s.find.with.select_all() } else { s.find.term.select_all() } }
+        .Replace => s.replace_match()
+        .ReplaceAll => s.replace_every()
+        _ => {}
+    }
+}
+
+fn App.find_typed(mut s: App, with: bool, change: ui.FieldChange) {
+    if s.focus != .Find { s.end_edit(false) }
+    s.focus = .Find
+    s.find.in_with = with
+    if with { let _ = s.find.with.apply_change(change); return }
+    let old = s.find.term.value.clone()
+    let _ = s.find.term.apply_change(change)
+    if s.find.term.value == old { return }
+    s.find.recalled = 0u64
+    s.find.note = ""
+    s.jump_here()
+}
+
+fn send_term(move change: ui.FieldChange) -> Msg { .Find { act: .Term { change: move change } } }
+
+fn send_with(move change: ui.FieldChange) -> Msg { .Find { act: .With { change: move change } } }
+
+/// Alt on Windows and Linux. On macOS Option alone types characters.
+fn find_toggle_mods() -> ui.Mods { if std.os.target() is .MacOs { ui.Mods { cmd: true, opt: true } } else { ui.Mods { opt: true } } }
+
+/// Keys that work in both fields.
+fn find_keys(mut v: ui.View<Msg>) {
+    let m = find_toggle_mods()
+    v.on_key(.Char { ch: 'c' }, m, .Find { act: .MatchCase })
+    v.on_key(.Char { ch: 'w' }, m, .Find { act: .WholeWord })
+    v.on_key(.Char { ch: 'r' }, m, .Find { act: .Regex })
+}
+
+fn find_button(mut v: ui.View<Msg>, t: ide_theme.Theme, key: str, label: str, name: str, w: f32, move act: FindAct) {
+    let look = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(t.text_secondary)), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), radius: 3.0, pad: ui.Insets.xy(0.0, 3.0) })
+    v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 22.0 }, look, .Find { act: move act })
+    v.describe_label(name)
+}
+
+fn find_toggle(mut v: ui.View<Msg>, t: ide_theme.Theme, key: str, label: str, name: str, on: bool, move act: FindAct) {
+    let look = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(if on { t.accent_fg } else { t.text_secondary })), bg: .Some(if on { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(color(t.active)), border_w: 1.0, border: .Some(if on { color(t.accent_fg) } else { ui.Color.clear() }), radius: 3.0, pad: ui.Insets.xy(0.0, 3.0) })
+    v.button_box(key, label, .Fixed { pt: 24.0 }, .Fixed { pt: 22.0 }, look, .Find { act: move act })
+    v.describe_label(name)
+    v.describe_switch(on)
+}
+
+/// The find bar, in front of the top right corner of the editor.
+fn draw_find(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let f = s.find
+    let w = std.f32.min(FIND_W, std.f32.max(s.main_width() - 32.0, 0.0))
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.all(FIND_PAD), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
+    let failed = f.error.len() > 0u64
+    // An empty field shows its label in the same color as text, so the color has to tell them apart.
+    let field = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if f.term.value.len() == 0u64 { t.text_muted } else { t.text_primary })), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(if failed { t.error } else { t.border_strong })), radius: 3.0, pad: ui.Insets.xy(6.0, 4.0) })
+    let plain = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if f.with.value.len() == 0u64 { t.text_muted } else { t.text_primary })), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 3.0, pad: ui.Insets.xy(6.0, 4.0) })
+    let count = s.find_count()
+    let none = f.search is .None && s.docs[s.active].decorations.matches.len() == 0u64
+    let count_look = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(if none { t.error } else { t.text_secondary })), pad: ui.Insets.xy(2.0, 2.0) })
+    v.col(FIND_KEY, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.f32.max(s.width - w - FIND_RIGHT, 0.0), top: TAB_BAR_H + s.banner_height() + FIND_TOP, right: 0.0, bottom: 0.0 }, style: place }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: s.find_height() }, gap: FIND_GAP, style: panel }) { mut v =>
+            v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: FIND_ROW_H }, align: .Center, gap: 2.0 }) { mut v =>
+                find_button(mut v, t, "more", if f.replace { "▾" } else { "▸" }, "Toggle Replace", 20.0, .ShowReplace)
+                v.text_field("term", "Find", f.term, ui.FieldSpec { h: .Fixed { pt: 26.0 }, style: field }, send_term)
+                v.on_key(.Enter, ui.Mods {}, .Find { act: .Next })
+                v.on_key(.Enter, ui.Mods { shift: true }, .Find { act: .Previous })
+                v.on_key(.Up, ui.Mods {}, .Find { act: .Older })
+                v.on_key(.Down, ui.Mods {}, .Find { act: .Newer })
+                if f.replace { v.on_key(.Tab, ui.Mods {}, .Find { act: .Switch { with: true } }) }
+                find_keys(mut v)
+                v.text_box("count", count, .Fixed { pt: 84.0 }, .Hug, count_look)
+                v.describe_live_polite()
+                find_toggle(mut v, t, "case", "Aa", "Match Case", f.match_case, .MatchCase)
+                find_toggle(mut v, t, "word", "ab", "Match Whole Word", f.whole_word, .WholeWord)
+                find_toggle(mut v, t, "regex", ".*", "Use Regular Expression", f.regex, .Regex)
+                find_button(mut v, t, "previous", "↑", "Previous Match", 22.0, .Previous)
+                find_button(mut v, t, "next", "↓", "Next Match", 22.0, .Next)
+                find_button(mut v, t, "close", "×", "Close", 22.0, .Close)
+            }
+            if f.replace {
+                v.row("replace", ui.Box { w: .Fill, h: .Fixed { pt: FIND_ROW_H }, align: .Center, gap: 2.0 }) { mut v =>
+                    v.rect("indent", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fill })
+                    v.text_field("with", "Replace", f.with, ui.FieldSpec { h: .Fixed { pt: 26.0 }, style: plain }, send_with)
+                    v.on_key(.Enter, ui.Mods {}, .Find { act: .Replace })
+                    v.on_key(.Enter, if std.os.target() is .MacOs { ui.Mods { cmd: true } } else { ui.Mods { cmd: true, opt: true } }, .Find { act: .ReplaceAll })
+                    v.on_key(.Tab, ui.Mods { shift: true }, .Find { act: .Switch { with: false } })
+                    find_keys(mut v)
+                    find_button(mut v, t, "one", "Replace", "Replace", 60.0, .Replace)
+                    find_button(mut v, t, "all", "Replace All", "Replace All", 80.0, .ReplaceAll)
+                }
+            }
+            let message = s.find_message()
+            if message.len() > 0u64 {
+                let look = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(if failed { t.error } else { t.text_secondary })), pad: ui.Insets { left: 24.0, top: 1.0, right: 0.0, bottom: 1.0 } })
+                v.text_box("message", message, .Fill, .Fixed { pt: 18.0 }, look)
+                v.describe_live_polite()
+            }
+        }
+        // The text behind the bar must not get its clicks, nor lose the keyboard to them.
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+    }
+}

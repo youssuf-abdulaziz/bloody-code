@@ -26,6 +26,7 @@ pub struct Search {
     priv whole_word: bool
     /// The pattern can match a line break, so the lines are searched as one text.
     priv across: bool
+    /// The text being searched, kept while a step stopped in the middle of it.
     priv text: Option<str> = .None
     priv line: u64 = 0
     /// Where the next match may start, in bytes of the line or of the whole text.
@@ -38,20 +39,19 @@ pub struct Search {
 const STEP_BYTES: u64 = 65536
 const STEP_MATCHES: u64 = 512
 
-/// A pattern that matches exactly `text`.
-fn literal(text: str) -> str {
+/// A regular expression that matches exactly `text`.
+pub fn escape(text: str) -> str {
     let out = ""
+    let kept = 0u64
     for i in 0u64..text.len() {
         let b = text.byte(i)
-        let plain = b >= 0x80u8 || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '\n' || b == ' '
-        if !plain { out.push("\\") }
-        // Bytes of one character stay together.
-        let end = i + 1u64
-        if b < 0x80u8 { out.push(text[i..end]) } else if !inside_char(b) {
-            while end < text.len() && inside_char(text.byte(end)) { end += 1u64 }
-            out.push(text[i..end])
+        if b == '\\' || b == '^' || b == '$' || b == '.' || b == '[' || b == ']' || b == '|' || b == '(' || b == ')' || b == '?' || b == '*' || b == '+' || b == '{' || b == '}' {
+            out.push(text[kept..i])
+            out.push("\\")
+            kept = i
         }
     }
+    out.push(text[kept..])
     out
 }
 
@@ -77,7 +77,7 @@ fn is_edge(text: str, at: u64) -> bool { at == 0u64 || at >= text.len() || !is_w
 
 /// Fails when a regular expression is not valid.
 pub fn Search.new(q: Query) -> Search fails { SearchError } {
-    let pattern = if q.regex { q.text.clone() } else { literal(q.text) }
+    let pattern = if q.regex { q.text.clone() } else { escape(q.text) }
     try {
         let matcher = regex.compile_pcre_with(pattern, regex.PcreOptions { case_insensitive: !q.match_case, multi_line: true })?
         let scratch = matcher.scratch()
@@ -109,20 +109,20 @@ pub fn Search.step(mut s: Search, b: ide_text.TextBuffer, mut out: Vec<Found>) f
     let stop = out.len() + STEP_MATCHES
     while bytes < STEP_BYTES && out.len() < stop {
         if s.line >= b.line_count() { s.done = true; return }
-        let line = b.line(s.line)
+        // Not read again for every step, because a line can be as long as the file.
+        let line = std.mem.take(mut s.text) ?? b.line(s.line)
         let at = s.at
         while out.len() < stop {
             let .Some((lo, hi)) = s.next(line, mut at)? else { break }
             out.push(Found { start: ide_text.Position { line: s.line, col: lo }, end: ide_text.Position { line: s.line, col: hi } })
         }
         s.at = at
-        if at > line.len() { bytes += line.len() + 1u64; s.line += 1u64; s.at = 0u64 }
+        if at > line.len() { bytes += line.len() + 1u64; s.line += 1u64; s.at = 0u64 } else { s.text = .Some(move line) }
     }
 }
 
 priv fn Search.step_across(mut s: Search, b: ide_text.TextBuffer, mut out: Vec<Found>) fails { SearchError } {
-    let text = std.mem.take(mut s.text).unwrap_or("")
-    if s.at == 0u64 { text = b.text() }
+    let text = std.mem.take(mut s.text) ?? b.text()
     let at = s.at
     for _ in 0u64..STEP_MATCHES {
         // After a failure the search is over, so nothing needs putting back.
