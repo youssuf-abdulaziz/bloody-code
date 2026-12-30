@@ -8,6 +8,7 @@ Package {
         windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [
+        Dep { name: "ide_dialogs", allow_ffi: true },
         Dep { name: "ide_editor" },
         Dep { name: "ide_terminal", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
         Dep { name: "ide_text" },

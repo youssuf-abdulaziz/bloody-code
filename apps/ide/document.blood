@@ -5,8 +5,29 @@ const LEX_BUDGET_NS: u64 = 4_000_000u64
 
 const TAB_SIZE: u64 = 4u64
 
+/// How a file ends its lines and whether it starts with a byte order mark. The buffer holds neither.
+@derive(Copy, Eq, Show)
+struct Format {
+    crlf: bool = false
+    bom: bool = false
+}
+
+/// What the file system said about a file when it was last read or written.
+@derive(Copy, Eq)
+struct Stamp {
+    modified: std.time.Timestamp
+    len: u64
+    /// Which file it is, whatever name leads to it.
+    file: Option<std.sys.FileId>
+}
+
 /// One open file: its text, caret and scroll position.
 struct Document {
+    /// Names the document while others open and close. `App` hands these out, starting at 1.
+    id: u64 = 0
+    format: Format = Format {}
+    /// `.None` when there was no file yet.
+    stamp: Option<Stamp> = .None
     path: str
     buffer: ide_text.TextBuffer
     cache: ide_editor.HighlightCache
@@ -35,13 +56,30 @@ fn language_of(path: str) -> str {
     path[dot..path.len()].clone()
 }
 
-/// Drops the byte order mark some Windows programs write, which would sit in the text as an invisible
-/// character.
-fn without_bom(text: str) -> str { if text.starts_with("\u{FEFF}") { text[3..].clone() } else { text.clone() } }
+const BOM: str = "\u{FEFF}"
+
+/// The format of a file's text. The more common line ending counts, and Windows' own when there is none.
+fn Format.of(text: str) -> Format {
+    let crlf = 0u64
+    let lf = 0u64
+    for i in 0u64..text.len() {
+        if text.byte(i) == '\n' { if i > 0u64 && text.byte(i - 1u64) == '\r' { crlf += 1u64 } else { lf += 1u64 } }
+    }
+    let windows = crlf + lf == 0u64 && std.os.target() is .Windows
+    Format { crlf: windows || crlf > lf, bom: text.starts_with(BOM) }
+}
+
+/// Text from the buffer as the file should hold it.
+fn Format.encode(f: Format, text: str) -> str {
+    let body = if f.crlf { text.replace("\n", "\r\n") } else { text.clone() }
+    if f.bom { "${BOM}${body}" } else { body }
+}
 
 fn Document.new(path: str, text: str) -> Document {
-    let clean = without_bom(text)
+    let format = Format.of(text)
+    let clean = if format.bom { text[BOM.len()..].clone() } else { text.clone() }
     Document {
+        format,
         path: path.clone(),
         // The buffer splits on `\n` only, and a kept `\r` would show at the end of every line.
         buffer: ide_text.TextBuffer.from_text(if clean.contains("\r\n") { clean.replace("\r\n", "\n") } else { clean }),
@@ -51,12 +89,23 @@ fn Document.new(path: str, text: str) -> Document {
     }
 }
 
-fn Document.name(d: Document) -> str {
-    if d.path.len() == 0u64 { return "Untitled" }
-    let i = d.path.len()
-    while i > 0u64 && d.path.byte(i - 1u64) != '/' && d.path.byte(i - 1u64) != '\\' { i -= 1u64 }
-    d.path[i..d.path.len()].clone()
+/// Gives the document the file it was saved to, which can change its language.
+fn Document.set_path(mut d: Document, path: str) {
+    d.path = path.clone()
+    d.cache = ide_editor.HighlightCache.new(language_of(path))
+    d.decorations.brackets = .None
+    d.stale = true
+    d.colored = false
 }
+
+/// The part of a path after its last folder.
+fn file_name(path: str) -> str {
+    let i = path.len()
+    while i > 0u64 && path.byte(i - 1u64) != '/' && path.byte(i - 1u64) != '\\' { i -= 1u64 }
+    path[i..].clone()
+}
+
+fn Document.name(d: Document) -> str { if d.path.len() == 0u64 { "Untitled" } else { file_name(d.path) } }
 
 fn Document.selection(d: Document) -> Option<ide_editor.Range> {
     if d.caret == d.anchor { return .None }

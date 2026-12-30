@@ -160,7 +160,7 @@ Full summary: [s5-build-test-package.md](s5-build-test-package.md). Evidence: [`
 
 - Tokens are specified, not implemented; S1 uses placeholder colors and text glyphs instead of a real icon set.
 - 17 locked packages lack per-package license fields (MIT assumed); `ui.terminal` and its transitive graph are not yet inventoried; repository license missing.
-- Crash recovery, atomic multi-platform save semantics, and threat-model controls are requirements, not yet code.
+- Crash recovery and threat-model controls are requirements, not yet code. Files are saved atomically by `apps/ide`; the Windows save dialog and saving on Windows are not tested automatically.
 
 ## 6. Phase 1 entry checklist
 

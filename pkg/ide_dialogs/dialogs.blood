@@ -1,0 +1,57 @@
+namespace ide_dialogs
+
+/// The system's own dialogs for choosing files. `ui.desktop` has these too, but Blood 0.0.26 refuses
+/// to compile its C source on Windows.
+///
+/// Both block until the user answers, and must be called on the thread that owns the window.
+pub service Dialogs {
+    /// Asks which files to open, starting in `dir` unless it is empty. No paths means cancelled.
+    fn open_files(dir: str) -> Vec<str> fails { DialogError }
+    /// Asks where to save, suggesting `name`, and whether to replace a file that exists. `.None` means
+    /// cancelled.
+    fn save_file(dir: str, name: str) -> Option<str> fails { DialogError }
+}
+
+@derive(Copy, Eq, Show)
+pub enum DialogError {
+    /// This system has no dialogs here yet: Linux and macOS.
+    Unsupported
+    Failed
+}
+
+/// The C side. Paths come back as UTF-8, each followed by a NUL.
+pub extern service DialogSys {
+    fn open(dir: [u8], mut out: [u8]) -> i64 = "ide_dialog_open"
+    fn save(dir: [u8], name: [u8], mut out: [u8]) -> i64 = "ide_dialog_save"
+}
+
+/// Enough for every path that fits the C side's own buffer.
+const MAX_BYTES: u64 = 262144
+
+priv fn split_paths(bytes: [u8], n: i64) -> Vec<str> fails { DialogError } {
+    if n == -1i64 { fail .Unsupported }
+    if n < 0i64 || n.to_u64() > bytes.len() { fail .Failed }
+    let out: Vec<str> = []
+    let start = 0u64
+    for i in 0u64..n.to_u64() {
+        if bytes[i] == 0u8 {
+            out.push(std.text.from_utf8_lossy(bytes[start..i]))
+            start = i + 1u64
+        }
+    }
+    out
+}
+
+pub layer Dialogs.Live: Dialogs needs { DialogSys } {
+    fn open_files(dir: str) -> Vec<str> fails { DialogError } {
+        let out: Vec<u8> = std.Vec.filled(MAX_BYTES, 0u8)
+        let n = DialogSys.open(dir, mut out)
+        split_paths(out, n)?
+    }
+    fn save_file(dir: str, name: str) -> Option<str> fails { DialogError } {
+        let out: Vec<u8> = std.Vec.filled(MAX_BYTES, 0u8)
+        let n = DialogSys.save(dir, name, mut out)
+        let paths = split_paths(out, n)?
+        if paths.len() == 0u64 { .None } else { .Some(paths[0].clone()) }
+    }
+}

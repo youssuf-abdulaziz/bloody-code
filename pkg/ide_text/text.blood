@@ -28,6 +28,9 @@ pub struct TextBuffer {
     /// Lines touched since the last `take_dirty`, for incremental re-lexing.
     dirty: Option<DirtyLines> = .None
     history_caret: Position = Position { line: 0, col: 0 }
+    /// Undo entries behind the text that was last loaded or saved. `.None` once that text can no longer
+    /// be reached with undo and redo.
+    saved: Option<u64> = .Some(0)
 }
 
 /// The lines edits have touched, both ends included. While the line count is back to what it was,
@@ -364,6 +367,13 @@ priv fn has_bytes(b: TextBuffer, line: u64, col: u64, count: u64) -> bool {
     true
 }
 
+priv fn record(mut b: TextBuffer, move edit: Edit) {
+    // The saved text was among the entries that `redo.clear` is about to drop.
+    if b.saved is .Some(n) && n > b.undo.len() { b.saved = .None }
+    b.undo.push(move edit)
+    b.redo.clear()
+}
+
 /// Replaces `count` bytes starting at `(line, col)` with `text` as one undo entry. Returns false when
 /// out of range.
 pub fn TextBuffer.replace(mut b: TextBuffer, line: u64, col: u64, count: u64, text: str) -> bool {
@@ -374,8 +384,7 @@ pub fn TextBuffer.replace(mut b: TextBuffer, line: u64, col: u64, count: u64, te
         return true
     }
     let removed = apply_replace(mut b, line, col, count, text)
-    b.undo.push(Edit { line, col, removed, inserted: text.clone() })
-    b.redo.clear()
+    record(mut b, Edit { line, col, removed, inserted: text.clone() })
     true
 }
 
@@ -383,6 +392,12 @@ pub fn TextBuffer.replace(mut b: TextBuffer, line: u64, col: u64, count: u64, te
 pub fn TextBuffer.delete(mut b: TextBuffer, line: u64, col: u64, count: u64) -> bool {
     b.replace(line, col, count, "")
 }
+
+/// Records that the current text is what the file holds.
+pub fn TextBuffer.mark_saved(mut b: TextBuffer) { b.saved = .Some(b.undo.len()) }
+
+/// Whether the text differs from what was last loaded or saved. Undoing back to that text clears it.
+pub fn TextBuffer.is_modified(b: TextBuffer) -> bool { b.saved != .Some(b.undo.len()) }
 
 /// Where the caret belongs after the last `undo` or `redo`: the end of the text it put back, or the
 /// place it took text from.
@@ -449,8 +464,7 @@ pub fn TextBuffer.replace_all(mut b: TextBuffer, needle: str, replacement: str) 
         let .Some(at) = b.find(needle, from) else { break }
         let pos = b.position_of(at)
         let removed = apply_replace(mut b, pos.line, pos.col, needle.len(), replacement)
-        b.undo.push(Edit { line: pos.line, col: pos.col, removed, inserted: replacement.clone() })
-        b.redo.clear()
+        record(mut b, Edit { line: pos.line, col: pos.col, removed, inserted: replacement.clone() })
         count += 1
         from = at + replacement.len()
     }

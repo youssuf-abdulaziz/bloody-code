@@ -1,0 +1,21 @@
+namespace ide_dialogs
+
+/// Answers for `Dialogs.Memory`, given in order. Without one a dialog is cancelled.
+pub service DialogScript {
+    fn answer(paths: Vec<str>)
+}
+
+/// Dialogs for tests, answered by `DialogScript`.
+pub layer Dialogs.Memory: Dialogs, DialogScript {
+    let answers: Shared<Mutex<Vec<Vec<str>>>> = Shared.new_mutex([])
+
+    fn answer(paths: Vec<str>) { answers.with_mutex { mut a => a.push(paths.clone()) } }
+
+    fn open_files(_dir: str) -> Vec<str> fails { DialogError } {
+        answers.with_mutex { mut a => a.try_remove(0).unwrap_or([]) }
+    }
+    fn save_file(_dir: str, _name: str) -> Option<str> fails { DialogError } {
+        let paths: Vec<str> = answers.with_mutex { mut a => a.try_remove(0).unwrap_or([]) }
+        if paths.len() == 0u64 { .None } else { .Some(paths[0].clone()) }
+    }
+}

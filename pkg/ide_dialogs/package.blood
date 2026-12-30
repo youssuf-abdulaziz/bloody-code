@@ -1,0 +1,15 @@
+Package {
+    name: "ide_dialogs"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi {
+        symbols: ["ide_dialog_*"]
+        linux: Link { c_sources: ["dialogs_stub.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
+        macos: Link { c_sources: ["dialogs_stub.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
+        windows: Link {
+            c_sources: ["win/dialogs_win.c"]
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
+            libs: ["comdlg32", "ole32", "user32"]
+        }
+    }
+}

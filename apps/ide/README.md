@@ -7,8 +7,19 @@ The Bloody Code app: tabs, the editor, the integrated terminal and a status bar 
 
 `Ctrl+`` shows and hides the terminal. Selection, copy, cut, paste, undo and redo use the usual keys.
 
-It cannot save files yet, so edits are lost when it closes. There is also no file explorer, search or
-settings, and painted text is not exposed to screen readers.
+`Ctrl+S` saves, `Ctrl+Shift+S` saves under another name, `Ctrl+N` and `Ctrl+O` start and open files, and
+`Ctrl+W` or a middle click closes a tab. Closing something with unsaved changes asks first.
+
+A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
+Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
+common one is used throughout. A file that another program changed is only
+replaced after asking. Replacing a file does not keep its hard links or, on Windows, its hidden flag and
+its own access rules.
+
+There is no crash recovery yet: changes that were not saved are lost if the app
+is killed, and Windows may not wait for an answer when you sign out or shut down. Open
+files do not reload when they change on disk. The file dialogs work on Windows only. There is also no
+file explorer, search or settings, and painted text is not exposed to screen readers.
 
 ## Measuring typing
 
@@ -25,5 +36,6 @@ keyboard, the operating system's input handling or the display. Leave the window
 
 - `app.blood`: the loop that feeds the terminal, serves the clipboard and draws.
 - `workbench.blood`: state, messages, keys and the mouse. `document.blood`: one open file.
+- `files.blood`: opening, saving and closing files.
 - `view.blood`: what is drawn. `terminal_input.blood`: window events as terminal input.
 - `measure.blood`: `--measure-typing`.

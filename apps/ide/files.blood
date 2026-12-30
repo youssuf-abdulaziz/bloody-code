@@ -1,0 +1,250 @@
+namespace ide
+
+// Reading and writing files, and closing the ones that have unsaved changes.
+
+/// The file a path leads to, through any links, and what the file system says about it now. No stamp
+/// means there is no file there.
+fn look_up(path: str) -> (str, Option<Stamp>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let real = std.sys.Fs.resolve(path)?
+    if !std.sys.Fs.exists(real)? { return (real, .None) }
+    let st = std.sys.Fs.stat(real)?
+    // Saving replaces what is at the path, which must never happen to a device or a folder.
+    if st.kind != .File { fail std.sys.IoError { kind: if st.kind == .Dir { .IsDir } else { .Invalid }, path: path.clone() } }
+    (real, .Some(Stamp { modified: st.modified, len: st.len, file: st.file_id() }))
+}
+
+const BINARY_PROBE: u64 = 8192
+
+/// Opens a file. A path where nothing exists yet gives an empty document that saving creates.
+fn open_document(path: str) -> Document needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    // Looked up before reading, so a change in between is noticed at the next save.
+    let (real, stamp) = look_up(path)?
+    let text = if stamp is .Some(_) { std.sys.Fs.read_text(real)? } else { "" }
+    // Changing the line endings of a program or an image would break it.
+    for i in 0u64..std.num.min<u64>(text.len(), BINARY_PROBE) { if text.byte(i) == 0u8 { fail std.Malformed { at: i } } }
+    let d = Document.new(path, text)
+    d.stamp = stamp
+    d
+}
+
+/// Replaces a file in one step, so a crash or a full disk leaves the old contents whole.
+fn write_file(real: str, exists: bool, text: str) -> Option<Stamp> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if exists {
+        // Replacing a file needs no permission to write to it, so a read-only one has to be asked about.
+        std.sys.Fs.close(std.sys.Fs.open(real, .WriteOnly)?)?
+        std.sys.Fs.write(real, std.bytes.of_str(text))?
+    } else {
+        // `write` would let only this user read a new file.
+        std.sys.Fs.write_durable(real, text, .Stable)?
+    }
+    // The text is on disk by now. Without a stamp the next save asks before replacing it.
+    try { look_up(real)?.1 } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Writes a document to `path` and says so in the status bar. Returns false when it is still unsaved.
+fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.sys.Fs } {
+    let name = file_name(path)
+    try {
+        let (real, now) = look_up(path)?
+        if !replace && now is .Some(_) && now != s.docs[i].stamp {
+            // One question at a time: the first one stays.
+            if s.question is .Some(.Replace { .. }) {
+                s.status = "${name} was not saved: another program changed it"
+                return false
+            }
+            s.question = .Some(.Replace { id: s.docs[i].id })
+            s.refocus = true
+            return false
+        }
+        s.docs[i].stamp = write_file(real, now is .Some(_), s.docs[i].format.encode(s.docs[i].buffer.text()))?
+        s.docs[i].buffer.mark_saved()
+        if s.docs[i].path != path { s.docs[i].set_path(path) }
+        s.status = "Saved ${name}"
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            s.status = "Could not save ${name}: ${kind.message()}"
+            false
+        }
+    }
+}
+
+fn dialog_failed(mut s: App, e: ide_dialogs.DialogError) {
+    s.status = if e is .Unsupported { "Choosing files is not supported on this system yet" } else { "The file dialog failed" }
+}
+
+/// Saves a document, asking for a name when it has none or is getting another.
+fn App.save(mut s: App, i: u64, how: SaveHow) -> bool needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    let old = s.docs[i].path.clone()
+    if old.len() > 0u64 && how != .Rename { return s.store(i, old, how == .Replace) }
+    let name = s.docs[i].name()
+    let folder = old[..old.len() - (if old.len() > 0u64 { name.len() } else { 0u64 })].clone()
+    s.refocus = true
+    try {
+        let .Some(path) = ide_dialogs.Dialogs.save_file(folder, if old.len() > 0u64 { name } else { "Untitled.txt" })? else { return false }
+        if s.tab_of(path) is .Some(other) && other != i {
+            s.status = "${file_name(path)} is open in another tab. Close that tab first, or choose another name."
+            return false
+        }
+        // The dialog has already asked about replacing an existing file.
+        s.store(i, path, true)
+    } catch {
+        e => { dialog_failed(mut s, e); false }
+    }
+}
+
+/// The tab a file is open in, by whatever name or link it was opened.
+fn App.tab_of(s: App, path: str) -> Option<u64> needs { std.sys.Fs } {
+    let (real, stamp) = try { look_up(path)? } catch { std.sys.IoError { .. } => return .None }
+    let file: Option<std.sys.FileId> = .None
+    if stamp is .Some(st) { file = st.file }
+    for i in 0u64..s.docs.len() {
+        if s.docs[i].path.len() == 0u64 { continue }
+        // Looked up again, because a file that was replaced since has another identity.
+        let (other, now) = try { look_up(s.docs[i].path)? } catch { std.sys.IoError { .. } => continue }
+        if other == real { return .Some(i) }
+        if now is .Some(st) && st.file is .Some(_) && st.file == file { return .Some(i) }
+    }
+    .None
+}
+
+/// Opens a file in a new tab, or shows the tab it is already open in.
+fn App.open_path(mut s: App, path: str) needs { std.sys.Fs } {
+    if s.tab_of(path) is .Some(i) { s.select_tab(i); return }
+    try {
+        s.add_document(open_document(path)?)
+    } catch {
+        std.sys.IoError { kind, .. } => { s.status = "Could not open ${path}: ${kind.message()}" }
+        std.Malformed { .. } => { s.status = "Could not open ${path}: it is binary, or not UTF-8 text" }
+    }
+}
+
+fn App.open_files(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    s.refocus = true
+    try {
+        let shown = s.docs[s.active]
+        let folder = shown.path[..shown.path.len() - file_name(shown.path).len()].clone()
+        for path in ide_dialogs.Dialogs.open_files(folder)? { s.open_path(path) }
+    } catch { e => dialog_failed(mut s, e) }
+}
+
+/// Opens a tab at the end and shows it. An untouched empty one makes way for it.
+fn App.add_document(mut s: App, move d: Document) {
+    let first = s.docs[0]
+    let blank = s.docs.len() == 1u64 && first.path.len() == 0u64 && !first.buffer.is_modified()
+    if blank { s.docs.clear() }
+    s.next_id += 1u64
+    d.id = s.next_id
+    s.docs.push(move d)
+    s.select_tab(s.docs.len() - 1u64)
+}
+
+fn App.index_of(s: App, id: u64) -> Option<u64> {
+    for i in 0u64..s.docs.len() { if s.docs[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// What the user is closing.
+@derive(Copy, Eq, Show)
+enum Closing {
+    Tab { id: u64 }
+    Window
+}
+
+/// What the app asks in front of the files.
+@derive(Copy, Eq, Show)
+enum Question {
+    /// Whether to save before `App.closing`.
+    Unsaved
+    /// Whether to replace the version another program wrote.
+    Replace { id: u64 }
+}
+
+/// Save is also "Replace".
+@derive(Copy, Eq, Show)
+enum Answer { Save, Discard, Cancel }
+
+/// Documents whose changes closing would lose, by id.
+fn App.unsaved(s: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let .Some(what) = s.closing else { return out }
+    for d in s.docs { if d.buffer.is_modified() && (what == .Window || what == .Tab { id: d.id }) { out.push(d.id) } }
+    out
+}
+
+/// Closes a tab or the window, or first asks when that would lose changes.
+fn App.close(mut s: App, what: Closing) {
+    s.finish_composing()
+    s.closing = .Some(what)
+    s.question = if s.unsaved().len() > 0u64 { .Some(.Unsaved) } else { .None }
+    s.refocus = true
+    if s.question is .None { s.finish_closing(false) }
+}
+
+/// Ends a close that was asked for. Without `discard`, documents that are still unsaved call it off.
+fn App.finish_closing(mut s: App, discard: bool) {
+    let stays = !discard && s.unsaved().len() > 0u64
+    let what = s.closing
+    s.closing = .None
+    s.question = .None
+    if stays { return }
+    match what {
+        .Some(.Tab { id }) => s.remove_document(id)
+        .Some(.Window) => { s.quit = true }
+        .None => {}
+    }
+}
+
+fn App.remove_document(mut s: App, id: u64) {
+    let i = s.index_of(id) ?? return
+    try { let _ = s.docs.remove(i)? } catch { std.NotFound { .. } => return }
+    s.dragging = false
+    if s.docs.len() == 0u64 {
+        s.next_id += 1u64
+        s.docs.push(Document.new("", ""))
+        s.docs[0].id = s.next_id
+    }
+    if i < s.active { s.active -= 1u64 }
+    s.active = std.num.min<u64>(s.active, s.docs.len() - 1u64)
+    s.relayout()
+}
+
+fn App.answer(mut s: App, a: Answer) {
+    s.refocus = true
+    if s.question is .Some(.Replace { id }) {
+        s.question = .None
+        if a == .Save { s.requests.push(.Save { id, how: .Replace, closing: false }) }
+        return
+    }
+    match a {
+        .Cancel => { s.closing = .None; s.question = .None }
+        .Discard => s.finish_closing(true)
+        .Save => {
+            s.question = .None
+            for id in s.unsaved() { s.requests.push(.Save { id, how: .Plain, closing: true }) }
+        }
+    }
+}
+
+/// Does the requests that need files or a file dialog.
+fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    match q {
+        .Open => s.open_files()
+        .Save { id, how, closing } => {
+            // A save that failed, or a name that was not given, calls off the rest of the closing.
+            if closing && s.closing is .None { return }
+            let i = s.index_of(id) ?? return
+            if !s.save(i, how) && (closing || s.question is .Some(.Replace { .. })) { s.closing = .None }
+        }
+        _ => {}
+    }
+}
+
+/// Goes on with closing once the answer "Save" has been carried out. Returns true when it was.
+fn App.finish_saved_close(mut s: App) -> bool {
+    // The question about unsaved changes is settled when a save has just written them all.
+    if s.closing is .None || (s.question is .Some(_) && s.unsaved().len() > 0u64) { return false }
+    s.finish_closing(false)
+    s.refocus = true
+    true
+}
