@@ -9,6 +9,7 @@ Workspace {
         "spikes/s2_editor",
         "spikes/s3_collab",
         "spikes/s4_ext_host",
+        "spikes/s5_live",
     ]
     grants: [
         Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
