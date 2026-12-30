@@ -1,6 +1,6 @@
 # ide_dialogs
 
-The system's dialogs for opening and saving files. Windows only so far; elsewhere they answer
+The system's dialogs for opening and saving files and for choosing a folder. Windows only so far; elsewhere they answer
 `Unsupported`.
 
 `ui.desktop` from the Blood repository has the same dialogs, also for macOS, but Blood 0.0.26 refuses to

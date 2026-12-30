@@ -1,0 +1,325 @@
+namespace ide
+
+/// Reads the folders that were asked for, as the reading thread would.
+fn Bench.read_tree(mut b: Bench) needs { std.sys.Fs } {
+    while b.s.tree.asks.len() > 0u64 {
+        for ask in move std.mem.take(mut b.s.tree.asks) { let _ = b.s.hear(look(ask)) }
+    }
+    b.frame()
+}
+
+fn Bench.look_again(mut b: Bench) needs { std.sys.Fs } { b.s.tree.look_again(false); b.read_tree() }
+
+fn names(s: App) -> str {
+    let out = ""
+    for r in s.tree.rows { for _ in 0u64..r.depth { out.push("-") }; out.push(r.name); out.push(" ") }
+    out
+}
+
+/// Presses the left button on a row of the tree, `clicks` times in a row.
+fn Bench.tree_click(mut b: Bench, row: u64, clicks: u64) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    let y = TAB_BAR_H + (row.to_f32() + 0.5) * TREE_ROW_H
+    b.w.input_with(mut b.s, .Move { x: 100.0, y }, no_terminal, on)
+    for _ in 0u64..clicks {
+        b.w.input_with(mut b.s, .Down { x: 100.0, y }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x: 100.0, y }, no_terminal, on)
+    }
+    b.serve_all()
+    b.read_tree()
+}
+
+/// Serves requests, and then the input that waited for them, as the app loop does.
+fn Bench.serve_all(mut b: Bench) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    b.serve()
+    for msg in move std.mem.take(mut b.s.deferred) { editor_input(mut b.s, msg); b.serve() }
+}
+
+fn project() needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("/w/src/deep") ?? ()
+    std.sys.Fs.make_dir_all("/w/.git") ?? ()
+    std.sys.Fs.make_dir_all("/w/Docs") ?? ()
+    for f in ["file10.txt", "file2.txt", "File1.txt", "src/main.blood", "src/deep/x", ".git/config"] { put("/w/${f}", "text of ${f}") }
+}
+
+test "names sort the way people read them" {
+    let sorted = ["a", "B", "c1", "c02", "c2", "c10", "c10x", "é"]
+    for i in 0u64..sorted.len() {
+        for j in 0u64..sorted.len() {
+            let want: std.Ordering = if i < j { .Less } else if i > j { .Greater } else { .Equal }
+            assert natural(sorted[i], sorted[j]) == want
+        }
+    }
+}
+
+test "folders open one level at a time, and clicks open files as previews" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        b.read_tree()
+        assert names(b.s) == "Docs src File1.txt file2.txt file10.txt "
+        // Only the folder that was opened has been read.
+        assert b.s.tree.folders.len() == 1u64
+        b.tree_click(1u64, 1u64)
+        assert names(b.s) == "Docs src -deep -main.blood File1.txt file2.txt file10.txt "
+        b.tree_click(3u64, 1u64)
+        assert b.text() == "text of src/main.blood" && b.s.docs.len() == 1u64 && b.s.docs[0].preview && b.s.focus == .Tree
+        b.tree_click(4u64, 1u64)
+        assert b.text() == "text of File1.txt" && b.s.docs.len() == 1u64
+        // Typing keeps the tab.
+        b.click_editor()
+        b.s.type_text("x")
+        b.s.settle()
+        assert !b.s.docs[0].preview && b.s.docs[0].buffer.is_modified()
+        b.tree_click(5u64, 2u64)
+        assert b.s.docs.len() == 2u64 && !b.s.docs[1].preview && b.s.focus == .Editor
+        b.tree_click(1u64, 1u64)
+        assert names(b.s) == "Docs src File1.txt file2.txt file10.txt "
+    }
+}
+
+fn Bench.click_editor(mut b: Bench) {
+    let x = b.s.sidebar_width() + b.s.gutter().to_f32() + 20.0
+    let y = TAB_BAR_H + 5.0
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+    b.frame()
+}
+
+test "the tree works from the keyboard" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        b.read_tree()
+        b.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true })
+        assert b.s.focus == .Tree
+        for k in [ui.KeyIn.Down, .Down, .Right] { b.key(k, ui.Mods {}) }
+        b.read_tree()
+        for k in [ui.KeyIn.Right, .Right] { b.key(k, ui.Mods {}) }
+        b.read_tree()
+        assert names(b.s).starts_with("Docs src -deep --x -main.blood ") && b.s.tree.selected == "/w/src/deep"
+        b.key(.Left, ui.Mods {})
+        b.key(.Left, ui.Mods {})
+        assert b.s.tree.selected == "/w/src"
+        b.key(.End, ui.Mods {})
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert b.text() == "text of file10.txt" && b.s.focus == .Editor && !b.s.docs[0].preview
+        b.key(.Char { ch: 'b' }, CTRL)
+        assert !b.s.sidebar_open && b.s.main_width() == b.s.width
+    }
+}
+
+test "changes by other programs show up, and open folders stay open" {
+    // The files in memory do not note when a folder changed.
+    provide { std.sys.Host, std.os.Libc, ide_dialogs.Dialogs.Memory } {
+        let dir = std.test.TempDir.with_prefix("tree")?
+        let root = "${dir.path()}/w"
+        std.sys.Fs.make_dir_all("${root}/src/deep") ?? ()
+        for f in ["one", "two", "src/main"] { put("${root}/${f}", "") }
+        let b = opened([root.clone()])
+        b.read_tree()
+        b.tree_click(0u64, 1u64)
+        assert names(b.s) == "src -deep -main one two "
+        b.look_again()
+        b.look_again()
+        assert b.s.tree.folders[0].settled && look(Look { path: b.s.tree.root.clone(), known: b.s.tree.folders[0].modified }).entries is .None
+        put("${root}/new", "")
+        put("${root}/src/a", "")
+        std.sys.Fs.remove("${root}/one") ?? ()
+        b.look_again()
+        assert names(b.s) == "src -deep -a -main new two "
+        std.sys.Fs.remove_tree("${root}/src") ?? ()
+        b.look_again()
+        assert names(b.s) == "new two "
+        dir.close()?
+    }
+}
+
+test "a folder that cannot be read says so" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        b.read_tree()
+        std.sys.Fs.remove_tree("/w/Docs") ?? ()
+        b.tree_click(0u64, 1u64)
+        assert b.s.status.contains("Could not read /w/Docs") && !b.s.tree.rows[0].open
+        b.s.status = ""
+        b.s.tree.unfold("/w/Docs")
+        b.read_tree()
+        assert b.s.status.contains("Could not read /w/Docs") && !b.s.tree.rows[0].open
+    }
+}
+
+test "Open Folder asks for a folder and shows it" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened([])
+        b.key(.Char { ch: 'b' }, CTRL)
+        ide_dialogs.DialogScript.answer(["/w/src"])
+        b.w.input_with(mut b.s, .Move { x: 100.0, y: TAB_BAR_H + 30.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x: 100.0, y: TAB_BAR_H + 30.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x: 100.0, y: TAB_BAR_H + 30.0 }, no_terminal, on)
+        b.serve()
+        b.read_tree()
+        assert b.s.tree.name() == "src" && names(b.s) == "deep main.blood "
+    }
+}
+
+test "a long folder draws and scrolls only what fits" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/big") ?? ()
+        for i in 0u64..300u64 { put("/big/f${i}", "") }
+        let b = opened(["/big"])
+        b.read_tree()
+        b.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true })
+        b.key(.End, ui.Mods {})
+        assert b.s.tree.selected == "/big/f299" && b.s.tree.first == 300u64 - b.s.tree_rows()
+        b.s.tree_wheel(-240.0, false)
+        assert b.s.tree.first < 300u64 - b.s.tree_rows()
+    }
+}
+
+test "a file that does not open leaves the keyboard in the tree" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/w") ?? ()
+        put("/w/a", "hello")
+        put("/w/b", "\0binary")
+        put("/w/c", "x".repeat(LARGE_FILE + 1u64))
+        let b = opened(["/w", "/w/a"])
+        b.read_tree()
+        b.tree_click(1u64, 2u64)
+        assert b.s.status.contains("binary") && b.s.focus == .Tree && b.s.docs.len() == 1u64
+        b.tree_click(2u64, 1u64)
+        assert b.s.status.contains("20 MB") && b.s.docs.len() == 1u64
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert b.s.docs.len() == 2u64 && b.s.focus == .Editor && b.s.status == ""
+        std.sys.Fs.remove("/w/a") ?? ()
+        b.s.focus = .Tree
+        b.s.open_from_tree("/w/gone", true)
+        assert b.s.status.contains("Could not open /w/gone") && b.s.docs.len() == 2u64
+    }
+}
+
+test "a double click opens the row that was clicked, also at the bottom and on a folder" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/w/dir") ?? ()
+        for i in 0u64..40u64 { put("/w/f${i}", "") }
+        let b = opened(["/w"])
+        b.read_tree()
+        let last = b.s.tree_rows()
+        let name = b.s.tree.rows[last].path.clone()
+        b.tree_click(last, 2u64)
+        assert b.s.docs[b.s.active].path == name && !b.s.docs[b.s.active].preview
+        b.s.tree.first = 0u64
+        b.tree_click(0u64, 2u64)
+        assert b.s.tree.rows[0].open
+    }
+}
+
+test "keys that follow a click in the tree wait for the file" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w", "/w/file2.txt"])
+        b.read_tree()
+        let y = TAB_BAR_H + 2.5 * TREE_ROW_H
+        b.w.input_with(mut b.s, .Move { x: 100.0, y }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x: 100.0, y }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x: 100.0, y }, no_terminal, on)
+        b.click_editor()
+        b.key(.Enter, ui.Mods {})
+        assert b.text() == "text of file2.txt"
+        b.serve_all()
+        assert b.text() == "te\nxt of File1.txt" && !b.s.docs[1].preview && b.s.docs[0].buffer.text() == "text of file2.txt"
+    }
+}
+
+test "the tree knows when it has the keyboard, and keys do nothing to a hidden row" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        b.read_tree()
+        b.w.input_with(mut b.s, .Focus { id: pane_id(.Tree) }, no_terminal, on)
+        assert b.s.focus == .Tree
+        b.w.input_with(mut b.s, .Focus { id: pane_id(.Editor) }, no_terminal, on)
+        assert b.s.focus == .Editor
+        b.s.tree.selected = "/w/src/main.blood"
+        b.w.input_with(mut b.s, .Focus { id: pane_id(.Tree) }, no_terminal, on)
+        b.key(.Enter, ui.Mods {})
+        assert !b.s.tree.rows[0].open && b.s.tree.selected == "/w/Docs"
+    }
+}
+
+test "Refresh reads folders whose time of change stays the same, and a lost root is reported once" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        b.read_tree()
+        b.look_again()
+        put("/w/zz", "")
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .RefreshTree, mut cmds)
+        b.read_tree()
+        assert names(b.s).ends_with("zz ")
+        std.sys.Fs.remove_tree("/w") ?? ()
+        b.look_again()
+        assert b.s.status.contains("Could not read /w")
+        b.s.status = "other"
+        b.look_again()
+        assert b.s.status == "other"
+    }
+}
+
+test "a second click counts only for the row that the first one pressed" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        b.read_tree()
+        b.tree_click(3u64, 1u64)
+        assert b.s.docs[0].preview
+        // Empty space below the rows.
+        b.tree_click(12u64, 2u64)
+        assert b.s.docs[0].preview && b.s.focus == .Tree
+        b.tree_click(2u64, 1u64)
+        b.s.tree_wheel(0.0, false)
+        b.s.tree_down(3.5 * TREE_ROW_H, 2u32)
+        b.serve_all()
+        assert b.text() == "text of file2.txt" && b.s.docs[0].preview && b.s.focus == .Tree
+    }
+}
+
+test "the buttons above the tree give the keyboard back" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w", "/w/file2.txt"])
+        b.read_tree()
+        for name in ["refresh", "collapse"] {
+            b.w.input_with(mut b.s, .Focus { id: pane_id(.Editor) }, no_terminal, on)
+            let id = ui.key("window").child("root").child("middle").child("sidebar").child("head").child(name)
+            b.w.input_with(mut b.s, .Focus { id }, no_terminal, on)
+            b.key(.Enter, ui.Mods {})
+            b.serve_all()
+            let before = b.text()
+            b.key(.Space, ui.Mods {})
+            assert b.text().len() == before.len() + 1u64
+        }
+    }
+}
+
+test "opening another folder drops the questions about the first" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        let asks: std.sync.Channel<Look> = std.sync.Channel.new(0u64)
+        let answers: std.sync.Channel<Seen> = std.sync.Channel.new(0u64)
+        let _ = b.s.swap_folders(asks, answers)
+        assert b.s.tree.waiting > 0u64
+        b.s.open_folder("/w/src")
+        let _ = b.s.swap_folders(asks, answers)
+        let first: Option<str> = if asks.try_recv() is .Ok(ask) { .Some(ask.path.clone()) } else { .None }
+        assert first == .Some("/w/src")
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+    }
+}

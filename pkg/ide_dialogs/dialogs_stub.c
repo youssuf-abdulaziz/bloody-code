@@ -6,6 +6,11 @@ int64_t ide_dialog_open(const uint8_t *dir, uint64_t dir_len, uint8_t *out, uint
     return -1;
 }
 
+int64_t ide_dialog_folder(const uint8_t *dir, uint64_t dir_len, uint8_t *out, uint64_t out_cap) {
+    (void)dir; (void)dir_len; (void)out; (void)out_cap;
+    return -1;
+}
+
 int64_t ide_dialog_save(const uint8_t *dir, uint64_t dir_len, const uint8_t *name, uint64_t name_len, uint8_t *out, uint64_t out_cap) {
     (void)dir; (void)dir_len; (void)name; (void)name_len; (void)out; (void)out_cap;
     return -1;

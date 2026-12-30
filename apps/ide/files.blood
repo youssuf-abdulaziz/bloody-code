@@ -16,10 +16,15 @@ fn look_up(path: str) -> (str, Option<Stamp>) needs { std.sys.Fs } fails { std.s
 const BINARY_PROBE: u64 = 8192
 
 fn read_file(real: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let text = std.sys.Fs.read_text(real)?
-    // Changing the line endings of a program or an image would break it.
-    for i in 0u64..std.num.min<u64>(text.len(), BINARY_PROBE) { if text.byte(i) == 0u8 { fail std.Malformed { at: i } } }
-    text
+    // Changing the line endings of a program or an image would break it. Looked at first, because a video
+    // is large.
+    let start = std.bytes.Bytes.new()
+    let fd = std.sys.Fs.open(real, .Read)?
+    let read: Result<u64, std.sys.IoError> = try { std.sys.Fs.read_at(fd, 0u64, BINARY_PROBE, mut start)? }
+    std.sys.Fs.close(move fd) ?? ()
+    if read is .Err(e) { fail e }
+    for i in 0u64..start.len() { if start.view_of()[i] == 0u8 { fail std.Malformed { at: i } } }
+    std.sys.Fs.read_text(real)?
 }
 
 /// Opens a file. A path where nothing exists yet gives an empty document that saving creates.
@@ -249,6 +254,8 @@ fn App.answer(mut s: App, a: Answer) {
 fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     match q {
         .Open => s.open_files()
+        .OpenFolder => s.choose_folder()
+        .OpenFromTree { path, keep } => s.open_from_tree(path, keep)
         .Save { id, how, closing } => {
             // A save that failed, or a name that was not given, calls off the rest of the closing.
             if closing && s.closing is .None { return }
