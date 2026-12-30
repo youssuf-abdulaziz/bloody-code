@@ -12,9 +12,12 @@ The Bloody Code app: tabs, the editor, the integrated terminal and a status bar 
 
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
 Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
-common one is used throughout. A file that another program changed is only replaced by a second save.
+common one is used throughout. A file that another program changed is only
+replaced after asking. Replacing a file does not keep its hard links or, on Windows, its hidden flag and
+its own access rules.
 
-There is no crash recovery yet: changes that were not saved are lost if the app itself is killed. Open
+There is no crash recovery yet: changes that were not saved are lost if the app
+is killed, and Windows may not wait for an answer when you sign out or shut down. Open
 files do not reload when they change on disk. The file dialogs do not work on Linux. There is also no
 file explorer, search or settings, and painted text is not exposed to screen readers.
 

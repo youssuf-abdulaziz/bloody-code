@@ -27,6 +27,9 @@ enum Msg {
     FocusPane { pane: Pane }
 }
 
+@derive(Copy, Eq, Show)
+enum SaveHow { Plain, Rename, Replace }
+
 /// Something `update` wants from the outside world. The app loop serves these in order.
 enum Request {
     Copy { text: str }
@@ -34,7 +37,7 @@ enum Request {
     ToTerminal { input: ui.terminal.PaneInput }
     Open
     /// `closing` marks a save that belongs to closing, which stops when that is called off.
-    Save { id: u64, rename: bool, closing: bool }
+    Save { id: u64, how: SaveHow, closing: bool }
 }
 
 /// The whole window's state. The terminal's process lives outside it, in the app loop.
@@ -44,8 +47,8 @@ struct App {
     next_id: u64 = 0
     /// What is being closed, while the user is asked about unsaved changes or they are being saved.
     closing: Option<Closing> = .None
-    /// The question about unsaved changes is on screen.
-    asking: bool = false
+    /// The question on screen.
+    question: Option<Question> = .None
     /// The window must close.
     quit: bool = false
     active: u64 = 0
@@ -107,7 +110,7 @@ fn App.new(move docs: Vec<Document>) -> App {
 
 /// The node that takes the keyboard: the focused pane, or the question in front of it.
 fn App.focus_id(s: App) -> ui.Id {
-    if s.asking { return save_button_id() }
+    if s.question is .Some(q) { return default_button_id(q) }
     let id = pane_id(s.focus)
     if s.focus == .Terminal && s.terminal_asks { id.child(ANSWER_KEY) } else { id }
 }
@@ -286,8 +289,8 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
 
 /// Handles one message, and leaves the document ready to draw: the window may draw right after this.
 fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    if s.asking && is_editor_input(msg) && !(msg is .EditorUp || msg is .EditorBlur) {
-        // Typed before the question took the keyboard.
+    if s.behind_question(msg) {
+        // Sent before the question took the keyboard.
     } else if (s.deferred.len() > 0u64 || s.pasting()) && waits_for_paste(msg) {
         if msg is .SelectTab { .. } { cmds.focus(pane_id(.Editor)) }
         s.deferred.push(move msg)
@@ -320,13 +323,18 @@ fn waits_for_paste(msg: Msg) -> bool {
     is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow
 }
 
+/// Whether a question on screen must keep this message from the files behind it.
+fn App.behind_question(s: App, msg: Msg) -> bool {
+    s.question is .Some(_) && waits_for_paste(msg) && !(msg is .EditorUp || msg is .EditorBlur || msg is .CloseWindow)
+}
+
 fn editor_input(mut s: App, msg: Msg) {
     match msg {
-        .NewFile => { s.add_document(Document.new("", "")); s.refocus = true }
+        .NewFile => { s.finish_composing(); s.add_document(Document.new("", "")); s.refocus = true }
         .OpenFile => { s.finish_composing(); s.requests.push(.Open) }
         .Save { rename } => {
             s.finish_composing()
-            s.requests.push(.Save { id: s.docs[s.active].id, rename, closing: false })
+            s.requests.push(.Save { id: s.docs[s.active].id, how: if rename { .Rename } else { .Plain }, closing: false })
         }
         .CloseTab { id } => s.close(.Tab { id: id ?? s.docs[s.active].id })
         .CloseWindow => s.close(.Window)

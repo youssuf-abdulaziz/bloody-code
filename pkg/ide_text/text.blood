@@ -367,6 +367,13 @@ priv fn has_bytes(b: TextBuffer, line: u64, col: u64, count: u64) -> bool {
     true
 }
 
+priv fn record(mut b: TextBuffer, move edit: Edit) {
+    // The saved text was among the entries that `redo.clear` is about to drop.
+    if b.saved is .Some(n) && n > b.undo.len() { b.saved = .None }
+    b.undo.push(move edit)
+    b.redo.clear()
+}
+
 /// Replaces `count` bytes starting at `(line, col)` with `text` as one undo entry. Returns false when
 /// out of range.
 pub fn TextBuffer.replace(mut b: TextBuffer, line: u64, col: u64, count: u64, text: str) -> bool {
@@ -377,10 +384,7 @@ pub fn TextBuffer.replace(mut b: TextBuffer, line: u64, col: u64, count: u64, te
         return true
     }
     let removed = apply_replace(mut b, line, col, count, text)
-    // The saved text was among the entries that `redo.clear` is about to drop.
-    if b.saved is .Some(n) && n > b.undo.len() { b.saved = .None }
-    b.undo.push(Edit { line, col, removed, inserted: text.clone() })
-    b.redo.clear()
+    record(mut b, Edit { line, col, removed, inserted: text.clone() })
     true
 }
 
@@ -460,8 +464,7 @@ pub fn TextBuffer.replace_all(mut b: TextBuffer, needle: str, replacement: str) 
         let .Some(at) = b.find(needle, from) else { break }
         let pos = b.position_of(at)
         let removed = apply_replace(mut b, pos.line, pos.col, needle.len(), replacement)
-        b.undo.push(Edit { line: pos.line, col: pos.col, removed, inserted: replacement.clone() })
-        b.redo.clear()
+        record(mut b, Edit { line: pos.line, col: pos.col, removed, inserted: replacement.clone() })
         count += 1
         from = at + replacement.len()
     }

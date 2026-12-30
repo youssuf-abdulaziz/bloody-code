@@ -18,6 +18,7 @@ fn Bench.serve(mut b: Bench) needs { std.sys.Fs, ui.desktop.Host } {
     b.s.finish_saved_close()
     b.s.settle()
     b.frame()
+    if std.mem.replace(mut b.s.refocus, false) { b.w.input_with(mut b.s, .Focus { id: b.s.focus_id() }, no_terminal, on) }
 }
 
 fn Bench.press(mut b: Bench, ch: u32) needs { std.sys.Fs, ui.desktop.Host } {
@@ -61,7 +62,7 @@ test "undoing back to the saved text clears the unsaved mark, and saving keeps t
     }
 }
 
-test "a file another program changed is not replaced until the second save" {
+test "a file another program changed is only replaced after asking" {
     provide { std.sys.MemFs, ui.desktop.Host.Memory } {
         std.sys.Fs.write("/a", std.bytes.of_str("one"))?
         let b = opened(["/a"])
@@ -70,8 +71,16 @@ test "a file another program changed is not replaced until the second save" {
         b.press('s')
         assert on_disk("/a") == "someone else's"
         assert b.s.docs[0].buffer.is_modified()
-        assert b.s.status.contains("changed by another program")
+        assert b.s.question is .Some(.Replace { .. })
+        // Neither a repeated shortcut nor Enter is enough.
         b.press('s')
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert on_disk("/a") == "someone else's" && b.s.question is .None
+        b.press('s')
+        b.key(.Tab, ui.Mods {})
+        b.key(.Enter, ui.Mods {})
+        b.serve()
         assert on_disk("/a") == "mine one"
         // A deleted file is made again.
         std.sys.Fs.remove("/a")?
@@ -93,7 +102,7 @@ test "a save that fails says why and keeps the changes" {
         update(mut b.s, .CloseWindow, mut cmds)
         update(mut b.s, .Answer { answer: .Save }, mut cmds)
         b.serve()
-        assert !b.s.quit && !b.s.asking && b.s.closing is .None
+        assert !b.s.quit && b.s.question is .None && b.s.closing is .None
     }
 }
 
@@ -129,6 +138,55 @@ test "opening files adds tabs, and an open file is shown instead of opened twice
     }
 }
 
+test "one file has one tab, whatever name it is opened by" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("A"))?
+        let b = opened(["/a", "/./a", "//a", "/b"])
+        assert b.s.docs.len() == 2u64
+        b.s.type_text("1")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/b"))
+        b.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true })
+        b.serve()
+        assert b.s.status.contains("open in another tab") && b.s.docs[0].path == "/a"
+    }
+}
+
+test "a binary file is refused" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.Fs.write("/bin", [0u8, 1u8, 13u8, 10u8])?
+        let b = opened(["/bin"])
+        assert b.s.docs[0].name() == "Untitled" && b.s.status.contains("binary")
+    }
+}
+
+test "saving and closing in one go leaves no question behind" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let b = opened(["/a", "/b"])
+        b.s.type_text("1")
+        b.key(.Char { ch: 's' }, CTRL)
+        b.press('w')
+        assert on_disk("/a") == "1"
+        assert b.s.question is .None && b.s.docs.len() == 1u64
+    }
+}
+
+test "a click beside the buttons leaves Enter working, and composed text survives a new tab" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let b = opened([])
+        b.w.input_with(mut b.s, .Preedit { text: "に" }, no_terminal, on)
+        b.press('n')
+        assert b.s.docs.len() == 2u64 && b.s.docs[0].buffer.text() == "に"
+        b.s.select_tab(0u64)
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/n"))
+        b.press('w')
+        b.click(0.0, 0.0, false)
+        assert b.s.question is .Some(.Unsaved)
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert on_disk("/n") == "に"
+    }
+}
+
 test "closing a tab with changes asks, and each answer does what it says" {
     provide { std.sys.MemFs, ui.desktop.Host.Memory } {
         std.sys.Fs.write("/a", std.bytes.of_str("A"))?
@@ -136,14 +194,14 @@ test "closing a tab with changes asks, and each answer does what it says" {
         let b = opened(["/a", "/b"])
         b.s.type_text("1")
         b.press('w')
-        assert b.s.asking
+        assert b.s.question is .Some(.Unsaved)
         // The question holds the keyboard: nothing reaches the text or the shortcuts behind it.
         b.w.input_with(mut b.s, .Commit { text: "x" }, no_terminal, on)
         b.press('n')
         assert b.s.docs.len() == 2u64
         assert b.text() == "1A"
         b.key(.Escape, ui.Mods {})
-        assert !b.s.asking && b.s.docs.len() == 2u64
+        assert b.s.question is .None && b.s.docs.len() == 2u64
         b.w.input_with(mut b.s, .Commit { text: "2" }, no_terminal, on)
         assert b.text() == "12A"
         // Save is the default answer.

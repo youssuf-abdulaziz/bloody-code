@@ -13,10 +13,12 @@ struct Format {
 }
 
 /// What the file system said about a file when it was last read or written.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq)
 struct Stamp {
     modified: std.time.Timestamp
     len: u64
+    /// Which file it is, whatever name leads to it.
+    file: Option<std.sys.FileId>
 }
 
 /// One open file: its text, caret and scroll position.
