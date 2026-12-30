@@ -150,10 +150,7 @@ fn App.show_match(mut s: App, at: u64) {
     s.show_line(m.start.line, ((FIND_TOP + s.find_height()) / s.metrics.line_height.to_f32()).to_u64() + 1u64)
     s.docs[i].caret = m.start
     s.reveal_caret()
-    s.docs[i].caret = m.end
-    s.docs[i].anchor = m.start
-    s.docs[i].goal_cell = .None
-    s.docs[i].stale = true
+    s.docs[i].select(m.start, m.end)
     s.reveal_caret()
 }
 
@@ -296,6 +293,7 @@ fn App.replace_every(mut s: App) {
     let i = s.active
     let vp = s.docs[i].vp
     let caret = s.docs[i].caret
+    let anchor = s.docs[i].anchor
     let result = ide_search.Replaced { text: "", count: 0u64, kept: [] }
     let ok = true
     try { result = ide_search.replace_all(query, s.docs[i].buffer, s.find.with.value, [caret, pos(vp.first_line, 0)])? } catch { ide_search.SearchError { why } => { s.find.error = "Nothing was replaced: ${why}"; ok = false } }
@@ -313,7 +311,10 @@ fn App.replace_every(mut s: App) {
         s.docs[i].vp.first_line = s.docs[i].buffer.position_of(result.kept[1u64]).line
         // The line can be much shorter now.
         s.reveal_caret()
-        if s.docs[i].buffer.revision() != s.find.revision { s.docs[i].buffer.set_carets(caret, after) }
+        if s.docs[i].buffer.revision() != s.find.revision {
+            s.docs[i].buffer.set_carets(caret, after)
+            s.docs[i].buffer.set_selected(caret, anchor)
+        }
     }
     s.find.note = if result.count == 1u64 { "Replaced 1 occurrence" } else { "Replaced ${result.count} occurrences" }
 }

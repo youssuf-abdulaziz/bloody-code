@@ -283,7 +283,7 @@ A release candidate passes when this script passes on a clean install on the Gat
 
 1. Launch with a clean user-data directory. Welcome shows Open Folder, Open File, and shortcut hints. Open the sample workspace through the native dialog.
 2. Explorer populates lazily; `.git` is hidden; expanding `src` shows files; create `notes.md`, rename it to `NOTES.md`, then delete it to trash and confirm removal.
-3. Quick Open (`Mod+P`) finds and opens `src/main.blood`; the tab is preview until you type, then becomes permanent. Status bar shows `Blood`, `Ln 1, Col 1`, `Spaces: 4`, `UTF-8`, `LF`.
+3. Quick Open (`Mod+P`) finds and opens `src/main.blood`; `Enter` opens it for good. Status bar shows `Blood`, `Ln 1, Col 1`, `Spaces: 4`, `UTF-8`, `LF`.
 4. Type a new function with braces and comments: auto-indent, bracket closing/step-over, and comment toggle behave correctly. Type a partial symbol and accept a word-completion suggestion with `Tab`. Undo and redo restore the exact text and selections.
 5. Introduce a type error and save. Within 2 seconds a squiggle appears, Problems count updates, and the Problems panel entry jumps to the error. Fix it; the diagnostic disappears.
 6. On a valid symbol, hover shows its signature; `F12` jumps to its definition; `Alt+Left` returns; `Mod+Shift+O` lists document symbols and jumps to one.

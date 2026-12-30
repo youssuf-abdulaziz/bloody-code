@@ -72,6 +72,10 @@ struct Document {
     caret: ide_text.Position
     /// The other end of the selection; equal to `caret` when nothing is selected.
     anchor: ide_text.Position
+    /// One level of indentation in this file.
+    indent: str = "    "
+    /// Closing brackets and quotes that were added by themselves, the innermost last.
+    closers: Vec<Closer> = []
     /// Cell the caret returns to when it moves up or down past shorter lines.
     goal_cell: Option<u64> = .None
     decorations: ide_editor.Decorations = ide_editor.Decorations {}
@@ -122,11 +126,13 @@ fn decode(text: str) -> (Format, str) {
 
 fn Document.new(path: str, text: str) -> Document {
     let (format, clean) = decode(text)
+    let buffer = ide_text.TextBuffer.from_text(clean)
     Document {
+        indent: guess_indent(buffer),
         format,
         path: path.clone(),
         disk: Digest.of(text),
-        buffer: ide_text.TextBuffer.from_text(clean),
+        buffer: move buffer,
         cache: ide_editor.HighlightCache.new(language_of(path)),
         caret: pos(0, 0),
         anchor: pos(0, 0),
@@ -172,6 +178,23 @@ fn Document.selected_text(d: Document) -> str {
 
 /// Puts the caret at `to`, keeping the anchor when `extend` grows a selection, and scrolls to it.
 fn Document.move_to(mut d: Document, to: ide_text.Position, extend: bool) {
+    d.buffer.end_typing()
+    d.place(to, extend)
+}
+
+/// Selects from `anchor` to `caret` without scrolling.
+fn Document.select(mut d: Document, anchor: ide_text.Position, caret: ide_text.Position) {
+    d.buffer.end_typing()
+    d.closers.clear()
+    d.anchor = anchor
+    d.caret = caret
+    d.goal_cell = .None
+    d.stale = true
+}
+
+fn Document.place(mut d: Document, to: ide_text.Position, extend: bool) {
+    // Elsewhere on the line the closing characters are still the ones that were added.
+    if to.line != d.caret.line { d.closers.clear() }
     d.caret = to
     if !extend { d.anchor = to }
     d.goal_cell = .None
@@ -182,9 +205,16 @@ fn Document.move_to(mut d: Document, to: ide_text.Position, extend: bool) {
 /// Brings colors in line with the text right away, so nothing drawn before the next `prepare` can use
 /// spans from the old text.
 fn Document.edited(mut d: Document, caret: ide_text.Position) {
+    d.buffer.end_typing()
+    d.typed(caret)
+}
+
+/// `edited` after a step of typing, which the next step may continue.
+fn Document.typed(mut d: Document, caret: ide_text.Position) {
     d.cache.sync(mut d.buffer)
     d.decorations.brackets = .None
-    d.move_to(caret, false)
+    d.closers.clear()
+    d.place(caret, false)
 }
 
 fn end_of(at: ide_text.Position, text: str) -> ide_text.Position {
@@ -198,15 +228,22 @@ fn end_of(at: ide_text.Position, text: str) -> ide_text.Position {
 /// Types or pastes `text` over the selection.
 fn Document.replace_selection(mut d: Document, text: str) {
     let at = match d.selection() { .Some(r) => r.start, .None => d.caret }
-    if d.buffer.replace(at.line, at.col, d.selected_text().len(), text) { at = end_of(at, text) }
+    let was = (d.caret, d.anchor)
+    let count = d.selected_text().len()
+    let rest = if text.contains("\n") { [] } else { d.closers_after(d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }, text.len()) }
+    if (count > 0u64 || text.len() > 0u64) && d.buffer.replace(at.line, at.col, count, text) {
+        d.buffer.set_selected(was.0, was.1)
+        at = end_of(at, text)
+    }
     d.edited(at)
+    d.closers = move rest
 }
 
-/// Bytes of indentation one step to the left removes from a line.
-fn indent_len(text: str) -> u64 {
+/// Bytes of indentation one step of `size` spaces to the left removes from a line.
+fn indent_len(text: str, size: u64) -> u64 {
     if text.len() > 0u64 && text.byte(0u64) == '\t' { return 1u64 }
     let n = 0u64
-    while n < TAB_SIZE && n < text.len() && text.byte(n) == ' ' { n += 1u64 }
+    while n < size && n < text.len() && text.byte(n) == ' ' { n += 1u64 }
     n
 }
 
@@ -219,12 +256,13 @@ fn Document.indent(mut d: Document, left: bool) {
     let anchor = d.anchor
     let out = ""
     let old = 0u64
+    let size = if d.indent == "\t" { TAB_SIZE } else { d.indent.len() }
     for line in r.start.line..last + 1u64 {
         let text = d.buffer.line(line)
-        let cut = if left { indent_len(text) } else { 0u64 }
-        let add = if left || text.len() == 0u64 { 0u64 } else { TAB_SIZE }
+        let cut = if left { indent_len(text, size) } else { 0u64 }
+        let add = if left || text.len() == 0u64 { 0u64 } else { d.indent.len() }
         if line > r.start.line { out.push("\n"); old += 1u64 }
-        if add > 0u64 { out.push("    ") }
+        if add > 0u64 { out.push(d.indent) }
         out.push(text[cut..])
         old += text.len()
         // An end of the selection at the start of a line stays there, so it covers the new indentation.
@@ -232,9 +270,11 @@ fn Document.indent(mut d: Document, left: bool) {
         if anchor.line == line && (left || anchor.col > 0u64) { anchor.col = anchor.col + add - std.num.min<u64>(cut, anchor.col) }
     }
     if out.len() == old { return }
-    let _ = d.buffer.replace(r.start.line, 0u64, old, out)
+    let was = (d.caret, d.anchor)
+    if d.buffer.replace(r.start.line, 0u64, old, out) { d.buffer.set_selected(was.0, was.1) }
     d.edited(caret)
     d.anchor = anchor
+    d.buffer.set_selects(caret, anchor)
 }
 
 fn Document.step_left(d: Document) -> ide_text.Position {
@@ -253,8 +293,7 @@ fn Document.step_right(d: Document) -> ide_text.Position {
 
 /// Deletes the selection, or else from the caret to `to`.
 fn Document.erase(mut d: Document, to: ide_text.Position) {
-    if d.caret == d.anchor { d.anchor = to }
-    if d.caret != d.anchor { d.replace_selection("") }
+    if d.selection() is .Some(r) { d.change(r, "") } else if to != d.caret { d.change(if before(to, d.caret) { ide_editor.Range { start: to, end: d.caret } } else { ide_editor.Range { start: d.caret, end: to } }, "") }
 }
 
 fn Document.move_lines(mut d: Document, delta: i64, extend: bool) {
@@ -285,7 +324,13 @@ fn Document.word_at(d: Document, at: ide_text.Position) -> ide_editor.Range {
 
 fn Document.history(mut d: Document, redo: bool) {
     let done = if redo { d.buffer.redo() } else { d.buffer.undo() }
-    if done { d.edited(d.buffer.history_caret()) }
+    if done {
+        let rest: Vec<Closer> = []
+        if d.buffer.history_change() is .Some((at, out, into)) { rest = d.closers_after(ide_editor.Range { start: at, end: pos(at.line, at.col + out) }, into) }
+        d.edited(d.buffer.history_caret())
+        d.closers = move rest
+        d.anchor = d.buffer.history_anchor()
+    }
 }
 
 /// Finishes the work a frame needs. Leaves `colored` false while a far jump is still being colored:

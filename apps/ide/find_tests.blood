@@ -8,8 +8,10 @@ fn finding(text: str, term: str) -> Bench {
     b
 }
 
-/// The selection as "line:col-line:col", and the count in the find bar.
-fn Bench.at_match(b: Bench) -> str {
+/// The selection as "line:col-line:col", and the count in the find bar, once the search is done. On a busy
+/// computer it takes more than one frame.
+fn Bench.at_match(mut b: Bench) -> str {
+    while b.s.find.search is .Some(_) { b.s.settle() }
     let d = b.s.docs[b.s.active]
     "${d.anchor.line}:${d.anchor.col}-${d.caret.line}:${d.caret.col} ${b.s.find_count()}"
 }

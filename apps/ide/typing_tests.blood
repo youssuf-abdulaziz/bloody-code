@@ -1,0 +1,337 @@
+namespace ide
+
+/// Types like the keyboard does, with `|` in `text` for where the caret starts.
+fn typing(text: str, keys: str) -> Bench { typing_in("a.blood", text, keys) }
+
+fn typing_in(path: str, text: str, keys: str) -> Bench {
+    let at = 0u64
+    while at < text.len() && text.byte(at) != '|' { at += 1u64 }
+    let b = bench("")
+    let d = Document.new(path, text.replace("|", ""))
+    let caret = end_of(pos(0, 0), text[..at])
+    d.move_to(caret, false)
+    b.s.docs = [move d]
+    b.s.relayout()
+    b.frame()
+    b.keys(keys)
+    b
+}
+
+/// `\n` is Enter, `\b` in the text is written as `<`, and the rest is typed.
+fn Bench.keys(mut b: Bench, keys: str) {
+    for i in 0u64..keys.len() {
+        let c = keys[i..i + 1u64]
+        if c == "\n" { b.key(.Enter, ui.Mods {}) } else if c == "<" { b.key(.Backspace, ui.Mods {}) } else if c == "\t" { b.key(.Tab, ui.Mods {}) } else {
+            b.w.input_with(mut b.s, .Commit { text: c.clone() }, no_terminal, on)
+            b.frame()
+        }
+    }
+}
+
+/// The text with `|` at the caret.
+fn Bench.seen(b: Bench) -> str {
+    let d = b.s.docs[b.s.active]
+    let out = ""
+    for line in 0u64..d.buffer.line_count() {
+        if line > 0u64 { out.push("\n") }
+        let text = d.buffer.line(line)
+        if d.caret.line == line { out.push(text[..d.caret.col]); out.push("|"); out.push(text[d.caret.col..]) } else { out.push(text) }
+    }
+    out
+}
+
+test "brackets and quotes close themselves, and typing the end steps over it" {
+    for (text, keys, want) in [
+        ("|", "f(a", "f(a|)"), ("|", "f(a)", "f(a)|"), ("|", "f([{", "f([{|}])"), ("|", "f([]);", "f([]);|"),
+        ("|", "f(\"a\")", "f(\"a\")|"), ("|", "(<", "|"), ("|", "((<", "(|)"), ("|", "(a<<", "|"),
+        ("|word", "(", "(|word"), ("|", "don't", "don't|"), ("// |", "(\"", "// (\"|"), ("\"a|b\"", "(", "\"a(|b\""),
+        // Only what was added by itself is stepped over or deleted.
+        ("f(|)", ")", "f()|)"), ("(|)", "<", "|)"), ("|", "'a'", "'a'|"),
+    ] {
+        let b = typing(text, keys)
+        assert b.seen() == want
+    }
+    // Prose has apostrophes and quotes of its own.
+    assert typing_in("notes", "|", "(\"").seen() == "(\"|)"
+}
+
+test "Enter keeps the indentation, goes deeper after a bracket and goes on with a comment" {
+    for (text, keys, want) in [
+        ("    a|", "\nb", "    a\n    b|"), ("fn a() |", "{\nb", "fn a() {\n    b|\n}"), ("  f(\n    a|", "\n", "  f(\n    a\n    |"),
+        ("{|", "\n\n}", "{\n\n}|"), ("    /// a|", "\nb", "    /// a\n    /// b|"), ("a // b|", "\n", "a // b\n|"),
+        ("\tif {|", "\n", "\tif {\n\t\t|"), ("|  a", "\n", "\n|  a"), ("  a {\n    b|", "\n}", "  a {\n    b\n  }|"),
+        ("\"x(|", "\n", "\"x(\n|"),
+    ] {
+        let b = typing(text, keys)
+        assert b.seen() == want
+    }
+}
+
+test "the steps of typing are undone one by one" {
+    let b = typing("|", "f(a b")
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "f(a|)"
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "f(|)"
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "f|"
+    b.key(.Char { ch: 'y' }, CTRL)
+    assert b.seen() == "f(|)"
+    let b = typing("a {\n    b|", "\n}")
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "a {\n    b\n    |"
+    // A click between two letters ends the step.
+    let b = typing("|", "ab")
+    b.click(2.0, 0.0, false)
+    b.keys("c")
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == "ab"
+}
+
+test "an opening character goes around the selection" {
+    let b = typing("a |bc d", "")
+    b.key(.End, SHIFT)
+    b.keys("(")
+    assert b.text() == "a (bc d)" && b.s.docs[0].selected_text() == "bc d"
+    b.keys("\"")
+    assert b.text() == "a (\"bc d\")" && b.s.docs[0].selected_text() == "bc d"
+    b.keys("x")
+    assert b.text() == "a (\"x\")"
+}
+
+test "moving and deleting by word" {
+    let word = if std.os.target() is .MacOs { ui.Mods { opt: true } } else { CTRL }
+    let b = typing("|let é_x = foo.bar();\n  end", "")
+    let stops: Vec<u64> = []
+    for _ in 0u64..9u64 { b.key(.Right, word); stops.push(b.caret().1) }
+    assert stops == [3, 8, 10, 14, 15, 18, 21, 5, 5]
+    stops.clear()
+    for _ in 0u64..9u64 { b.key(.Left, word); stops.push(b.caret().1) }
+    assert stops == [2, 0, 18, 15, 14, 11, 9, 4, 0]
+    for (text, left, want) in [("foo.bar|", true, "foo.|"), ("foo   |", true, "foo|"), ("foo |", true, "|"), ("a\n|b", true, "a|b"), ("|  b", false, "|b"), ("|foo bar", false, "| bar"), ("a|\nb", false, "a|b")] {
+        let b = typing(text, "")
+        b.key(if left { .Backspace } else { .Delete }, word)
+        assert b.seen() == want
+    }
+    let b = typing("    ab|", "")
+    for want in ["    |ab", "|    ab", "    |ab"] { b.key(.Home, ui.Mods {}); assert b.seen() == want }
+}
+
+test "Ctrl+/ turns lines into comments and back" {
+    let slash: ui.KeyIn = .Char { ch: '/' }
+    for (path, text, there, back) in [
+        ("a.blood", "    a|b", "    // a|b", "    a|b"), ("a.py", "|x", "# |x", "|x"), ("a.html", "  <b>|", "  <!-- <b>| -->", "  <b>|"),
+        ("a.sql", "x|", "-- x|", "x|"), ("a.blood", "|", "// |", "|"),
+    ] {
+        let b = typing_in(path, text, "")
+        b.key(slash, CTRL)
+        assert b.seen() == there
+        b.key(slash, CTRL)
+        assert b.seen() == back
+        b.key(.Char { ch: 'z' }, CTRL)
+        assert b.seen() == there
+    }
+    // Several lines get the marks below each other, and a line in the middle that is a comment stays one.
+    let b = typing("|  a\n\n    // b\nc", "")
+    b.key(.Down, SHIFT)
+    b.key(.Down, SHIFT)
+    b.key(.End, SHIFT)
+    b.key(slash, CTRL)
+    assert b.text() == "  // a\n\n  //   // b\nc"
+    b.key(slash, CTRL)
+    assert b.text() == "  a\n\n    // b\nc"
+}
+
+test "copying and cutting without a selection take the whole line" {
+    let b = typing("one\ntw|o\nthree", "")
+    b.key(.Char { ch: 'c' }, CTRL)
+    assert b.s.requests.len() == 1u64 && b.s.line_copy == "two\n" && b.text() == "one\ntwo\nthree"
+    b.s.paste_text("two\n")
+    assert b.seen() == "one\ntwo\ntw|o\nthree"
+    b.key(.Char { ch: 'x' }, CTRL)
+    assert b.seen() == "one\ntwo\nth|ree"
+    b.key(.Char { ch: 'x' }, CTRL)
+    assert b.seen() == "one\ntw|o"
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "one\ntwo\nth|ree"
+    // Other text goes where the caret is.
+    b.s.paste_text("x\n")
+    assert b.seen() == "one\ntwo\nthx\n|ree"
+    let b = typing("|", "")
+    b.key(.Char { ch: 'x' }, CTRL)
+    assert b.seen() == "|"
+}
+
+test "a triple click takes the line" {
+    let b = bench("one\ntwo\n")
+    for want in ["", "two", "two\n"] {
+        b.click(1.0, 1.0, false)
+        assert b.s.docs[0].selected_text() == want
+    }
+}
+
+test "indentation follows the file" {
+    for (text, want) in [("a\n  b\n    c\n", "  "), ("a\n    b\n", "    "), ("a\n\tb\n", "\t"), ("", "    "), ("a\n        b\n", "        ")] { assert Document.new("x", text).indent == want }
+    assert typing("a {\n  b\n}\nc|", "\t").seen() == "a {\n  b\n}\nc |"
+    assert typing("a {\n  b {|\n}", "\n").seen() == "a {\n  b {\n    |\n}"
+    assert typing("ab|", "\t").seen() == "ab  |"
+}
+
+test "Ctrl+PageDown and Ctrl+PageUp go around the tabs" {
+    let b = bench("one")
+    b.key(.Char { ch: 'n' }, CTRL)
+    b.key(.Char { ch: 'n' }, CTRL)
+    b.key(.PageDown, CTRL)
+    assert b.s.active == 0u64
+    b.key(.PageUp, CTRL)
+    assert b.s.active == 2u64
+}
+
+test "only a closing character that was added is stepped over, wherever the caret went" {
+    let b = typing("|", "arr[0")
+    b.key(.End, ui.Mods {})
+    b.keys("=10")
+    b.key(.Left, ui.Mods {})
+    b.keys("0")
+    assert b.seen() == "arr[0]=10|0"
+    let b = typing("|", "f(")
+    b.key(.Delete, ui.Mods {})
+    b.keys("x")
+    b.key(.Left, ui.Mods {})
+    b.keys("x")
+    assert b.seen() == "f(x|x"
+    let b = typing("|", "print(\"hi")
+    b.key(.Right, ui.Mods {})
+    b.keys(");")
+    assert b.seen() == "print(\"hi\");|"
+    let b = typing("|", "f([1")
+    b.key(.End, ui.Mods {})
+    b.key(.Left, ui.Mods {})
+    b.keys(")")
+    assert b.seen() == "f([1])|"
+    // Letters outside ASCII are typing too.
+    let b = typing("|", "f(\"")
+    b.s.type_keys("é日")
+    b.keys("\")")
+    assert b.seen() == "f(\"é日\")|"
+    let b = typing("|", "na")
+    b.s.type_keys("ï")
+    b.keys("ve")
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == ""
+}
+
+test "what is typed over a selection is undone right, and comes back selected" {
+    let b = typing("abc|", "<")
+    b.key(.Char { ch: 'a' }, CTRL)
+    b.keys("x")
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == "ab" && b.s.docs[0].selected_text() == "ab" && b.s.docs[0].buffer.is_modified()
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "abc|" && !b.s.docs[0].buffer.is_modified()
+    b.key(.Char { ch: 'a' }, CTRL)
+    b.keys("(")
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == "abc" && b.s.docs[0].selected_text() == "abc"
+    // Delete keeps the caret where it was, and words go one by one.
+    let b = typing("ab|cdef", "")
+    for _ in 0u64..3u64 { b.key(.Delete, ui.Mods {}) }
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "ab|cdef"
+    let b = typing("one two|", "")
+    let word = if std.os.target() is .MacOs { ui.Mods { opt: true } } else { CTRL }
+    b.key(.Backspace, word)
+    b.key(.Backspace, word)
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "one |"
+}
+
+test "a string that lost its end gets one quote back, and lines of marks do not go on" {
+    assert typing("\"foo!\"|", "<\"").seen() == "\"foo!\"|"
+    assert typing("\"a\"|", "(").seen() == "\"a\"(|)"
+    assert typing("/* a */|", "(").seen() == "/* a */(|)"
+    for (path, text, want) in [("a.sh", "#!/bin/sh|", "#!/bin/sh\n|"), ("a.sh", "# a|", "# a\n# |"), ("a.blood", "////////|", "////////\n|"), ("a.blood", "//|", "//\n//|")] {
+        assert typing_in(path, text, "\n").seen() == want
+    }
+    for (text, want) in [("remove.exe|", "rem remove.exe|"), ("REM x|", "x|")] {
+        let b = typing_in("a.bat", text, "")
+        b.key(.Char { ch: '/' }, CTRL)
+        assert b.seen() == want
+    }
+}
+
+test "random typing, deleting and undoing always comes back to the start" {
+    let word = if std.os.target() is .MacOs { ui.Mods { opt: true } } else { CTRL }
+    let seed = 7u64
+    for _ in 0u64..60u64 {
+        let first = "fn a(é) {\n    let b = \"日\" // c\n}\n"
+        let b = typing(first, "")
+        for _ in 0u64..60u64 {
+            seed = (seed * 1_103_515u64 + 12_345u64) % 2_147_483_648u64
+            match (seed / 64u64) % 20u64 {
+                0 => b.keys("(")
+                1 => b.keys(")")
+                2 => b.keys("\"")
+                3 => b.keys("{")
+                4 => b.keys("}")
+                5 => b.keys("\n")
+                6 => b.key(.Backspace, ui.Mods {})
+                7 => b.key(.Delete, ui.Mods {})
+                8 => b.key(.Backspace, word)
+                9 => b.key(.Left, SHIFT)
+                10 => b.key(.Right, ui.Mods {})
+                11 => b.key(.Up, SHIFT)
+                12 => b.key(.Down, ui.Mods {})
+                13 => b.key(.Char { ch: '/' }, CTRL)
+                14 => b.key(.Char { ch: 'a' }, CTRL)
+                15 => b.key(.Char { ch: 'x' }, CTRL)
+                16 => b.key(.Char { ch: 'z' }, CTRL)
+                17 => b.key(.Tab, ui.Mods {})
+                18 => b.s.type_keys("é")
+                _ => b.keys("x ")
+            }
+            let d = b.s.docs[0]
+            assert d.buffer.is_modified() || d.buffer.text() == first
+        }
+        while b.s.docs[0].buffer.undo() {}
+        assert b.text() == first && !b.s.docs[0].buffer.is_modified()
+    }
+}
+
+test "closing characters outlive pasting and undoing between them" {
+    let b = typing("|", "f(")
+    b.s.paste_text("x")
+    b.keys(")")
+    assert b.seen() == "f(x)|"
+    let b = typing("|", "f(ab")
+    b.key(.Char { ch: 'z' }, CTRL)
+    b.keys("cd)")
+    assert b.seen() == "f(cd)|"
+    // Only a pair that belongs together goes with one Backspace.
+    let b = typing("|", "(x")
+    b.key(.Left, ui.Mods {})
+    b.keys("(")
+    b.key(.Delete, ui.Mods {})
+    b.key(.Backspace, ui.Mods {})
+    assert b.seen() == "(|)"
+}
+
+test "redo selects again what an edit left selected" {
+    let b = typing("|a\nb\n", "")
+    b.key(.Down, SHIFT)
+    b.key(.Down, SHIFT)
+    b.key(.Tab, ui.Mods {})
+    b.key(.Char { ch: 'z' }, CTRL)
+    b.key(.Char { ch: 'y' }, CTRL)
+    b.key(.Tab, SHIFT)
+    assert b.text() == "a\nb\n"
+}
+
+test "strings over several lines know where they end" {
+    for (text, keys, want) in [
+        ("\"\"\"\ndoc |\n\"\"\"", "(", "\"\"\"\ndoc (|\n\"\"\""), ("\"\"\"\n  doc|\n\"\"\"", "\n", "\"\"\"\n  doc\n|\n\"\"\""),
+        ("\"\"\"\ndoc\"\"\"|", "(", "\"\"\"\ndoc\"\"\"(|)"),
+    ] { assert typing_in("a.py", text, keys).seen() == want }
+    assert typing_in("a.rs", "fn f<|>", "'a").seen() == "fn f<'a|>"
+    assert typing_in("a.sql", "-----|", "\n").seen() == "-----\n|"
+}

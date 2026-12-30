@@ -166,6 +166,12 @@ pub fn HighlightCache.tone_at(c: HighlightCache, line: u64, col: u64) -> syntax.
     .Plain
 }
 
+/// Whether something that goes over several lines, such as a long string, is still open at the start of a
+/// line. `line` can be one past the last, for the end of the text.
+pub fn HighlightCache.is_open_before(c: HighlightCache, line: u64) -> bool {
+    line <= c.valid && line < c.states.len() && c.states[line] != syntax.start(c.language)
+}
+
 fn HighlightCache.resize_storage(mut c: HighlightCache, count: u64) {
     while c.spans.len() > count {
         let _ = c.spans.pop() ?? Vec.new<syntax.Span>()

@@ -74,7 +74,6 @@ fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Ve
         if s.docs[0].cache.valid_lines() > line && !frame_pending(mut r) { break }
     }
     let handle = r.window_handle(ui.app.MAIN)
-    let base = s.docs[0].buffer.revision()
     let posted: Vec<u64> = []
     let times: Vec<u64> = []
     // The part before the wait for the GPU: handling the key, laying out and encoding the frame.
@@ -90,7 +89,8 @@ fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Ve
             if !post_char(handle, ch) { refused += 1u64 }
         }
         // The turn draws the text as it is now, and only then takes new keys.
-        let drawn = s.docs[0].buffer.revision() - base
+        // Every key moves the caret by one, also one that steps over a closing bracket and changes no text.
+        let drawn = s.docs[0].caret.col
         if !turn(mut r, mut s, mut term, if posted.len() > shown { 0u64 } else { 1u64 }) { return false }
         if drawn > shown && !frame_pending(mut r) {
             if !frame_drawn(mut r) { lost += 1u64 }
