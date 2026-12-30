@@ -25,6 +25,8 @@ enum FindAct {
     Term { change: ui.FieldChange }
     /// The same for the replacement.
     With { change: ui.FieldChange }
+    /// The keyboard moved into a field, which changes nothing in it when the caret was there before.
+    TookField { with: bool }
     Next
     Previous
     /// Up and down in the term go through earlier terms.
@@ -294,7 +296,8 @@ fn App.replace_match(mut s: App) {
 /// Replaces every match as one change.
 fn App.replace_every(mut s: App) {
     let query = s.find.wanted()
-    if query.text.len() == 0u64 { return }
+    // A search that failed would fail again, after holding up the window.
+    if query.text.len() == 0u64 || s.find.error.len() > 0u64 { return }
     s.find.remember()
     let i = s.active
     let vp = s.docs[i].vp
@@ -314,6 +317,8 @@ fn App.replace_every(mut s: App) {
         s.docs[i].caret = after
         s.docs[i].anchor = after
         s.docs[i].vp.first_line = s.docs[i].buffer.position_of(result.kept[1u64]).line
+        // The line can be much shorter now.
+        s.reveal_caret()
         if s.docs[i].buffer.revision() != s.find.revision { s.docs[i].buffer.set_carets(caret, after) }
     }
     s.find.note = if result.count == 1u64 { "Replaced 1 occurrence" } else { "Replaced ${result.count} occurrences" }
@@ -334,6 +339,7 @@ fn App.find_act(mut s: App, act: FindAct) {
     match act {
         .Term { change } => { s.find_typed(false, change); return }
         .With { change } => { s.find_typed(true, change); return }
+        .TookField { with } => { s.end_edit(false); s.focus = .Find; s.find.in_with = with; return }
         _ => {}
     }
     s.find.note = ""
@@ -376,6 +382,8 @@ fn App.find_typed(mut s: App, with: bool, change: ui.FieldChange) {
 fn send_term(move change: ui.FieldChange) -> Msg { .Find { act: .Term { change: move change } } }
 
 fn send_with(move change: ui.FieldChange) -> Msg { .Find { act: .With { change: move change } } }
+
+fn field_reply(e: ui.InputEvent, with: bool) -> ui.Reply<Msg> { if e.kind is .Focus { .Send(.Find { act: .TookField { with } }) } else { .Pass } }
 
 /// Alt on Windows and Linux. On macOS Option alone types characters.
 fn find_toggle_mods() -> ui.Mods { if std.os.target() is .MacOs { ui.Mods { cmd: true, opt: true } } else { ui.Mods { opt: true } } }
@@ -420,6 +428,7 @@ fn draw_find(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: FIND_ROW_H }, align: .Center, gap: 2.0 }) { mut v =>
                 find_button(mut v, t, "more", if f.replace { "▾" } else { "▸" }, "Toggle Replace", 20.0, .ShowReplace)
                 v.text_field("term", "Find", f.term, ui.FieldSpec { h: .Fixed { pt: 26.0 }, style: field }, send_term)
+                v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { field_reply(e, false) })
                 v.on_key(.Enter, ui.Mods {}, .Find { act: .Next })
                 v.on_key(.Enter, ui.Mods { shift: true }, .Find { act: .Previous })
                 v.on_key(.Up, ui.Mods {}, .Find { act: .Older })
@@ -442,6 +451,7 @@ fn draw_find(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                 v.row("replace", ui.Box { w: .Fill, h: .Fixed { pt: FIND_ROW_H }, align: .Center, gap: 2.0 }) { mut v =>
                     v.rect("indent", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fill })
                     v.text_field("with", "Replace", f.with, ui.FieldSpec { h: .Fixed { pt: 26.0 }, style: plain }, send_with)
+                    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { field_reply(e, true) })
                     v.on_key(.Enter, ui.Mods {}, .Find { act: .Replace })
                     v.on_key(.Enter, if std.os.target() is .MacOs { ui.Mods { cmd: true } } else { ui.Mods { cmd: true, opt: true } }, .Find { act: .ReplaceAll })
                     v.on_key(.Tab, ui.Mods { shift: true }, .Find { act: .Switch { with: false } })

@@ -304,3 +304,36 @@ test "the find bar fits a narrow window" {
         assert field.w >= 60.0 && close.x + close.w <= width - 16.0
     }
 }
+
+test "clicking into a field that does not change still moves the keyboard there" {
+    let b = finding("a1 a2 a3 a4", "a")
+    b.click(1.0, 3.0, false)
+    b.click_id(find_field_id(false))
+    b.key(.Enter, ui.Mods {})
+    b.refocus()
+    assert b.s.focus == .Find
+    b.write_name("X")
+    assert b.text() == "a1 a2 a3 a4" && b.s.find.term.value == "aX"
+    b.key(.Backspace, ui.Mods {})
+    b.find(.ShowReplace)
+    b.click_id(find_field_id(false))
+    b.click_id(find_field_id(true))
+    assert b.s.find.in_with
+    b.key(.Enter, ui.Mods {})
+    b.refocus()
+    b.key(.Enter, ui.Mods {})
+    b.refocus()
+    assert b.text().len() == 9u64
+}
+
+test "replacing everything in a long line brings the caret back into view" {
+    let text = ""
+    for _ in 0u64..3000u64 { text.push("a") }
+    let b = finding(text, "a+")
+    b.s.docs[0].move_to(pos(0, 3000), false)
+    b.s.reveal_caret()
+    assert b.s.docs[0].vp.scroll_x > 1000.0
+    b.find(.Regex)
+    b.find(.ReplaceAll)
+    assert b.text() == "" && b.s.docs[0].vp.scroll_x == 0.0
+}
