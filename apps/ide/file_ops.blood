@@ -1,0 +1,377 @@
+namespace ide
+
+// Creating, renaming and deleting files from the tree, and the menu that offers it.
+
+@derive(Copy, Eq, Show)
+enum TreeAct { NewFile, NewFolder, Rename, Delete, Reveal, CopyPath, CopyRelative, OpenFolder }
+
+@derive(Copy, Eq, Show)
+enum Naming { File, Folder, Rename }
+
+/// A name being typed in the tree.
+struct Edit {
+    what: Naming
+    /// The folder it is in.
+    folder: str
+    /// The path being renamed; empty for something new.
+    old: str
+    field: ui.TextField = ui.TextField {}
+    /// The last attempt failed. The status bar says why.
+    failed: bool = false
+}
+
+/// The menu of the tree's right button.
+struct TreeMenu {
+    x: f32
+    y: f32
+    acts: Vec<TreeAct>
+    /// The item the arrow keys are on.
+    at: u64 = 0
+}
+
+const MENU_W: f32 = 250.0
+const MENU_ROW_H: f32 = 26.0
+const MENU_PAD: f32 = 5.0
+
+fn TreeAct.label(a: TreeAct) -> str {
+    match a {
+        .NewFile => "New File"
+        .NewFolder => "New Folder"
+        .Rename => "Rename"
+        .Delete => "Delete"
+        .Reveal => if std.os.target() is .Windows { "Show in File Explorer" } else if std.os.target() is .MacOs { "Show in Finder" } else { "Show in File Manager" }
+        .CopyPath => "Copy Path"
+        .CopyRelative => "Copy Relative Path"
+        .OpenFolder => "Open Another Folder"
+    }
+}
+
+fn TreeAct.shortcut(a: TreeAct) -> str {
+    let mac = std.os.target() is .MacOs
+    match a {
+        .Rename => "F2"
+        .Delete => if mac { "Cmd+Backspace" } else { "Delete" }
+        .Reveal => if mac { "Cmd+Option+R" } else { "Shift+Alt+R" }
+        .CopyPath => if mac { "Cmd+Option+C" } else { "Shift+Alt+C" }
+        _ => ""
+    }
+}
+
+/// What a key does to the selected row, as in VS Code.
+fn tree_act_of(key: ui.KeyIn, mods: ui.Mods) -> Option<TreeAct> {
+    let mac = std.os.target() is .MacOs
+    let plain = !mods.cmd && !mods.ctrl && !mods.opt && !mods.shift
+    let paths = mods.opt && !mods.ctrl && mods.cmd == mac && mods.shift != mac
+    match key {
+        .F { n } => if plain && n == 2u8 { .Some(.Rename) } else { .None }
+        .Delete => if plain && !mac { .Some(.Delete) } else { .None }
+        .Backspace => if mac && mods.cmd && !mods.shift && !mods.opt { .Some(.Delete) } else { .None }
+        .Char { ch } => if paths && fold(ch.to_u8()) == 'c' { .Some(.CopyPath) } else if paths && fold(ch.to_u8()) == 'r' { .Some(.Reveal) } else { .None }
+        _ => .None
+    }
+}
+
+fn is_menu_key(key: ui.KeyIn, mods: ui.Mods) -> bool { key == .F { n: 10u8 } && mods == ui.Mods { shift: true } }
+
+/// Where a name's extension starts, or its end when it has none.
+fn stem_end(name: str) -> u64 {
+    let i = name.len()
+    while i > 1u64 { i -= 1u64; if name.byte(i) == '.' { return i } }
+    name.len()
+}
+
+/// Why the system would refuse a name or quietly change it; empty when it is fine.
+fn name_problem(name: str, windows: bool) -> str {
+    if name == "." || name == ".." { return "it is not a file name" }
+    if name.len() > 255u64 { return "it is too long" }
+    for i in 0u64..name.len() {
+        let b = name.byte(i)
+        if b == '/' || b == 0u8 || (windows && b == '\\') { return "a name cannot contain / or \\" }
+        if windows && (b < 32u8 || b == '<' || b == '>' || b == ':' || b == '"' || b == '|' || b == '?' || b == '*') { return "a name cannot contain any of < > : \" | ? *" }
+    }
+    if !windows { return "" }
+    if name.ends_with(".") { return "a name cannot end with a dot" }
+    // Devices, with any extension.
+    let end = 0u64
+    while end < name.len() && name.byte(end) != '.' { end += 1u64 }
+    let base = name[..end].trim().lower()
+    for d in ["con", "prn", "aux", "nul"] { if base == d { return "Windows keeps this name for a device" } }
+    if base.len() == 4u64 && (base.starts_with("com") || base.starts_with("lpt")) && is_digit(base.byte(3u64)) && base.byte(3u64) != '0' { return "Windows keeps this name for a device" }
+    ""
+}
+
+/// Whether `path` is `top` or something inside it.
+fn is_under(path: str, top: str) -> bool {
+    if !path.starts_with(top) { return false }
+    path.len() == top.len() || path.byte(top.len()) == '/' || path.byte(top.len()) == '\\'
+}
+
+/// The folder part of a path in the tree.
+fn folder_of(path: str) -> str {
+    let end = path.len() - file_name(path).len()
+    // Without the separator, unless that is all there is, as in "/" and "C:\".
+    if end > 1u64 && path.byte(end - 2u64) != ':' { end -= 1u64 }
+    path[..end].clone()
+}
+
+/// Corrects what is known about a folder without waiting for it to be read again.
+fn Tree.change_entry(mut t: Tree, folder: str, drop: str, add: Option<Entry>) {
+    let .Some(i) = t.places.lookup(folder) else { return }
+    let entries: Vec<Entry> = []
+    for e in t.folders[i].entries { if e.name != drop { entries.push(Entry { name: e.name.clone(), folder: e.folder }) } }
+    if add is .Some(e) {
+        if !HIDDEN.contains(e.name) { entries.push(Entry { name: e.name.clone(), folder: e.folder }) }
+        entries.sort_by(|a, b| entry_order(a, b))
+    }
+    t.folders[i].entries = move entries
+    t.folders[i].settled = false
+    t.build()
+    t.ask(folder)
+}
+
+/// Folders at `old` and below are now at `to`, or gone when it is empty.
+fn Tree.move_places(mut t: Tree, old: str, to: str) {
+    for path in t.places.keys() {
+        if !is_under(path, old) { continue }
+        if t.places.remove(path) is .Some(i) { if to.len() > 0u64 { t.places.insert("${to}${path[old.len()..]}", i) } }
+    }
+}
+
+/// Selects a path that has a row.
+fn App.select_path(mut s: App, path: str) {
+    let page = s.tree_rows()
+    if s.tree.row_of(path) is .Some(i) { s.tree.select(i, page) }
+    s.tree.clamp(page)
+}
+
+fn App.tree_act(mut s: App, act: TreeAct) {
+    if s.tree.menu is .Some(_) { s.close_menu() }
+    if act == .OpenFolder { s.finish_composing(); s.requests.push(.OpenFolder); return }
+    if s.tree.root.len() == 0u64 { return }
+    s.finish_composing()
+    s.end_edit(false)
+    s.refocus = true
+    let row = s.tree.row_of(s.tree.selected)
+    let path = s.tree.root.clone()
+    let folder = true
+    if row is .Some(i) { path = s.tree.rows[i].path.clone(); folder = s.tree.rows[i].folder }
+    match act {
+        .NewFile => s.start_edit(.File, if folder { path } else { folder_of(path) }, "")
+        .NewFolder => s.start_edit(.Folder, if folder { path } else { folder_of(path) }, "")
+        .Rename => { if row is .Some(_) { s.start_edit(.Rename, folder_of(path), path) } }
+        .Delete => {
+            if row is .Some(_) {
+                s.deleting = path.clone()
+                s.closing = .None
+                s.question = .Some(.Delete { folder })
+            }
+        }
+        .Reveal => s.requests.push(.Reveal { path })
+        .CopyPath => s.requests.push(.Copy { text: path })
+        .CopyRelative => {
+            let skip = s.tree.root.len() + (if s.tree.root.ends_with("/") || s.tree.root.ends_with("\\") { 0u64 } else { 1u64 })
+            s.requests.push(.Copy { text: if path.len() > skip { path[skip..].clone() } else { "." } })
+        }
+        .OpenFolder => {}
+    }
+}
+
+fn App.start_edit(mut s: App, what: Naming, folder: str, old: str) {
+    let e = Edit { what, folder: folder.clone(), old: old.clone() }
+    if what == .Rename {
+        let name = file_name(old)
+        e.field.set(name)
+        let whole = if s.tree.row_of(old) is .Some(i) { s.tree.rows[i].folder } else { false }
+        e.field.select(0u64, if whole { name.len() } else { stem_end(name) })
+    }
+    s.tree.edit = .Some(move e)
+    s.set_sidebar(true)
+    s.focus = .Tree
+    s.status = ""
+    // Its contents must show for the new name to have a place. The root is always open.
+    if what != .Rename { s.tree.unfold(folder) } else { s.tree.build() }
+    s.tree.clamp(s.tree_rows())
+}
+
+/// Ends naming and uses the name. After Enter the field stays until that worked. When the user went on
+/// elsewhere it closes at once.
+fn App.end_edit(mut s: App, enter: bool) {
+    let .Some(e) = s.tree.edit else { return }
+    let name: str = e.field.value.trim().clone()
+    let same = e.what == .Rename && name == file_name(e.old)
+    let use_it = name.len() > 0u64 && !same
+    if use_it { s.requests.push(.Name { what: e.what, folder: e.folder.clone(), old: e.old.clone(), name, enter }) }
+    if !enter || !use_it { s.drop_edit() }
+}
+
+fn App.drop_edit(mut s: App) {
+    if s.tree.edit is .None { return }
+    s.tree.edit = .None
+    s.tree.build()
+    s.tree.clamp(s.tree_rows())
+    if s.focus == .Tree { s.refocus = true }
+}
+
+fn App.change_name(mut s: App, change: ui.FieldChange) {
+    if s.tree.edit is .None { return }
+    let e = std.mem.take(mut s.tree.edit).unwrap_or(Edit { what: .File, folder: "", old: "" })
+    let _ = e.field.apply_change(change)
+    if e.failed { e.failed = false; s.status = "" }
+    s.tree.edit = .Some(move e)
+}
+
+fn App.open_menu(mut s: App, x: f32, y: f32) {
+    s.finish_composing()
+    s.end_edit(false)
+    s.focus = .Tree
+    s.refocus = true
+    s.tree.pressed = ""
+    let i = s.tree.first + (std.f32.max(y, 0.0) / TREE_ROW_H).to_u64()
+    if s.tree.root.len() == 0u64 { return }
+    if i < s.tree.rows.len() { s.tree.select(i, s.tree_rows()) } else { s.tree.selected = "" }
+    s.show_menu(x, TREE_TOP + y)
+}
+
+/// Shows the menu for what is selected, as near to a point in the window as fits.
+fn App.show_menu(mut s: App, x: f32, y: f32) {
+    let acts: Vec<TreeAct> = if s.tree.row_of(s.tree.selected) is .Some(_) { [.NewFile, .NewFolder, .Reveal, .CopyPath, .CopyRelative, .Rename, .Delete] } else { [.NewFile, .NewFolder, .Reveal, .CopyPath, .OpenFolder] }
+    let h = acts.len().to_f32() * MENU_ROW_H + 2.0 * MENU_PAD
+    let left = std.f32.max(std.f32.min(x, s.width - MENU_W), 0.0)
+    let top = std.f32.max(std.f32.min(y, s.height - h), 0.0)
+    s.tree.menu = .Some(TreeMenu { x: left, y: top, acts })
+    s.refocus = true
+}
+
+/// The menu key: the menu opens under the selected row.
+fn App.menu_at_selection(mut s: App) {
+    if s.tree.root.len() == 0u64 { return }
+    s.select_path(s.tree.selected.clone())
+    let row = if s.tree.row_of(s.tree.selected) is .Some(i) { i + 1u64 - s.tree.first } else { 0u64 }
+    s.show_menu(40.0, TREE_TOP + row.to_f32() * TREE_ROW_H)
+}
+
+fn App.close_menu(mut s: App) { s.tree.menu = .None; s.refocus = true }
+
+fn App.menu_key(mut s: App, key: ui.KeyIn) {
+    let .Some(m) = s.tree.menu else { return }
+    let n = m.acts.len()
+    let at = m.at
+    match key {
+        .Up => { at = (at + n - 1u64) % n }
+        .Down => { at = (at + 1u64) % n }
+        .Home => { at = 0u64 }
+        .End => { at = n - 1u64 }
+        .Enter | .Space => { let act = m.acts[at]; s.tree_act(act); return }
+        _ => { s.close_menu(); return }
+    }
+    s.tree.menu = .Some(TreeMenu { x: m.x, y: m.y, acts: m.acts.clone(), at })
+}
+
+/// Whether two paths lead to one file whose name differs only in capitals, which some systems do not tell apart.
+fn same_but_case(a: str, b: str) -> bool needs { std.sys.Fs } {
+    if file_name(a).lower() != file_name(b).lower() { return false }
+    try {
+        let one = std.sys.Fs.stat(a)?.file_id()
+        one is .Some(_) && one == std.sys.Fs.stat(b)?.file_id()
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Carries out a name that was typed in the tree.
+fn App.use_name(mut s: App, what: Naming, folder: str, old: str, name: str, enter: bool) needs { std.sys.Fs } {
+    // Enter was pressed twice.
+    if enter && s.tree.edit is .None { return }
+    let path = join_path(folder, name)
+    let problem = name_problem(name, std.os.target() is .Windows)
+    if problem.len() == 0u64 {
+        try {
+            if std.sys.Fs.exists(path)? && !(what == .Rename && same_but_case(old, path)) { problem = "there is already something with that name" } else {
+                match what {
+                    .File => std.sys.Fs.close(std.sys.Fs.open(path, .CreateNew)?)?
+                    .Folder => std.sys.Fs.create_dir_mode(path, 511u32)?
+                    .Rename => s.rename_path(old, path)?
+                }
+            }
+        } catch { std.sys.IoError { kind, .. } => { problem = kind.message() } }
+    }
+    if problem.len() > 0u64 {
+        s.status = if what == .Rename { "Could not rename ${file_name(old)} to ${name}: ${problem}" } else { "Could not create ${name}: ${problem}" }
+        if enter {
+            let e = std.mem.take(mut s.tree.edit).unwrap_or(Edit { what, folder: folder.clone(), old: old.clone() })
+            e.failed = true
+            s.tree.edit = .Some(move e)
+            s.refocus = true
+        }
+        return
+    }
+    s.status = ""
+    if enter { s.drop_edit() }
+    if what != .Rename {
+        s.tree.change_entry(folder, "", .Some(Entry { name: name.clone(), folder: what == .Folder }))
+        s.select_path(path)
+    }
+    // Someone who went on elsewhere gets no other file in front of them.
+    if what == .File && enter { s.open_from_tree(path, true) }
+}
+
+fn is_link(path: str) -> bool needs { std.sys.Fs } { try { let _ = std.sys.Fs.read_link(path)?; true } catch { std.sys.IoError { .. } => false } }
+
+/// The open documents at `top` or inside it: each one's id and the rest of its path.
+fn App.documents_under(s: App, top: str) -> Vec<(u64, str)> needs { std.sys.Fs } {
+    let out: Vec<(u64, str)> = []
+    let real_top = if is_link(top) { top.clone() } else { std.sys.Fs.resolve(top) ?? top.clone() }
+    for d in s.docs {
+        if d.path.len() == 0u64 { continue }
+        if is_under(d.path, top) { out.push((d.id, d.path[top.len()..].clone())); continue }
+        let real = std.sys.Fs.resolve(d.path) ?? d.path.clone()
+        if is_under(real, real_top) { out.push((d.id, real[real_top.len()..].clone())) }
+    }
+    out
+}
+
+/// Renames a file or a folder, and the open documents and tree folders in it.
+fn App.rename_path(mut s: App, old: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let open = s.documents_under(old)
+    std.sys.Fs.rename(old, to)?
+    for (id, rest) in open {
+        let i = s.index_of(id) ?? continue
+        s.docs[i].set_path("${to}${rest}")
+        // The copy for crash recovery names the old path.
+        s.docs[i].backed_up = .None
+    }
+    let folder = if s.tree.row_of(old) is .Some(i) { s.tree.rows[i].folder } else { false }
+    s.tree.move_places(old, to)
+    if is_under(s.tree.selected, old) { s.tree.selected = "${to}${s.tree.selected[old.len()..]}" }
+    s.tree.change_entry(folder_of(old), file_name(old), .Some(Entry { name: file_name(to), folder }))
+    s.select_path(s.tree.selected.clone())
+}
+
+fn trash_name() -> str { if std.os.target() is .Windows { "Recycle Bin" } else { "Trash" } }
+
+/// Moves a file or a folder to the trash, and closes the documents in it that have no unsaved changes.
+fn App.delete_path(mut s: App, path: str) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    let name = file_name(path)
+    let open = s.documents_under(path)
+    s.refocus = true
+    try { ide_dialogs.Dialogs.trash(path)? } catch {
+        ide_dialogs.DialogError.Unsupported => { s.status = "Deleting files is not supported on this system yet"; return }
+        ide_dialogs.DialogError.NoTrash => { s.status = "${name} was not deleted: it cannot go to the ${trash_name()}"; return }
+        ide_dialogs.DialogError.Failed => { s.status = "Could not delete ${name}. A program may be using it."; return }
+    }
+    s.status = ""
+    let at = s.tree.row_of(path)
+    s.tree.move_places(path, "")
+    s.tree.change_entry(folder_of(path), name, .None)
+    if at is .Some(i) { if s.tree.rows.len() > 0u64 { s.tree.select(std.num.min<u64>(i, s.tree.rows.len() - 1u64), s.tree_rows()) } }
+    s.tree.clamp(s.tree_rows())
+    for (id, _) in open {
+        let i = s.index_of(id) ?? continue
+        if s.docs[i].buffer.is_modified() { s.docs[i].gone = true } else { s.remove_document(id) }
+    }
+}
+
+fn App.reveal(mut s: App, path: str) needs { ide_dialogs.Dialogs } {
+    try { ide_dialogs.Dialogs.reveal(path)? } catch {
+        ide_dialogs.DialogError.Unsupported => { s.status = "Showing files in the file manager is not supported on this system yet" }
+        ide_dialogs.DialogError.NoTrash | ide_dialogs.DialogError.Failed => { s.status = "Could not show ${file_name(path)} in the file manager" }
+    }
+}

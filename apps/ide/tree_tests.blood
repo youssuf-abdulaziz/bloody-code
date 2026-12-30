@@ -18,7 +18,7 @@ fn names(s: App) -> str {
 
 /// Presses the left button on a row of the tree, `clicks` times in a row.
 fn Bench.tree_click(mut b: Bench, row: u64, clicks: u64) needs { std.sys.Fs, ide_dialogs.Dialogs } {
-    let y = TAB_BAR_H + (row.to_f32() + 0.5) * TREE_ROW_H
+    let y = TREE_TOP + (row.to_f32() + 0.25) * TREE_ROW_H
     b.w.input_with(mut b.s, .Move { x: 100.0, y }, no_terminal, on)
     for _ in 0u64..clicks {
         b.w.input_with(mut b.s, .Down { x: 100.0, y }, no_terminal, on)
@@ -148,6 +148,11 @@ test "a folder that cannot be read says so" {
         b.s.tree.unfold("/w/Docs")
         b.read_tree()
         assert b.s.status.contains("Could not read /w/Docs") && !b.s.tree.rows[0].open
+        // Once it can be read, the message goes away by itself.
+        std.sys.Fs.make_dir_all("/w/Docs") ?? ()
+        b.s.tree.unfold("/w/Docs")
+        b.read_tree()
+        assert b.s.status == ""
     }
 }
 
@@ -157,9 +162,9 @@ test "Open Folder asks for a folder and shows it" {
         let b = opened([])
         b.key(.Char { ch: 'b' }, CTRL)
         ide_dialogs.DialogScript.answer(["/w/src"])
-        b.w.input_with(mut b.s, .Move { x: 100.0, y: TAB_BAR_H + 30.0 }, no_terminal, on)
-        b.w.input_with(mut b.s, .Down { x: 100.0, y: TAB_BAR_H + 30.0 }, no_terminal, on)
-        b.w.input_with(mut b.s, .Up { x: 100.0, y: TAB_BAR_H + 30.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Move { x: 100.0, y: TREE_TOP + 30.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x: 100.0, y: TREE_TOP + 30.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x: 100.0, y: TREE_TOP + 30.0 }, no_terminal, on)
         b.serve()
         b.read_tree()
         assert b.s.tree.name() == "src" && names(b.s) == "deep main.blood "
@@ -223,7 +228,7 @@ test "keys that follow a click in the tree wait for the file" {
         project()
         let b = opened(["/w", "/w/file2.txt"])
         b.read_tree()
-        let y = TAB_BAR_H + 2.5 * TREE_ROW_H
+        let y = TREE_TOP + 2.5 * TREE_ROW_H
         b.w.input_with(mut b.s, .Move { x: 100.0, y }, no_terminal, on)
         b.w.input_with(mut b.s, .Down { x: 100.0, y }, no_terminal, on)
         b.w.input_with(mut b.s, .Up { x: 100.0, y }, no_terminal, on)

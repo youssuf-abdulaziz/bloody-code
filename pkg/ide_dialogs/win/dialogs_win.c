@@ -1,16 +1,20 @@
-/* The Windows open and save dialogs. Both return the number of UTF-8 bytes written to `out`: each path
- * followed by a NUL. 0 means cancelled and -2 means failed; see dialogs.blood. */
+/* The Windows file dialogs, Recycle Bin and File Explorer. The dialogs return the number of UTF-8 bytes
+ * written to `out`: each path followed by a NUL, or 0 when cancelled. The others return 0 when done.
+ * -2 means failed and -3 that the Recycle Bin cannot take it; see dialogs.blood. */
 #define COBJMACROS
 #include <windows.h>
 #include <commdlg.h>
 #include <initguid.h>
 #include <objbase.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define FAILED_CODE (-2)
+#define NO_TRASH_CODE (-3)
 /* Room for many long paths chosen at once. */
 #define FILE_CHARS 65536u
 
@@ -137,4 +141,90 @@ done:
 
 int64_t ide_dialog_save(const uint8_t *dir, uint64_t dir_len, const uint8_t *name, uint64_t name_len, uint8_t *out, uint64_t out_cap) {
     return run(TRUE, dir, dir_len, name, name_len, out, out_cap);
+}
+
+/* Watches a deletion, because Windows deletes for good what the Recycle Bin cannot take. */
+typedef struct {
+    IFileOperationProgressSink base;
+    BOOL refused;
+} RecycleOnly;
+
+static HRESULT STDMETHODCALLTYPE sink_query(IFileOperationProgressSink *self, REFIID id, void **out) {
+    if (IsEqualIID(id, &IID_IUnknown) || IsEqualIID(id, &IID_IFileOperationProgressSink)) { *out = self; return S_OK; }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+/* It lives on the stack of the call that uses it. */
+static ULONG STDMETHODCALLTYPE sink_ref(IFileOperationProgressSink *self) { (void)self; return 1; }
+static HRESULT STDMETHODCALLTYPE sink_none(IFileOperationProgressSink *self) { (void)self; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sink_finish(IFileOperationProgressSink *self, HRESULT r) { (void)self; (void)r; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sink_pre_rename(IFileOperationProgressSink *self, DWORD f, IShellItem *i, LPCWSTR n) { (void)self; (void)f; (void)i; (void)n; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sink_post_rename(IFileOperationProgressSink *self, DWORD f, IShellItem *i, LPCWSTR n, HRESULT r, IShellItem *c) { (void)self; (void)f; (void)i; (void)n; (void)r; (void)c; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sink_pre_move(IFileOperationProgressSink *self, DWORD f, IShellItem *i, IShellItem *d, LPCWSTR n) { (void)self; (void)f; (void)i; (void)d; (void)n; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sink_post_move(IFileOperationProgressSink *self, DWORD f, IShellItem *i, IShellItem *d, LPCWSTR n, HRESULT r, IShellItem *c) { (void)self; (void)f; (void)i; (void)d; (void)n; (void)r; (void)c; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sink_pre_delete(IFileOperationProgressSink *self, DWORD flags, IShellItem *item) {
+    (void)item;
+    if ((flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) != 0) return S_OK;
+    ((RecycleOnly *)self)->refused = TRUE;
+    return E_ABORT;
+}
+static HRESULT STDMETHODCALLTYPE sink_post_delete(IFileOperationProgressSink *self, DWORD f, IShellItem *i, HRESULT r, IShellItem *c) { (void)self; (void)f; (void)i; (void)r; (void)c; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sink_pre_new(IFileOperationProgressSink *self, DWORD f, IShellItem *d, LPCWSTR n) { (void)self; (void)f; (void)d; (void)n; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sink_post_new(IFileOperationProgressSink *self, DWORD f, IShellItem *d, LPCWSTR n, LPCWSTR t, DWORD a, HRESULT r, IShellItem *c) { (void)self; (void)f; (void)d; (void)n; (void)t; (void)a; (void)r; (void)c; return S_OK; }
+static HRESULT STDMETHODCALLTYPE sink_progress(IFileOperationProgressSink *self, UINT total, UINT done) { (void)self; (void)total; (void)done; return S_OK; }
+
+static IFileOperationProgressSinkVtbl recycle_only = {
+    .QueryInterface = sink_query, .AddRef = sink_ref, .Release = sink_ref,
+    .StartOperations = sink_none, .FinishOperations = sink_finish,
+    .PreRenameItem = sink_pre_rename, .PostRenameItem = sink_post_rename,
+    .PreMoveItem = sink_pre_move, .PostMoveItem = sink_post_move,
+    .PreCopyItem = sink_pre_move, .PostCopyItem = sink_post_move,
+    .PreDeleteItem = sink_pre_delete, .PostDeleteItem = sink_post_delete,
+    .PreNewItem = sink_pre_new, .PostNewItem = sink_post_new,
+    .UpdateProgress = sink_progress, .ResetTimer = sink_none, .PauseTimer = sink_none, .ResumeTimer = sink_none,
+};
+
+int64_t ide_dialog_trash(const uint8_t *path, uint64_t path_len) {
+    int64_t result = FAILED_CODE;
+    IFileOperation *op = NULL;
+    IShellItem *item = NULL;
+    RecycleOnly sink = { { &recycle_only }, FALSE };
+    wchar_t *wide = to_wide(path, path_len);
+    wchar_t *full = wide != NULL && wide[0] != 0 ? full_path(wide) : NULL;
+    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (full == NULL) goto done;
+    if (FAILED(CoCreateInstance(&CLSID_FileOperation, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOperation, (void **)&op))) goto done;
+    HWND owner = GetActiveWindow();
+    if (owner != NULL) IFileOperation_SetOwnerWindow(op, owner);
+    /* Quiet, except when a file is too large for the bin and would be deleted for good. */
+    DWORD flags = FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING | FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE;
+    if (FAILED(IFileOperation_SetOperationFlags(op, flags))) goto done;
+    if (FAILED(SHCreateItemFromParsingName(full, NULL, &IID_IShellItem, (void **)&item))) goto done;
+    if (FAILED(IFileOperation_DeleteItem(op, item, &sink.base))) goto done;
+    HRESULT ran = IFileOperation_PerformOperations(op);
+    BOOL stopped = FALSE;
+    IFileOperation_GetAnyOperationsAborted(op, &stopped);
+    if (sink.refused) result = NO_TRASH_CODE;
+    else if (SUCCEEDED(ran) && !stopped && GetFileAttributesW(full) == INVALID_FILE_ATTRIBUTES) result = 0;
+done:
+    if (item != NULL) IShellItem_Release(item);
+    if (op != NULL) IFileOperation_Release(op);
+    if (SUCCEEDED(com)) CoUninitialize();
+    free(full);
+    free(wide);
+    return result;
+}
+
+int64_t ide_dialog_reveal(const uint8_t *path, uint64_t path_len) {
+    int64_t result = FAILED_CODE;
+    wchar_t *wide = to_wide(path, path_len);
+    wchar_t *full = wide != NULL && wide[0] != 0 ? full_path(wide) : NULL;
+    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    LPITEMIDLIST item = full != NULL ? ILCreateFromPathW(full) : NULL;
+    if (item != NULL && SUCCEEDED(SHOpenFolderAndSelectItems(item, 0, NULL, 0))) result = 0;
+    if (item != NULL) ILFree(item);
+    if (SUCCEEDED(com)) CoUninitialize();
+    free(full);
+    free(wide);
+    return result;
 }

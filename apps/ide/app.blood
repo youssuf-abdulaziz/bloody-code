@@ -185,9 +185,11 @@ fn place_ime(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, term: Vec<ide_t
     let at = ime_cursor(mut s, term)
     let cancel = s.ime_cancel
     s.ime_cancel = false
+    // The field where a name is typed tells the input method itself.
+    let naming = s.focus == .Tree && s.tree.edit is .Some(_)
     let _ = r.with_window(ui.app.MAIN) { mut sh =>
         if cancel { let _ = sh.set_ime_cursor(ui.ImeCursor.inactive()) }
-        let _ = sh.set_ime_cursor(at)
+        if !naming { let _ = sh.set_ime_cursor(at) }
     }
 }
 

@@ -3,11 +3,17 @@ namespace ide_dialogs
 /// Answers for `Dialogs.Memory`, given in order. Without one a dialog is cancelled.
 pub service DialogScript {
     fn answer(paths: Vec<str>)
+    /// How `trash` ends from now on. It only takes note of the path.
+    fn trash_fails(why: Option<DialogError>)
+    /// What was moved to the trash or shown in the file manager.
+    fn handled() -> Vec<str>
 }
 
 /// Dialogs for tests, answered by `DialogScript`.
 pub layer Dialogs.Memory: Dialogs, DialogScript {
     let answers: Shared<Mutex<Vec<Vec<str>>>> = Shared.new_mutex([])
+    let failure: Shared<Mutex<Option<DialogError>>> = Shared.new_mutex(.None)
+    let done: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
 
     fn answer(paths: Vec<str>) { answers.with_mutex { mut a => a.push(paths.clone()) } }
 
@@ -22,4 +28,13 @@ pub layer Dialogs.Memory: Dialogs, DialogScript {
         let paths: Vec<str> = answers.with_mutex { mut a => a.try_remove(0).unwrap_or([]) }
         if paths.len() == 0u64 { .None } else { .Some(paths[0].clone()) }
     }
+
+    fn trash_fails(why: Option<DialogError>) { failure.with_mutex { mut f => f = why } }
+    fn handled() -> Vec<str> { done.with_mutex { mut d => d.clone() } }
+    fn trash(path: str) fails { DialogError } {
+        let why: Option<DialogError> = failure.with_mutex { mut f => f }
+        if why is .Some(e) { fail e }
+        done.with_mutex { mut d => d.push(path.clone()) }
+    }
+    fn reveal(path: str) fails { DialogError } { done.with_mutex { mut d => d.push(path.clone()) } }
 }

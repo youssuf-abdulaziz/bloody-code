@@ -1,9 +1,9 @@
 namespace ide_dialogs
 
-/// The system's own dialogs for choosing files. `ui.desktop` has these too, but Blood 0.0.26 refuses
+/// The system's own dialogs for choosing files, its trash and its file manager. `ui.desktop` has these too, but Blood 0.0.26 refuses
 /// to compile its C source on Windows.
 ///
-/// All block until the user answers, and must be called on the thread that owns the window.
+/// All block until they are done, and must be called on the thread that owns the window.
 pub service Dialogs {
     /// Asks which files to open, starting in `dir` unless it is empty. No paths means cancelled.
     fn open_files(dir: str) -> Vec<str> fails { DialogError }
@@ -12,12 +12,18 @@ pub service Dialogs {
     /// Asks where to save, suggesting `name`, and whether to replace a file that exists. `.None` means
     /// cancelled.
     fn save_file(dir: str, name: str) -> Option<str> fails { DialogError }
+    /// Moves a file or a folder to the trash. Never deletes it for good without asking the user.
+    fn trash(path: str) fails { DialogError }
+    /// Shows a file or a folder in the system's file manager.
+    fn reveal(path: str) fails { DialogError }
 }
 
 @derive(Copy, Eq, Show)
 pub enum DialogError {
     /// This system has no dialogs here yet: Linux and macOS.
     Unsupported
+    /// It cannot go to the trash, as on most network drives, and is still where it was.
+    NoTrash
     Failed
 }
 
@@ -26,10 +32,18 @@ pub extern service DialogSys {
     fn open(dir: [u8], mut out: [u8]) -> i64 = "ide_dialog_open"
     fn folder(dir: [u8], mut out: [u8]) -> i64 = "ide_dialog_folder"
     fn save(dir: [u8], name: [u8], mut out: [u8]) -> i64 = "ide_dialog_save"
+    fn trash(path: [u8]) -> i64 = "ide_dialog_trash"
+    fn reveal(path: [u8]) -> i64 = "ide_dialog_reveal"
 }
 
 /// Room for thousands of files at once. Every path carries its whole folder.
 const MAX_BYTES: u64 = 8388608
+
+priv fn check(code: i64) fails { DialogError } {
+    if code == -1i64 { fail .Unsupported }
+    if code == -3i64 { fail .NoTrash }
+    if code < 0i64 { fail .Failed }
+}
 
 priv fn split_paths(bytes: [u8], n: i64) -> Vec<str> fails { DialogError } {
     if n == -1i64 { fail .Unsupported }
@@ -63,4 +77,6 @@ pub layer Dialogs.Live: Dialogs needs { DialogSys } {
         let paths = split_paths(out, n)?
         if paths.len() == 0u64 { .None } else { .Some(paths[0].clone()) }
     }
+    fn trash(path: str) fails { DialogError } { check(DialogSys.trash(path))? }
+    fn reveal(path: str) fails { DialogError } { check(DialogSys.reveal(path))? }
 }

@@ -39,6 +39,8 @@ struct TreeRow {
     depth: u64
     folder: bool
     open: bool
+    /// Its name is being typed. The path is empty when it is new.
+    edited: bool = false
 }
 
 struct Tree {
@@ -60,6 +62,8 @@ struct Tree {
     waiting: u64 = 0
     next_look: u64 = 0
     looks: u64 = 0
+    edit: Option<Edit> = .None
+    menu: Option<TreeMenu> = .None
 }
 
 /// Asks to read a folder unless it still has the `known` time of change.
@@ -229,15 +233,27 @@ fn Tree.build(mut t: Tree) {
     let rows: Vec<TreeRow> = []
     t.add_rows(t.root, 0u64, mut rows)
     t.rows = move rows
+    // What was being renamed is gone, or its folder is closed.
+    if t.edit is .Some(_) && t.edited_row() is .None { t.edit = .None }
+}
+
+fn Tree.edited_row(t: Tree) -> Option<u64> {
+    if t.edit is .None { return .None }
+    for i in 0u64..t.rows.len() { if t.rows[i].edited { return .Some(i) } }
+    .None
 }
 
 fn Tree.add_rows(t: Tree, path: str, depth: u64, mut out: Vec<TreeRow>) {
     let .Some(place) = t.places.lookup(path) else { return }
     if !t.folders[place].open { return }
+    let renamed = ""
+    if t.edit is .Some(e) {
+        if e.what == .Rename { renamed = e.old.clone() } else if e.folder == path { out.push(TreeRow { path: "", name: "", depth, folder: e.what == .Folder, open: false, edited: true }) }
+    }
     for e in t.folders[place].entries {
         let at = join_path(path, e.name)
         let open = e.folder && t.is_open(at)
-        out.push(TreeRow { path: at.clone(), name: e.name.clone(), depth, folder: e.folder, open })
+        out.push(TreeRow { path: at.clone(), name: e.name.clone(), depth, folder: e.folder, open, edited: at == renamed })
         if open { t.add_rows(at, depth + 1u64, mut out) }
     }
 }
@@ -267,6 +283,11 @@ fn Tree.parent(t: Tree, i: u64) -> u64 {
 fn Tree.clamp(mut t: Tree, page: u64) {
     let last = if t.rows.len() > page { t.rows.len() - page } else { 0u64 }
     if t.first > last { t.first = last }
+    // A field that is out of sight would lose the keyboard.
+    if t.edited_row() is .Some(i) {
+        if i < t.first { t.first = i }
+        if page > 0u64 && i >= t.first + page { t.first = i + 1u64 - page }
+    }
 }
 
 fn tree_takes(key: ui.KeyIn, mods: ui.Mods) -> bool {
@@ -313,6 +334,12 @@ fn App.use_row(mut s: App, i: u64, keep: bool) {
 
 fn App.tree_down(mut s: App, y: f32, clicks: u32) {
     s.focus = .Tree
+    if s.tree.edit is .Some(_) {
+        // Rows may move when the name is used, so this click does nothing else.
+        s.tree.pressed = ""
+        s.end_edit(false)
+        return
+    }
     if clicks >= 2u32 && s.tree.pressed.len() > 0u64 {
         // The first click may have moved the rows, and it has already opened or closed a folder.
         if s.tree.row_of(s.tree.pressed) is .Some(i) && !s.tree.rows[i].folder { s.use_row(i, true) }
@@ -432,7 +459,12 @@ fn App.hear(mut s: App, move seen: Seen) -> bool {
         if seen.path != s.tree.root { s.tree.close_folder(seen.path) }
         return true
     }
-    if !s.tree.hear(move seen) { return false }
+    let naming = s.tree.edit is .Some(_)
+    // It can be read again.
+    let settled = s.status.starts_with("Could not read ${seen.path}:")
+    if settled { s.status = "" }
+    if !s.tree.hear(move seen) { return settled }
+    if naming && s.tree.edit is .None && s.focus == .Tree { s.refocus = true }
     s.tree.clamp(s.tree_rows())
     true
 }

@@ -16,6 +16,12 @@ replaces; a double click, `Enter` or an edit keeps it. Folders are read one leve
 thread, and read again within about two seconds after they change. Links to folders are shown but do not
 open. A new terminal starts in the open folder.
 
+The right button, or `Shift+F10`, opens a menu to create, rename (`F2`) and delete files and folders, to show them in
+the system's file manager and to copy their path. A name is typed in the tree itself: `Enter` or a click elsewhere
+uses it, `Escape` gives up. Deleting asks first and moves to the Recycle Bin; what cannot go there is not deleted.
+Open files follow a rename, and keep unsaved text when they are deleted. Deleting and showing files works on
+Windows only so far.
+
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
 Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
 common one is used throughout. A file that another program changed is only
