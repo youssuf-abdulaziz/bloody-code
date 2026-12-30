@@ -1,0 +1,94 @@
+namespace ide
+
+fn put(path: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write(path, std.bytes.of_str(text)) ?? () }
+
+test "a file changed by another program reloads, and the caret stays with its text" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one\ntwo\nthree\n")
+        let b = opened(["/a"])
+        b.click(2.0, 2.0, false)
+        put("/a", "zero\r\none\r\ntwo\r\nthree\r\n")
+        b.wait()
+        assert b.text() == "zero\none\ntwo\nthree\n"
+        assert b.caret() == (3, 2)
+        assert b.s.docs[0].format.crlf && !b.s.docs[0].buffer.is_modified()
+        // Undo goes back to the text from before.
+        b.key(.Char { ch: 'z' }, CTRL)
+        assert b.text() == "one\ntwo\nthree\n" && b.s.docs[0].buffer.is_modified()
+    }
+}
+
+test "a file that is still being written is left alone until it settles" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "text")
+        let b = opened(["/a"])
+        put("/a", "")
+        b.s.next_check = 0u64
+        let _ = b.s.check_disk()
+        assert b.text() == "text"
+        put("/a", "text, longer")
+        b.wait()
+        assert b.text() == "text, longer"
+    }
+}
+
+test "unsaved changes are kept, and the banner decides" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened(["/a"])
+        b.s.type_text("mine ")
+        let rows = b.s.editor_height()
+        // The same contents again are no change.
+        put("/a", "one")
+        b.wait()
+        assert !b.s.docs[0].conflict
+        put("/a", "theirs")
+        b.wait()
+        assert b.s.docs[0].conflict && b.text() == "mine one"
+        assert b.s.editor_height() == rows - BANNER_H
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .Resolve { id: b.s.docs[0].id, revert: false }, mut cmds)
+        b.serve()
+        assert !b.s.docs[0].conflict && on_disk("/a") == "theirs"
+        b.press('s')
+        assert on_disk("/a") == "mine one" && b.s.question is .None
+        b.s.type_text("more ")
+        put("/a", "theirs again")
+        b.wait()
+        update(mut b.s, .Resolve { id: b.s.docs[0].id, revert: true }, mut cmds)
+        b.serve()
+        assert b.text() == "theirs again" && !b.s.docs[0].buffer.is_modified()
+        assert b.s.editor_height() == rows
+        b.key(.Char { ch: 'z' }, CTRL)
+        assert b.text() == "mine more one"
+    }
+}
+
+test "a deleted file keeps its text, and saving makes it again" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened(["/a"])
+        std.sys.Fs.remove("/a")?
+        b.wait()
+        assert b.s.docs[0].gone && b.text() == "one"
+        b.press('s')
+        assert on_disk("/a") == "one" && !b.s.docs[0].gone
+    }
+}
+
+test "a file that turns binary leaves the last text on screen" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened(["/a"])
+        std.sys.Fs.write("/a", [0u8, 1u8])?
+        b.wait()
+        assert b.text() == "one" && b.s.status.contains("no longer a text file")
+    }
+}
+
+test "only the part that differs is replaced, at whole characters" {
+    assert shared_ends("aéb", "aèb") == (1u64, 1u64)
+    assert shared_ends("aa", "aaa") == (2u64, 0u64)
+    assert shared_ends("", "x") == (0u64, 0u64)
+    assert shared_ends("xáy", "xđáy") == (1u64, 3u64)
+}

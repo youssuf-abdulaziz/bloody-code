@@ -28,6 +28,16 @@ struct Document {
     format: Format = Format {}
     /// `.None` when there was no file yet.
     stamp: Option<Stamp> = .None
+    /// The file's contents as last read or written.
+    disk_hash: u64 = 0
+    /// A newer version of the file, noticed but not yet shown.
+    seen: Option<Stamp> = .None
+    /// The file has a newer version, and so does this document.
+    conflict: bool = false
+    /// The version in `seen` is not text.
+    unreadable: bool = false
+    /// The file was deleted.
+    gone: bool = false
     path: str
     buffer: ide_text.TextBuffer
     cache: ide_editor.HighlightCache
@@ -75,14 +85,21 @@ fn Format.encode(f: Format, text: str) -> str {
     if f.bom { "${BOM}${body}" } else { body }
 }
 
-fn Document.new(path: str, text: str) -> Document {
+/// A file's text as the buffer holds it, and the format that turns it back.
+fn decode(text: str) -> (Format, str) {
     let format = Format.of(text)
     let clean = if format.bom { text[BOM.len()..].clone() } else { text.clone() }
+    // The buffer splits on `\n` only, and a kept `\r` would show at the end of every line.
+    (format, if clean.contains("\r\n") { clean.replace("\r\n", "\n") } else { clean })
+}
+
+fn Document.new(path: str, text: str) -> Document {
+    let (format, clean) = decode(text)
     Document {
         format,
         path: path.clone(),
-        // The buffer splits on `\n` only, and a kept `\r` would show at the end of every line.
-        buffer: ide_text.TextBuffer.from_text(if clean.contains("\r\n") { clean.replace("\r\n", "\n") } else { clean }),
+        disk_hash: text.hash(),
+        buffer: ide_text.TextBuffer.from_text(clean),
         cache: ide_editor.HighlightCache.new(language_of(path)),
         caret: pos(0, 0),
         anchor: pos(0, 0),
