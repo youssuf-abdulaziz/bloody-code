@@ -16,6 +16,8 @@ pub struct Metrics {
     pub char_width: f64 = 8.0
     pub gutter_pad: f64 = 12.0
     pub text_left: f64 = 8.0
+    /// Whether the gutter shows line numbers.
+    pub numbers: bool = true
 }
 
 /// A point in viewport-local coordinates (points from the pane's top-left corner).
@@ -82,6 +84,7 @@ pub fn digits(line_count: u64) -> u64 {
 
 /// Width reserved for the line-number gutter.
 pub fn gutter_width(line_count: u64, m: Metrics) -> f64 {
+    if !m.numbers { return m.gutter_pad }
     digits(line_count).to_f64() * m.char_width + m.gutter_pad * 2.0
 }
 

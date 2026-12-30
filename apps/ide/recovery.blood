@@ -246,6 +246,7 @@ fn App.restore(mut s: App, snap: Snapshot) needs { std.sys.Fs } {
     if open is .Some(i) && !s.docs[i].holds_unsaved() {
         d.id = s.docs[i].id
         s.docs[i] = move d
+        s.configure(i)
         // Its matches went with the old text.
         if s.find.doc == s.docs[i].id { s.find.doc = 0u64; s.find.search = .None; s.find.jump = .None }
         s.select_tab(i)

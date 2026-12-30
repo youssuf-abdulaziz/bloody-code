@@ -137,7 +137,7 @@ fn Tree.change_entry(mut t: Tree, folder: str, drop: str, add: Option<Entry>) {
     let entries: Vec<Entry> = []
     for e in t.folders[i].entries { if e.name != drop { entries.push(Entry { name: e.name.clone(), folder: e.folder }) } }
     if add is .Some(e) {
-        if !HIDDEN.contains(e.name) { entries.push(Entry { name: e.name.clone(), folder: e.folder }) }
+        if !is_left_out(globs_of(t.hidden), path_within(t.root, join_path(folder, e.name)), e.folder) { entries.push(Entry { name: e.name.clone(), folder: e.folder }) }
         entries.sort_by(|a, b| entry_order(a, b))
     }
     t.folders[i].entries = move entries
@@ -376,6 +376,7 @@ fn App.rename_path(mut s: App, old: str, to: str) needs { std.sys.Fs } fails { s
     for (id, rest) in open {
         let i = s.index_of(id) ?? continue
         s.docs[i].set_path("${to}${rest}")
+        s.configure(i)
         // The copy for crash recovery names the old path.
         s.docs[i].backed_up = .None
     }

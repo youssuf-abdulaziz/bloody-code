@@ -1,0 +1,130 @@
+namespace ide
+
+fn read_all(text: str) -> (Settings, str) fails { std.json.Bad } {
+    let s = Settings {}
+    let wrong = s.read(text)?
+    (move s, wrong)
+}
+
+fn mistake_at(text: str) -> bool { try { let _ = read_all(text)?; false } catch { std.json.Bad { .. } => true } }
+
+test "settings are read with comments and commas that JSON does not allow" {
+    let (s, wrong) = read_all("\u{FEFF}// mine\n{\n  \"editor.fontSize\": 18, /* big\n */ \"editor.tabSize\": 2,\n  \"editor.insertSpaces\": false, // no\n  \"http://x\": \"a // b /* c\", \"d\\\"\": [1, 2,],\n  \"files.eol\": \"\\r\\n\",\n  \"workbench.colorTheme\": \"Default Light Modern\",\n}\n")?
+    assert wrong == ""
+    assert s.font_size == 18.0 && s.tab_size == 2u64 && !s.spaces && s.crlf == .Some(true) && s.light
+    assert s.indent() == "\t" && s.line_points() == 27.0
+    for text in ["", "  // nothing\n", "{}", "/* open"] { assert read_all(text)?.0 == Settings {} }
+    // The starter changes nothing, and any of its lines can be switched on.
+    assert read_all(STARTER)?.0 == Settings {}
+    assert read_all(STARTER.replace("// \"", "\""))?.1 == ""
+    assert read_all(STARTER.replace("// \"", "\""))?.0.light
+    let missed: Vec<str> = []
+    for text in ["{", "{\"a\" 1}", "[]", "{} x", "{\"a\": \"b\n\"}", "{\"a\": }"] { if !mistake_at(text) { missed.push(text.clone()) } }
+    assert missed == []
+}
+
+test "a value of the wrong kind is named and leaves the others in use" {
+    let (s, wrong) = read_all("{\"editor.fontSize\": \"big\", \"editor.tabSize\": 99, \"files.exclude\": 1}")?
+    assert wrong == "editor.fontSize must be a number."
+    assert s.font_size == 14.0 && s.tab_size == 16u64
+    assert read_all("{\"files.autoSave\": \"afterDelay\"}")?.1.starts_with("files.autoSave must be")
+}
+
+test "globs mean what they mean in VS Code" {
+    for (glob, path, folder, want) in [
+        ("**/.git", ".git", true, true), ("**/.git", "a/b/.git", true, true), ("**/.git", "a/.gitignore", false, false),
+        ("**/*.js", "a/b.js", false, true), ("**/*.js", "b.js", false, true), ("*.js", "b.js", false, true), ("*.js", "a/b.js", false, false),
+        ("out", "out", true, true), ("out", "a/out", true, false), ("a/out/**", "a/out", true, true), ("**/{x,y}", "a/y", false, true), ("{x,y}", "y", false, true), ("{x,y}", "a/y", false, false),
+    ] { assert is_left_out(globs_of([glob.clone()]), path, folder) == want }
+    let (s, _) = read_all("{\"files.exclude\": {\"**/.git\": false, \"**/*.o\": true, \"**/*.js\": {\"when\": \"$(basename).ts\"}}}")?
+    let on = globs_on(s.hidden)
+    assert !on.contains("**/.git") && on.contains("**/.svn") && on.contains("**/*.o") && !on.contains("**/*.js")
+}
+
+test "a file can be given another language" {
+    let (s, _) = read_all("{\"files.associations\": {\"*.inc\": \"cpp\", \"**/tools/*\": \"shellscript\"}}")?
+    assert s.language("/p/a.inc") == "cpp" && s.language("/home/settings.json") == "js" && s.language("/p/b.json") == "json" && s.language("/p/tools/run") == "sh" && s.language("/p/a.rs") == "rs"
+    let d = Document.new("/p/tools/run", "echo\n")
+    d.configure(s)
+    d.toggle_comment()
+    assert d.buffer.line(0u64) == "# echo"
+}
+
+test "saving can remove spaces at the ends of lines and end the last line, as one step" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one  \n\t\nthree\nfour \t"))?
+        let b = opened(["/a"])
+        b.s.settings.trim = true
+        b.s.settings.final_newline = true
+        b.s.docs[0].move_to(pos(3, 6), false)
+        b.press('s')
+        assert on_disk("/a") == "one\n\nthree\nfour\n"
+        assert b.caret() == (3u64, 4u64) && !b.s.docs[0].buffer.is_modified()
+        b.press('s')
+        assert on_disk("/a") == "one\n\nthree\nfour\n"
+        b.key(.Char { ch: 'z' }, CTRL)
+        assert b.text() == "one  \n\t\nthree\nfour \t" && b.caret() == (3u64, 6u64)
+        // An empty file stays empty.
+        let d = Document.new("", "")
+        d.tidy(Settings { trim: true, final_newline: true })
+        assert d.buffer.text() == ""
+    }
+}
+
+test "the project's settings go over the user's, and a mistake keeps the last good ones" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/p/.vscode")?
+        std.sys.Fs.make_dir_all("/home")?
+        std.sys.Fs.write("/home/settings.json", std.bytes.of_str("{\"editor.fontSize\": 20, \"editor.tabSize\": 8}"))?
+        std.sys.Fs.write("/p/.vscode/settings.json", std.bytes.of_str("{\"editor.tabSize\": 2, \"files.exclude\": {\"**/*.o\": true}}"))?
+        std.sys.Fs.write("/p/a.txt", std.bytes.of_str("a\tb\n"))?
+        std.sys.Fs.write("/p/a.o", std.bytes.of_str("x"))?
+        let b = opened(["/p", "/p/a.txt"])
+        b.s.yours.path = "/home/settings.json"
+        assert b.s.settings.tab_size == 2u64 && b.s.docs[0].tab_size == 2u64 && b.s.docs[0].indent == "  "
+        b.wait()
+        assert b.s.settings.font_size == 20.0 && b.s.settings.tab_size == 2u64 && b.s.metrics.line_height == 30.0
+        b.read_tree()
+        let names: Vec<str> = []
+        for r in b.s.tree.rows { names.push(r.name.clone()) }
+        assert names.contains("a.txt") && !names.contains("a.o")
+
+        std.sys.Fs.write("/home/settings.json", std.bytes.of_str("{\n\"editor.fontSize\": 10,\n oops\n}"))?
+        b.wait()
+        assert b.s.settings.font_size == 20.0 && b.s.settings_problem() is .Some(_)
+        assert b.s.yours.problem.contains("line 3") && b.s.banner_height() == BANNER_H
+        b.w.input_with(mut b.s, .Focus { id: b.s.focus_id() }, no_terminal, on)
+        b.s.hide_settings_problem()
+        b.wait()
+        assert b.s.settings_problem() is .None && b.s.banner_height() == 0.0
+
+        // A folder without settings of its own.
+        std.sys.Fs.make_dir_all("/q")?
+        b.s.open_folder("/q")
+        assert b.s.settings.tab_size == 8u64 && b.s.tree.hidden == hidden_at_first()
+        std.sys.Fs.remove("/home/settings.json")?
+        b.wait()
+        assert b.s.settings == Settings {}
+    }
+}
+
+test "Ctrl+, makes the settings file, and saving it changes the editor at once" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = opened([])
+        b.s.yours.path = "/home/me/User/settings.json"
+        b.press(',')
+        assert b.s.docs[0].path == "/home/me/User/settings.json" && b.text() == STARTER
+        assert b.s.settings == Settings {}
+        let gutter = b.s.gutter()
+        b.s.docs[0].select(pos(0, 0), pos(0, 0))
+        b.s.type_text("{\"editor.lineNumbers\": \"off\", \"editor.insertSpaces\": false, \"files.eol\": \"\\r\\n\", \"files.encoding\": \"utf8bom\"} //")
+        b.key(.Char { ch: 'a' }, CTRL)
+        b.s.type_text("{\"editor.lineNumbers\": \"off\", \"editor.insertSpaces\": false, \"files.eol\": \"\\r\\n\", \"files.encoding\": \"utf8bom\"}")
+        b.press('s')
+        assert !b.s.settings.numbers && b.s.gutter() < gutter
+        b.press('n')
+        assert b.s.docs[1].indent == "\t" && b.s.docs[1].format == Format { crlf: true, bom: true }
+        b.s.open_settings(true)
+        assert b.s.status == "Open a folder first"
+    }
+}

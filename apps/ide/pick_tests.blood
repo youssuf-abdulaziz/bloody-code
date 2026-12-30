@@ -5,7 +5,7 @@ fn Bench.read_list(mut b: Bench) needs { std.sys.Fs } {
     b.s.want_list(false)
     if !std.mem.replace(mut b.s.index.ask, false) { return }
     let id = b.s.index.id
-    let _ = b.s.take_list(list_files(ListAsk { id, root: b.s.index.root.clone(), recent: b.s.recent.clone() }, std.sync.Atomic.new(id)))
+    let _ = b.s.take_list(list_files(ListAsk { id, root: b.s.index.root.clone(), skip: b.s.skipped(), recent: b.s.recent.clone() }, std.sync.Atomic.new(id)))
     b.frame()
 }
 
@@ -176,7 +176,7 @@ test "ignore files above the folder count only inside a repository" {
         for f in ["main.blood", "deep/x", "deep/y"] { put("/h/p/${f}", "x") }
         put("/h/.gitignore", "*\n")
         put("/h/p/.gitignore", "x\n")
-        let ask = ListAsk { id: 1u64, root: "/h/p", recent: ["/h/p/gone", "/h/p/deep/y"] }
+        let ask = ListAsk { id: 1u64, root: "/h/p", skip: [], recent: ["/h/p/gone", "/h/p/deep/y"] }
         let got = list_files(ask, std.sync.Atomic.new(1u64))
         got.files.sort()
         assert got.files == [".gitignore", "deep/y", "main.blood"] && got.gone == ["/h/p/gone"]

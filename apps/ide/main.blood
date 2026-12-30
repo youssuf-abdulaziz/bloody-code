@@ -92,6 +92,8 @@ pub fn main() -> u8 {
         }
         if measure { measure_typing(if paths.len() > 0u64 { paths[0] } else { "" }) } else {
             let s = open_documents(paths)
+            s.yours.path = settings_path() ?? ""
+            let _ = s.check_settings(false)
             // Nothing to work on yet, so show where to start.
             if paths.len() == 0u64 { s.sidebar_open = true }
             run_app(move s)
