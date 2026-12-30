@@ -41,11 +41,14 @@ test "geometry maps lines, columns, and caret rectangles" {
     assert line_at_y(vp, 41.0, m) == 12
     assert line_at_y(vp, 1000.0, m) == 60
     assert caret_x(vp, gutter, 4, m) == gutter + 8.0 + 32.0
-    assert column_at_x(vp, gutter, gutter + 8.0 + 32.0, m, 10) == 4
-    assert column_at_x(vp, gutter, gutter + 8.0 + 35.0, m, 10) == 4
-    assert column_at_x(vp, gutter, gutter + 8.0 + 42.0, m, 10) == 5
-    assert column_at_x(vp, gutter, 0.0, m, 10) == 0
-    assert column_at_x(vp, gutter, 9999.0, m, 10) == 10
+    assert column_at_x(vp, gutter, gutter + 8.0 + 32.0, m, "0123456789", 4) == 4
+    assert column_at_x(vp, gutter, gutter + 8.0 + 35.0, m, "0123456789", 4) == 4
+    assert column_at_x(vp, gutter, gutter + 8.0 + 42.0, m, "0123456789", 4) == 5
+    assert column_at_x(vp, gutter, 0.0, m, "0123456789", 4) == 0
+    assert column_at_x(vp, gutter, gutter + 8.0 + 33.0, m, "\té日x", 4) == 1
+    assert column_at_x(vp, gutter, gutter + 8.0 + 47.0, m, "\té日x", 4) == 3
+    assert column_at_x(vp, gutter, gutter + 8.0 + 51.0, m, "\té日x", 4) == 6
+    assert column_at_x(vp, gutter, 9999.0, m, "0123456789", 4) == 10
     let cr = caret_rect(vp, gutter, 12, 3, m)
     assert cr.y == 40.0 && cr.h == 20.0 && cr.w == 2.0
     let sel = selection_rect(vp, gutter, 12, 2, 6, m)

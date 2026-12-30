@@ -41,14 +41,15 @@ Phase 0 ran six feasibility spikes on Windows 11 x64 with Blood `0.0.26`. Full r
 | S5 Build/test/package | Local pass; CI untested | 20 workspace tests pass; portable exe + zip built and launch-checked; CI workflow and license inventory exist; workflow has never run. [doc](docs/phase-0/s5-build-test-package.md) |
 | S6 Design + threat model | Delivered | Wireframes, Blood Dark/Light tokens with contrast ratios, interaction/accessibility rules, and a one-page threat model. [design](docs/phase-0/design.md) · [threat model](docs/phase-0/threat-model.md) |
 
-**Current workspace.** First-party packages:
+**Current workspace.** First-party code:
 
 | Package | What it does today |
 |---|---|
 | `pkg/ide_text` | Line-based text buffer with edits, undo/redo and find |
 | `pkg/ide_editor` | Viewport geometry, incremental highlighting, bracket matching, and the document renderer with selection, find, bracket, current-line and diagnostic decorations |
 | `pkg/ide_theme` | Blood Dark/Light tokens and the syntax color for each token kind |
-| `pkg/ide_terminal` | Integrated terminal session: shell choice, process lifetime, theme colors. Not connected to the window yet |
+| `pkg/ide_terminal` | Integrated terminal session: shell choice, process lifetime, theme colors |
+| `apps/ide` | The app: tabs, the editor and the terminal in one window. It cannot save files yet. [How to run it](apps/ide/README.md) |
 
 The feasibility probes under `spikes/` (`s1_shell`, `s2_editor`, `s3_collab`, `s4_ext_host`, `s5_live`) remain; `s2_editor` is also the CI performance gate. The portable Phase 0 exe/zip in the gitignored `dist/` directory is a spike artifact, not a product build.
 
@@ -99,4 +100,4 @@ Timelines assume **4–6 engineers** plus part-time design; they are indicative,
 
 ## Next action
 
-Review and sign off the [Gate 0 report](docs/phase-0/report.md) and the three ADRs, then start Phase 1 with its gating tasks: live event-to-GPU-present keystroke-to-paint and dropped-character tests with decorations on, and live IME, clipboard and resize checks. The decoration benchmark, git/CI bring-up, `ui.terminal` lock and theme tokens are done. Do not start feature-complete or dogfood work until the live performance gates pass; see the [Phase 1 entry checklist](docs/phase-0/report.md#6-phase-1-entry-checklist).
+Review and sign off the [Gate 0 report](docs/phase-0/report.md) and the three ADRs, then finish the last gating task of Phase 1: live IME, clipboard and resize checks on Windows. The live typing test ([passed on Windows](docs/phase-0/evidence/s2_live_typing.txt)), the decoration benchmark, git/CI bring-up, `ui.terminal` lock and theme tokens are done. Do not start feature-complete or dogfood work until the live performance gates pass; see the [Phase 1 entry checklist](docs/phase-0/report.md#6-phase-1-entry-checklist).

@@ -27,6 +27,7 @@ pub struct TextBuffer {
     offsets_dirty: bool = true
     /// Lines touched since the last `take_dirty`, for incremental re-lexing.
     dirty: Option<DirtyLines> = .None
+    history_caret: Position = Position { line: 0, col: 0 }
 }
 
 /// The lines edits have touched, both ends included. While the line count is back to what it was,
@@ -228,6 +229,10 @@ priv fn extract(b: TextBuffer, line: u64, col: u64, count: u64) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
+/// Up to this many lines are shifted in or out one by one. More rebuild the line list once, so the
+/// cost does not multiply with the size of the file.
+const FEW_LINES: u64 = 2
+
 priv fn delete_internal(mut b: TextBuffer, line: u64, col: u64, count: u64) {
     if count == 0 {
         return
@@ -245,11 +250,21 @@ priv fn delete_internal(mut b: TextBuffer, line: u64, col: u64, count: u64) {
         merged.push_bytes(b.lines[line][..col])
         merged.push_bytes(b.lines[end.line][end.col..])
         b.lines[line] = merged
-        let k = end.line
-        while k > line {
-            let _ = b.lines.remove(k) ?? Vec.new<u8>()
-            k -= 1
+        if end.line - line <= FEW_LINES {
+            let k = end.line
+            while k > line {
+                let _ = b.lines.remove(k) ?? Vec.new<u8>()
+                k -= 1
+            }
+            return
         }
+        let kept: Vec<Vec<u8>> = Vec.with_capacity<Vec<u8>>(b.lines.len() - (end.line - line))
+        let i: u64 = 0
+        for old in move std.mem.take(mut b.lines) {
+            if i <= line || i > end.line { kept.push(move old) }
+            i += 1
+        }
+        b.lines = move kept
     }
 }
 
@@ -275,12 +290,30 @@ priv fn insert_internal(mut b: TextBuffer, line: u64, col: u64, text: str) {
     last.push_bytes(ins[last_ix])
     last.push_bytes(b.lines[line][col..])
     b.lines[line] = first
-    let idx = line + 1
-    for k in 1..last_ix {
-        b.lines.insert(idx, ins[k].clone()) ?? ()
-        idx += 1
+    if last_ix <= FEW_LINES {
+        let idx = line + 1
+        for k in 1..last_ix {
+            b.lines.insert(idx, ins[k].clone()) ?? ()
+            idx += 1
+        }
+        b.lines.insert(idx, move last) ?? ()
+        return
     }
-    b.lines.insert(idx, move last) ?? ()
+    ins[last_ix] = move last
+    let grown: Vec<Vec<u8>> = Vec.with_capacity<Vec<u8>>(b.lines.len() + last_ix)
+    let i: u64 = 0
+    for old in move std.mem.take(mut b.lines) {
+        grown.push(move old)
+        if i == line {
+            let k: u64 = 0
+            for new in move std.mem.take(mut ins) {
+                if k > 0 { grown.push(move new) }
+                k += 1
+            }
+        }
+        i += 1
+    }
+    b.lines = move grown
 }
 
 priv fn newlines(text: str) -> u64 {
@@ -313,13 +346,34 @@ priv fn apply_replace(mut b: TextBuffer, line: u64, col: u64, removed_len: u64, 
 
 /// Inserts text at `(line, col)` and records one undo entry. Returns false for an out-of-range position.
 pub fn TextBuffer.insert(mut b: TextBuffer, line: u64, col: u64, text: str) -> bool {
-    if line >= b.lines.len() || col > b.lines[line].len() {
+    b.replace(line, col, 0, text)
+}
+
+/// Whether `count` bytes of text follow `(line, col)`.
+priv fn has_bytes(b: TextBuffer, line: u64, col: u64, count: u64) -> bool {
+    let left = count
+    let at = line
+    let avail = b.lines[line].len() - col
+    while left > avail {
+        left -= avail
+        at += 1
+        if at >= b.lines.len() { return false }
+        left -= 1
+        avail = b.lines[at].len()
+    }
+    true
+}
+
+/// Replaces `count` bytes starting at `(line, col)` with `text` as one undo entry. Returns false when
+/// out of range.
+pub fn TextBuffer.replace(mut b: TextBuffer, line: u64, col: u64, count: u64, text: str) -> bool {
+    if line >= b.lines.len() || col > b.lines[line].len() || !has_bytes(b, line, col, count) {
         return false
     }
-    if text.len() == 0 {
+    if count == 0 && text.len() == 0 {
         return true
     }
-    let removed = apply_replace(mut b, line, col, 0, text)
+    let removed = apply_replace(mut b, line, col, count, text)
     b.undo.push(Edit { line, col, removed, inserted: text.clone() })
     b.redo.clear()
     true
@@ -327,21 +381,12 @@ pub fn TextBuffer.insert(mut b: TextBuffer, line: u64, col: u64, text: str) -> b
 
 /// Deletes `count` bytes starting at `(line, col)` and records one undo entry. Returns false when out of range.
 pub fn TextBuffer.delete(mut b: TextBuffer, line: u64, col: u64, count: u64) -> bool {
-    if line >= b.lines.len() || col > b.lines[line].len() {
-        return false
-    }
-    if count == 0 {
-        return true
-    }
-    let start_off = b.offset_of(line, col)
-    if count > b.byte_len() - start_off {
-        return false
-    }
-    let removed = apply_replace(mut b, line, col, count, "")
-    b.undo.push(Edit { line, col, removed, inserted: "" })
-    b.redo.clear()
-    true
+    b.replace(line, col, count, "")
 }
+
+/// Where the caret belongs after the last `undo` or `redo`: the end of the text it put back, or the
+/// place it took text from.
+pub fn TextBuffer.history_caret(b: TextBuffer) -> Position { b.history_caret }
 
 pub fn TextBuffer.undo(mut b: TextBuffer) -> bool {
     if b.undo.len() == 0 {
@@ -349,6 +394,7 @@ pub fn TextBuffer.undo(mut b: TextBuffer) -> bool {
     }
     let edit = b.undo.pop() ?? Edit { line: 0, col: 0, removed: "", inserted: "" }
     let _ = apply_replace(mut b, edit.line, edit.col, edit.inserted.len(), edit.removed)
+    b.history_caret = advance(b, edit.line, edit.col, edit.removed.len())
     b.redo.push(move edit)
     true
 }
@@ -359,6 +405,7 @@ pub fn TextBuffer.redo(mut b: TextBuffer) -> bool {
     }
     let edit = b.redo.pop() ?? Edit { line: 0, col: 0, removed: "", inserted: "" }
     let _ = apply_replace(mut b, edit.line, edit.col, edit.removed.len(), edit.inserted)
+    b.history_caret = advance(b, edit.line, edit.col, edit.inserted.len())
     b.undo.push(move edit)
     true
 }

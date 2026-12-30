@@ -1,0 +1,17 @@
+ide --measure-typing, commit 69466a0, release build, 2026-12-30, two runs on the Windows reference laptop.
+Intel Core Ultra 9 275HX, 31.4 GB RAM, Windows 11 26H2 (10.0.26300), plugged in, best performance mode.
+Primary display 2560x1440 at 144 Hz, 125% scale. The app most likely drew on the Intel GPU (read from a later copy).
+Times run from when a key is due in the window's event queue to the GPU finishing the frame. They leave out the
+keyboard, the OS input path and the display. On screen: syntax colors, current line, caret and bracket match.
+
+Run 1, exit code 0
+typing in a live window, key due to GPU done; window 1100.0x720.0 at scale 1.25
+10k lines: keys=250/250 text_intact=true failed_frames=0 p50=3.81 p95=4.79 p99=5.80 max=12.76 ms, before_gpu_p95=2.40 ms, limits p95=16.00 p99=33.00, PASS
+100k lines: keys=250/250 text_intact=true failed_frames=0 p50=3.84 p95=4.62 p99=4.79 max=11.65 ms, before_gpu_p95=2.33 ms, limits p95=33.00 p99=66.00, PASS
+1M lines: keys=250/250 text_intact=true failed_frames=0 p50=3.78 p95=4.60 p99=24.59 max=33.10 ms, before_gpu_p95=2.39 ms, limits p95=33.00 p99=66.00, PASS
+
+Run 2, exit code 0
+typing in a live window, key due to GPU done; window 1100.0x720.0 at scale 1.25
+10k lines: keys=250/250 text_intact=true failed_frames=0 p50=3.59 p95=4.50 p99=5.03 max=5.54 ms, before_gpu_p95=2.27 ms, limits p95=16.00 p99=33.00, PASS
+100k lines: keys=250/250 text_intact=true failed_frames=0 p50=3.79 p95=4.52 p99=5.02 max=11.77 ms, before_gpu_p95=2.25 ms, limits p95=33.00 p99=66.00, PASS
+1M lines: keys=250/250 text_intact=true failed_frames=0 p50=3.68 p95=4.67 p99=21.14 max=24.39 ms, before_gpu_p95=2.38 ms, limits p95=33.00 p99=66.00, PASS

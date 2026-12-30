@@ -1,0 +1,350 @@
+namespace ide
+
+// These drive the same `draw` and `update` as the app loop, in a scene without a window.
+
+struct Bench {
+    s: App
+    w: ui.Scene<Msg>
+    sh: ui.FakeShell
+}
+
+fn no_terminal(s: App, mut v: ui.View<Msg>) { draw(s, mut v, |mut _v| {}) }
+
+fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move msg, mut cmds)
+    move cmds
+}
+
+fn bench(text: str) -> Bench {
+    let s = App.new([Document.new("dir/sample.blood", text)])
+    let _ = s.resize(800.0, 600.0)
+    let b = Bench { s: move s, w: ui.Scene.open<Msg>(4096, 800.0, 600.0), sh: ui.FakeShell {} }
+    b.w.prefer(.Instant)
+    b.frame()
+    // Clicking is what gives the editor the keyboard.
+    b.click(0.0, 0.0, false)
+    b
+}
+
+fn Bench.frame(mut b: Bench) {
+    b.w.invalidate()
+    let _ = b.w.step_with(b.s, mut b.sh, ui.OutlineText {}, no_terminal)
+}
+
+/// Presses the left button at a cell of the text area.
+fn Bench.click(mut b: Bench, col: f64, row: f64, hold: bool) {
+    let (x, y) = b.at_cell(col, row)
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
+    if !hold { b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on) }
+    b.frame()
+}
+
+fn Bench.at_cell(b: Bench, col: f64, row: f64) -> (f32, f32) {
+    let m = b.s.metrics
+    let x = b.s.gutter() + m.text_left + col * m.char_width + 1.0
+    (x.to_f32(), TAB_BAR_H + ((row + 0.5) * m.line_height).to_f32())
+}
+
+fn Bench.key(mut b: Bench, key: ui.KeyIn, mods: ui.Mods) {
+    b.w.input_with(mut b.s, .Key { key, mods }, no_terminal, on)
+    b.frame()
+}
+
+fn Bench.text(b: Bench) -> str { b.s.docs[b.s.active].buffer.text() }
+
+fn Bench.caret(b: Bench) -> (u64, u64) { let c = b.s.docs[b.s.active].caret; (c.line, c.col) }
+
+const CTRL: ui.Mods = ui.Mods { cmd: true }
+const SHIFT: ui.Mods = ui.Mods { shift: true }
+
+test "keys pressed in the window edit the file" {
+    let b = bench("one\ntwo\n")
+    b.key(.Down, ui.Mods {})
+    b.key(.End, ui.Mods {})
+    b.key(.Space, ui.Mods {})
+    b.s.type_text("é(")
+    b.key(.Enter, ui.Mods {})
+    b.key(.Tab, ui.Mods {})
+    assert b.text() == "one\ntwo é(\n    \n"
+    assert b.caret() == (2, 4)
+    b.key(.Home, ui.Mods {})
+    b.key(.Backspace, ui.Mods {})
+    b.key(.Backspace, ui.Mods {})
+    b.key(.Backspace, ui.Mods {})
+    assert b.text() == "one\ntwo     \n"
+    assert b.caret() == (1, 4)
+    b.key(.Delete, ui.Mods {})
+    assert b.text() == "one\ntwo    \n"
+}
+
+test "typing replaces the selection, and undo brings it back" {
+    let b = bench("one two\nthree\n")
+    b.click(4.0, 0.0, false)
+    b.key(.Down, SHIFT)
+    assert b.s.docs[0].selected_text() == "two\nthre"
+    b.s.type_text("X")
+    assert b.text() == "one Xe\n"
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == "one two\nthree\n"
+    assert b.caret() == (1, 4)
+    b.key(.Char { ch: 'y' }, CTRL)
+    assert b.text() == "one Xe\n"
+    assert b.caret() == (0, 5)
+}
+
+test "clicking and dragging select text, and a double click takes a word" {
+    let b = bench("\tfoo_1 bar\n")
+    b.click(4.0, 0.0, true)
+    assert b.caret() == (0, 1)
+    let (x, y) = b.at_cell(7.0, 0.0)
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+    assert b.s.docs[0].selected_text() == "foo"
+    // The button is up, so moving on changes nothing.
+    let (x, y) = b.at_cell(12.0, 0.0)
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    assert b.s.docs[0].selected_text() == "foo"
+    let word = b.s.docs[0].word_at(pos(0, 3))
+    assert (word.start.col, word.end.col) == (1, 6)
+}
+
+test "copy, cut and paste go through the clipboard in order" {
+    let b = bench("abc\n")
+    b.key(.Char { ch: 'c' }, CTRL)
+    assert b.s.requests.len() == 0
+    b.key(.Char { ch: 'a' }, CTRL)
+    b.key(.Char { ch: 'x' }, CTRL)
+    b.key(.Char { ch: 'v' }, CTRL)
+    assert b.text() == ""
+    assert b.s.requests.len() == 2
+    assert b.s.requests[0] is .Copy { text } && text == "abc\n"
+    assert b.s.requests[1] is .Paste { pane } && pane == .Editor
+}
+
+test "a new line is colored in the first frame that shows it" {
+    let b = bench("fn a() {\n}\nfn b() {\n}\n")
+    b.key(.Enter, ui.Mods {})
+    let d = b.s.docs[0]
+    assert d.colored
+    assert d.cache.tone_at(3, 0) is .Keyword
+    b.click(8.0, 3.0, false)
+    assert b.s.docs[0].decorations.brackets == .Pair { open: pos(3, 7), close: pos(4, 0) }
+}
+
+test "moving through short lines keeps the column" {
+    let b = bench("a long line\n\n\tlong line\n")
+    b.click(6.0, 0.0, false)
+    b.key(.Down, ui.Mods {})
+    assert b.caret() == (1, 0)
+    b.key(.Down, ui.Mods {})
+    assert b.caret() == (2, 3)
+    b.key(.Up, ui.Mods {})
+    b.key(.Up, ui.Mods {})
+    assert b.caret() == (0, 6)
+}
+
+test "opening the terminal shrinks the editor, sizes the terminal and takes the keyboard" {
+    let b = bench("abc\n")
+    let rows = b.s.docs[0].vp.rows
+    b.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL })
+    assert b.s.terminal_open && b.s.focus == .Terminal
+    assert b.s.docs[0].vp.rows == rows - 13
+    assert b.s.requests[0] is .ToTerminal { input } && input == ui.terminal.PaneInput.Resize { width_pt: 800.0, height_pt: 230.0 }
+    b.s.requests.clear()
+    b.frame()
+    b.key(.Enter, ui.Mods {})
+    assert b.text() == "abc\n"
+    let entered = false
+    for q in b.s.requests { if q is .ToTerminal { input } { if input is .Key(k) { entered = k.key == vt.Key.Enter } } }
+    assert entered
+    b.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL })
+    assert !b.s.terminal_open && b.s.focus == .Editor
+}
+
+test "terminal keys carry the platform's modifiers" {
+    let size = vt.GridSize.new(24, 80)
+    let cells = ui.terminal.CellMetrics.default_mono()
+    let e = ui.InputEvent { kind: .Key { key: .Char { ch: 'c' }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL }, time_ns: 0 }
+    let .Some(input) = terminal_input(e, cells, size, 0) else { assert false; return () }
+    assert input == ui.terminal.PaneInput.Key(vt.KeyEvent { key: vt.Key.Char('c'), mods: vt.KeyMods { ctrl: true } })
+}
+
+test "Windows line endings do not show as characters" {
+    let d = Document.new("C:\\code\\a.rs", "x\r\ny\r\n")
+    assert d.buffer.text() == "x\ny\n"
+    assert d.name() == "a.rs"
+    assert language_of("dir.d/Makefile") == ""
+}
+
+fn numbered(n: u64) -> str {
+    let out = ""
+    for i in 0u64..n { out.push("line ${i}\n") }
+    out
+}
+
+fn toggle(mut b: Bench) { b.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL }) }
+
+fn Bench.wheel(mut b: Bench, dy: f32) {
+    let (x, y) = b.at_cell(2.0, 3.0)
+    b.w.input_with(mut b.s, .Wheel { x, y, dy }, no_terminal, on)
+}
+
+test "one wheel notch scrolls three lines, and small steps add up" {
+    let notch = wheel_points() * 3.0
+    let b = bench(numbered(500))
+    b.wheel(notch)
+    assert b.s.docs[0].vp.first_line == 3
+    for _ in 0u64..6u64 { b.wheel(notch / 6.0) }
+    assert b.s.docs[0].vp.first_line >= 5 && b.s.docs[0].vp.first_line <= 6
+    b.wheel(-notch * 2.0)
+    assert b.s.docs[0].vp.first_line == 0
+    assert b.s.wheel_lines(notch, false, 19.0, 12) == 3
+    assert b.s.wheel_lines(720.0, false, 19.0, 12) == 12
+}
+
+test "typing after undo continues where the text changed" {
+    let b = bench("foobar\n")
+    b.click(3.0, 0.0, false)
+    b.s.type_text("x")
+    b.key(.Char { ch: 'z' }, CTRL)
+    b.s.type_text("y")
+    assert b.text() == "fooybar\n"
+}
+
+test "clicks land on the drawn line after the editor grows at the end of the file" {
+    let b = bench(numbered(100))
+    toggle(mut b)
+    b.click(0.0, 0.0, false)
+    b.key(.End, CTRL)
+    toggle(mut b)
+    let (first, _) = ide_editor.visible_range(b.s.docs[0].buffer.line_count(), b.s.docs[0].vp)
+    b.click(0.0, 0.0, false)
+    assert b.caret() == (first, 0)
+}
+
+test "clicking an empty part of a bar keeps the keyboard in the editor" {
+    let b = bench("abc\n")
+    for y in [10.0f32, 590.0] {
+        b.w.input_with(mut b.s, .Move { x: 600.0, y }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x: 600.0, y }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x: 600.0, y }, no_terminal, on)
+        b.frame()
+        b.key(.Space, ui.Mods {})
+    }
+    assert b.text() == "  abc\n"
+}
+
+test "keys typed after a paste wait for it" {
+    let b = bench("")
+    b.key(.Char { ch: 'v' }, CTRL)
+    b.key(.Enter, ui.Mods {})
+    assert b.text() == "" && b.s.deferred.len() == 1
+}
+
+test "dragging above the editor scrolls up" {
+    let b = bench(numbered(100))
+    b.key(.End, CTRL)
+    b.click(0.0, 2.0, true)
+    let top = b.s.docs[0].vp.first_line
+    for i in 0u64..5u64 { b.w.input_with(mut b.s, .Move { x: 100.0, y: if i % 2u64 == 0u64 { 2.0 } else { 3.0 } }, no_terminal, on) }
+    assert b.s.docs[0].vp.first_line == top - 5
+}
+
+test "Tab and Shift+Tab move whole lines" {
+    let b = bench("a\n\n\tb\nc\n")
+    b.key(.Down, SHIFT)
+    b.key(.Down, SHIFT)
+    b.key(.End, SHIFT)
+    b.key(.Tab, ui.Mods {})
+    assert b.text() == "    a\n\n    \tb\nc\n"
+    assert b.s.docs[0].selected_text() == "    a\n\n    \tb"
+    b.key(.Tab, SHIFT)
+    b.key(.Tab, SHIFT)
+    assert b.text() == "a\n\nb\nc\n"
+    b.key(.Tab, SHIFT)
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == "a\n\n\tb\nc\n"
+}
+
+test "text being composed is shown but not in the file until it is done" {
+    let b = bench("ab\n")
+    b.w.input_with(mut b.s, .Preedit { text: "に", cursor_start: 3, cursor_end: 3 }, no_terminal, on)
+    b.frame()
+    assert b.text() == "ab\n" && b.s.docs[0].decorations.preedit == "に"
+    b.w.input_with(mut b.s, .Commit { text: "日", composed: true }, no_terminal, on)
+    assert b.text() == "日ab\n" && b.s.docs[0].decorations.preedit == ""
+}
+
+test "a byte order mark is not text" {
+    let d = Document.new("a.blood", "\u{FEFF}fn a() {}\n")
+    assert d.buffer.text() == "fn a() {}\n"
+}
+
+test "the terminal's paste warning can be answered from the keyboard" {
+    let pane = ui.terminal.PaneState.new(12, 80, .Dark)
+    let b = bench("abc\n")
+    toggle(mut b)
+    let actions: Vec<ui.terminal.PaneAction> = []
+    pane.handle_input(ui.terminal.PaneInput.Paste("dir\necho hi\n"), 1_000u64, mut actions)
+    pane.flush_snapshot()
+    b.s.terminal_asks = true
+    b.w.invalidate()
+    let _ = b.w.step_with(b.s, mut b.sh, ui.OutlineText {}, |s, mut v| draw(s, mut v, |mut v| ui.terminal.view_pane(pane, mut v)))
+    b.s.requests.clear()
+    b.w.input_with(mut b.s, .Move { x: 440.0, y: 500.0 }, |s, mut v| draw(s, mut v, |mut v| ui.terminal.view_pane(pane, mut v)), on)
+    b.w.input_with(mut b.s, .Down { x: 440.0, y: 500.0 }, |s, mut v| draw(s, mut v, |mut v| ui.terminal.view_pane(pane, mut v)), on)
+    b.w.input_with(mut b.s, .Up { x: 440.0, y: 500.0 }, |s, mut v| draw(s, mut v, |mut v| ui.terminal.view_pane(pane, mut v)), on)
+    b.w.input_with(mut b.s, .Key { key: .Enter }, |s, mut v| draw(s, mut v, |mut v| ui.terminal.view_pane(pane, mut v)), on)
+    let (entered, clicked) = (false, false)
+    for q in b.s.requests {
+        if q is .ToTerminal { input } {
+            if input is .Key(k) { entered = k.key == vt.Key.Enter }
+            if input is .PointerDown { .. } { clicked = true }
+        }
+    }
+    assert entered && clicked
+}
+
+test "moving away while composing keeps the text where it was typed" {
+    for tab in [false, true] {
+        let b = bench("abcdef\n")
+        b.s.docs.push(Document.new("two", "two\n"))
+        b.frame()
+        b.w.input_with(mut b.s, .Preedit { text: "に", cursor_start: 3, cursor_end: 3 }, no_terminal, on)
+        if tab { b.s.select_tab(1) } else { b.click(5.0, 0.0, false) }
+        assert b.s.docs[0].buffer.text() == "にabcdef\n"
+        assert b.s.docs[1].buffer.text() == "two\n"
+        assert b.s.docs[0].decorations.preedit == "" && b.s.ime_cancel
+    }
+}
+
+test "choosing a tab waits for a paste into the old one" {
+    let b = bench("one\n")
+    b.s.docs.push(Document.new("two", "two\n"))
+    b.key(.Char { ch: 'v' }, CTRL)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut b.s, .SelectTab { index: 1 }, mut cmds)
+    assert b.s.active == 0 && b.s.deferred.len() == 1
+}
+
+test "a held key is a repeat, which the paste warning ignores" {
+    let e = ui.InputEvent { kind: .Key { key: .Enter, repeat: true }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+    let .Some(input) = terminal_input(e, ui.terminal.CellMetrics.default_mono(), vt.GridSize.new(24, 80), 0) else { assert false; return () }
+    assert input is .Key(k) && k.action == vt.KeyAction.Repeat
+}
+
+test "opening the terminal keeps the caret's line in view" {
+    let b = bench(numbered(100))
+    let rows = b.s.docs[0].vp.rows
+    b.click(0.0, (rows - 1).to_f64(), false)
+    toggle(mut b)
+    let (first, end) = ide_editor.visible_range(b.s.docs[0].buffer.line_count(), b.s.docs[0].vp)
+    let line = b.caret().0
+    assert line >= first && line < end
+    // A caret the user had scrolled away from does not pull the view back.
+    toggle(mut b)
+    b.s.docs[0].vp.first_line = 50
+    toggle(mut b)
+    assert b.s.docs[0].vp.first_line == 50
+}

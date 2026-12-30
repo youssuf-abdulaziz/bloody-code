@@ -155,6 +155,19 @@ priv fn paint_line_text<Msg>(mut v: ui.View<Msg>, p: Place, c: HighlightCache, l
     }
 }
 
+/// Text an input method is still composing, underlined over whatever follows the caret.
+priv fn paint_preedit<Msg>(mut v: ui.View<Msg>, p: Place, x: f64, y: f64, text: str, look: Look) {
+    let w = cell_at(text, text.len(), p.tab).to_f64() * p.char_w
+    fill(mut v, x, y, w + CARET_WIDTH, p.line_h, look.theme.canvas)
+    let _ = v.paint_text(text, ui.PaintText {
+        at: ui.Rect.new(x.to_f32(), y.to_f32(), (w + p.char_w).to_f32(), p.line_h.to_f32()),
+        color: paint_color(look.theme.text_primary),
+        font: look.font,
+    })
+    fill(mut v, x, y + p.line_h - 2.0, w, 1.0, look.theme.text_primary)
+    fill(mut v, x + w, y, CARET_WIDTH, p.line_h, look.theme.text_primary)
+}
+
 /// Draws the visible part of a document: gutter, syntax colors, decorations and the caret.
 ///
 /// Everything is painted straight onto two groups, `gutter` and `text` under `key`, so the frame has
@@ -220,10 +233,12 @@ pub fn draw_document<Msg>(
                 }
                 let under = Pen {}
                 for diag in d.diagnostics { paint_diagnostic(mut v, p, mut under, diag, line, y, text, t) }
-                if line == caret.line {
+                let composing = d.preedit.len() > 0u64
+                if line == caret.line && !composing {
                     fill(mut v, p.x(text, caret.col), y, CARET_WIDTH, m.line_height, t.text_primary)
                 }
                 paint_line_text(mut v, p, c, line, y, text, look)
+                if line == caret.line && composing { paint_preedit(mut v, p, p.x(text, caret.col), y, d.preedit, look) }
             }
         }
     }

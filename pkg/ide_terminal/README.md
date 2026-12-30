@@ -8,5 +8,5 @@ The integrated terminal, on top of the locked `ui.terminal` pane.
   kills the shell and what it started. The screen stays readable after the shell exits.
 - `theme.blood`: `ide_theme` tokens as terminal colors.
 
-It is not connected to the workbench window yet. The tests start real shells; `cmd.exe` on Windows
+`apps/ide` shows it in the window. The tests start real shells; `cmd.exe` on Windows
 and `/bin/sh` elsewhere.

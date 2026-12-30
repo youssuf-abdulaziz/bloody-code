@@ -1,6 +1,7 @@
 Workspace {
     toolchain: "0.0.26"
     members: [
+        "apps/ide",
         "pkg/ide_text",
         "pkg/ide_editor",
         "pkg/ide_theme",

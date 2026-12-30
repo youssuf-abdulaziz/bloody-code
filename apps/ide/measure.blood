@@ -1,0 +1,151 @@
+namespace ide
+
+// `--measure-typing [SCREENSHOT]`: types into the real window for ten seconds per file size and times
+// each key from the moment it is due to enter the window's event queue until the GPU has finished the
+// frame showing it. A key delayed by a stall counts from when it was due, so stalls show. On Linux
+// `ui` cannot wait for the GPU, so there the time ends when the frame is handed over. The time before
+// the queue (keyboard, OS) and after it (compositor, screen) is not included.
+
+const KEY_INTERVAL_NS: u64 = 40_000_000u64
+const KEYS: u64 = 250u64
+const GIVE_UP_NS: u64 = 5_000_000_000u64
+const TYPED: str = "let total(value) > 10 [a, b] // note; "
+
+struct Size { name: str, lines: u64, p95_ns: u64, p99_ns: u64 }
+
+fn sample_text(lines: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(lines * 32u64)
+    for i in 0u64..lines {
+        match i % 6u64 {
+            0 => out.push_str("fn compute_${i}(value: u64) -> u64 {\n")
+            1 => out.push_str("    let total = value * 17u64 + ${i}\n")
+            2 => out.push_str("    if total > 100u64 { total -= 5u64 } // adjust\n")
+            3 => out.push_str("    total\n")
+            4 => out.push_str("}\n")
+            _ => out.push_str("\n")
+        }
+    }
+    out.view_of().to_str() ?? ""
+}
+
+fn percentile(sorted: Vec<u64>, percent: u64) -> u64 {
+    if sorted.len() == 0u64 { return 0u64 }
+    sorted[(sorted.len() * percent + 99u64) / 100u64 - 1u64]
+}
+
+fn ms(ns: u64) -> str {
+    let h = (ns + 5_000u64) / 10_000u64
+    "${h / 100u64}.${if h % 100u64 < 10u64 { "0" } else { "" }}${h % 100u64}"
+}
+
+/// Puts one character on the window's queue the way a real key press does.
+fn post_char(handle: u64, ch: u8) -> bool needs { ui.WindowHost } {
+    // The space bar is a named key; other characters arrive as text.
+    let space = ch == ' '
+    let kind = if space { ui.engine.EV_KEY } else { ui.engine.EV_TEXT }
+    let code = if space { ui.engine.HOST_KEY_SPACE.to_i64() } else { ch.to_i64() }
+    ui.WindowHost.post_event(handle, kind.to_u64(), 0u64, code, if space { 0i64 } else { code }) == 1u64
+}
+
+fn frame_pending(mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
+    let waiting = false
+    let _ = r.with_window(ui.app.MAIN) { mut sh => waiting = sh.has_pending_submit() }
+    waiting
+}
+
+/// Whether the graphics card accepted the last frame.
+fn frame_drawn(mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
+    let ok = false
+    let _ = r.with_window(ui.app.MAIN) { mut sh => ok = sh.last_gpu_us > 0u64 }
+    ok
+}
+
+fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>, size: Size) -> bool
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
+{
+    s.docs[0] = Document.new("sample.blood", sample_text(size.lines))
+    let line = size.lines / 2u64 / 6u64 * 6u64 + 5u64
+    s.docs[0].move_to(pos(line, 0), false)
+    s.relayout()
+    r.invalidate(ui.app.MAIN)
+    // Let the first jump finish coloring, so only typing is timed.
+    for _ in 0u64..2_000u64 {
+        let _ = turn(mut r, mut s, mut term, 0u64)
+        if s.docs[0].cache.valid_lines() > line && !frame_pending(mut r) { break }
+    }
+    let handle = r.window_handle(ui.app.MAIN)
+    let base = s.docs[0].buffer.revision()
+    let posted: Vec<u64> = []
+    let times: Vec<u64> = []
+    // The part before the wait for the GPU: handling the key, laying out and encoding the frame.
+    let submitted: Vec<u64> = []
+    let shown = 0u64
+    let start = now()
+    let refused = 0u64
+    let lost = 0u64
+    while shown < KEYS && now() - start < KEYS * KEY_INTERVAL_NS + GIVE_UP_NS {
+        if posted.len() < KEYS && now() >= start + posted.len() * KEY_INTERVAL_NS {
+            let ch = TYPED.byte(posted.len() % TYPED.len())
+            posted.push(start + posted.len() * KEY_INTERVAL_NS)
+            if !post_char(handle, ch) { refused += 1u64 }
+        }
+        // The turn draws the text as it is now, and only then takes new keys.
+        let drawn = s.docs[0].buffer.revision() - base
+        if !turn(mut r, mut s, mut term, if posted.len() > shown { 0u64 } else { 1u64 }) { return false }
+        if drawn > shown && !frame_pending(mut r) {
+            if !frame_drawn(mut r) { lost += 1u64 }
+            let sent = now()
+            while ui.WindowHost.gpu_fence(handle, 0u64) != 0u64 {}
+            let done = now()
+            while shown < drawn && shown < posted.len() {
+                times.push(done - posted[shown])
+                submitted.push(sent - posted[shown])
+                shown += 1u64
+            }
+        }
+    }
+    let want = ""
+    for i in 0u64..posted.len() { let c = i % TYPED.len(); want.push(TYPED[c..c + 1u64]) }
+    let intact = refused == 0u64 && shown == KEYS && s.docs[0].buffer.line(line) == want
+    times.sort()
+    submitted.sort()
+    let p95 = percentile(times, 95u64)
+    let p99 = percentile(times, 99u64)
+    let ok = intact && lost == 0u64 && p95 <= size.p95_ns && p99 <= size.p99_ns
+    say("${size.name}: keys=${times.len()}/${KEYS} text_intact=${intact} failed_frames=${lost} p50=${ms(percentile(times, 50u64))} p95=${ms(p95)} p99=${ms(p99)} max=${ms(percentile(times, 100u64))} ms, before_gpu_p95=${ms(percentile(submitted, 95u64))} ms, limits p95=${ms(size.p95_ns)} p99=${ms(size.p99_ns)}, ${if ok { "PASS" } else { "FAIL" }}")
+    ok
+}
+
+/// Returns 0 when every size is within its limits, 1 when one is not, and 2 without a window.
+fn measure_typing(shot: str) -> u8 needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio } {
+    let s = App.new([])
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let term: Vec<ide_terminal.Session> = []
+    if !open_window(mut r, mut s, mut term) {
+        say("Could not open a window")
+        close_terminals(move term)
+        return 2u8
+    }
+    let _ = turn(mut r, mut s, mut term, 0u64)
+    say("typing in a live window, key due to ${if std.os.target() is .Linux { "frame handed over" } else { "GPU done" }}; window ${s.width}x${s.height} at scale ${s.scale}")
+    let ok = true
+    for size in [
+        Size { name: "10k lines", lines: 10_000, p95_ns: 16_000_000, p99_ns: 33_000_000 },
+        Size { name: "100k lines", lines: 100_000, p95_ns: 33_000_000, p99_ns: 66_000_000 },
+        Size { name: "1M lines", lines: 1_000_000, p95_ns: 33_000_000, p99_ns: 66_000_000 },
+    ] {
+        if !measure_size(mut r, mut s, mut term, size) { ok = false }
+    }
+    if shot.len() > 0u64 {
+        // One picture with the terminal running, to check the window by eye.
+        let _ = r.send(mut s, ui.app.MAIN, .ToggleTerminal, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
+        let until = now() + 2_000_000_000u64
+        while now() < until { if !turn(mut r, mut s, mut term, 8u64) { break } }
+        let saved = false
+        let _ = r.with_window(ui.app.MAIN) { mut sh => saved = sh.screenshot(shot) }
+        say(if saved { "screenshot saved to ${shot}" } else { "the screenshot could not be saved" })
+    }
+    close_terminals(move term)
+    if ok { 0u8 } else { 1u8 }
+}
