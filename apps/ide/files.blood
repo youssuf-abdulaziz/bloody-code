@@ -250,7 +250,7 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
     match q {
         .Open => s.open_files()
         .OpenFolder => s.choose_folder()
-        .OpenFromTree { path, keep, go } => s.open_from_tree(path, keep, go)
+        .OpenFromTree { path, keep } => s.open_from_tree(path, keep)
         .Save { id, how, closing } => {
             // A save that failed, or a name that was not given, calls off the rest of the closing.
             if closing && s.closing is .None { return }

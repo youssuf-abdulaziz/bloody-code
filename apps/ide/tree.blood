@@ -279,17 +279,17 @@ fn App.tree_key(mut s: App, key: ui.KeyIn) {
             if s.tree.rows[i].folder && !s.tree.rows[i].open { s.tree.unfold(s.tree.rows[i].path.clone()) } else if s.tree.rows[i].open && i < last && s.tree.rows[i + 1u64].depth > s.tree.rows[i].depth { to = i + 1u64 }
         }
         .Left => { if s.tree.rows[i].open { s.tree.close_folder(s.tree.rows[i].path.clone()) } else { to = s.tree.parent(i) } }
-        .Enter => { s.use_row(i, true, true) }
-        .Space => { s.use_row(i, false, false) }
+        .Enter => { s.use_row(i, true) }
+        .Space => { s.use_row(i, false) }
         _ => {}
     }
     s.tree.select(to, page)
 }
 
-/// Opens or closes a folder, or opens a file. `keep` opens it for good instead of as a preview.
-fn App.use_row(mut s: App, i: u64, keep: bool, go: bool) {
+/// Opens or closes a folder, or opens a file. `keep` is as in `Request.OpenFromTree`.
+fn App.use_row(mut s: App, i: u64, keep: bool) {
     let path = s.tree.rows[i].path.clone()
-    if !s.tree.rows[i].folder { s.requests.push(.OpenFromTree { path, keep, go }); return }
+    if !s.tree.rows[i].folder { s.requests.push(.OpenFromTree { path, keep }); return }
     if s.tree.rows[i].open { s.tree.close_folder(path) } else { s.tree.unfold(path) }
 }
 
@@ -299,7 +299,7 @@ fn App.tree_down(mut s: App, y: f32, clicks: u32) {
     if i >= s.tree.rows.len() { return }
     s.tree.select(i, s.tree_rows())
     // The second click on a folder would close it again, so it counts like any other.
-    s.use_row(i, clicks >= 2u32, clicks >= 2u32)
+    s.use_row(i, clicks >= 2u32)
 }
 
 fn App.tree_wheel(mut s: App, dy: f32, precise: bool) {
@@ -322,8 +322,8 @@ fn App.choose_folder(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     try { if ide_dialogs.Dialogs.open_folder(s.tree.root)? is .Some(path) { s.open_folder(path) } } catch { e => dialog_failed(mut s, e) }
 }
 
-/// Opens a file from the tree. A preview takes the place of the one before it.
-fn App.open_from_tree(mut s: App, path: str, keep: bool, go: bool) needs { std.sys.Fs } {
+/// Opens a file from the tree. A preview takes the place of the one before it, and leaves the keyboard in the tree.
+fn App.open_from_tree(mut s: App, path: str, keep: bool) needs { std.sys.Fs } {
     let from = s.focus
     if s.tab_of(path) is .Some(i) { s.select_tab(i); if keep { s.docs[i].preview = false } } else {
         try {
@@ -335,7 +335,7 @@ fn App.open_from_tree(mut s: App, path: str, keep: bool, go: bool) needs { std.s
             std.Malformed { .. } => { s.status = "Could not open ${path}: it is binary, or not UTF-8 text" }
         }
     }
-    s.focus = if go { .Editor } else { from }
+    s.focus = if keep { .Editor } else { from }
     s.refocus = true
 }
 

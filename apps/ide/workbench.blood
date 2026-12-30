@@ -49,8 +49,8 @@ enum Request {
     ToTerminal { input: ui.terminal.PaneInput }
     Open
     OpenFolder
-    /// `go` moves the keyboard to the editor.
-    OpenFromTree { path: str, keep: bool, go: bool }
+    /// `keep` opens it for good and moves the keyboard to it. Otherwise it is a preview.
+    OpenFromTree { path: str, keep: bool }
     Recover { restore: bool }
     Resolve { id: u64, revert: bool }
     /// `closing` marks a save that belongs to closing, which stops when that is called off.
