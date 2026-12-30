@@ -407,7 +407,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .TreeKey { .. } || msg is .TreeDown { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -421,6 +421,8 @@ fn editor_input(mut s: App, msg: Msg) {
         .OpenFile => { s.finish_composing(); s.requests.push(.Open) }
         .OpenFolder => { s.finish_composing(); s.requests.push(.OpenFolder) }
         .TreeKey { key } => s.tree_key(key)
+        .TreeWheel { dy, precise } => s.tree_wheel(dy, precise)
+        .CollapseTree => { s.tree.collapse(); s.tree.clamp(s.tree_rows()); s.refocus = true }
         .TreeDown { y, clicks } => { s.finish_composing(); s.tree_down(y, clicks) }
         .Save { rename } => {
             s.finish_composing()
@@ -486,9 +488,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ToggleSidebar => { s.set_sidebar(!s.sidebar_open); cmds.focus(s.focus_id()) }
         .ShowTree => { s.set_sidebar(true); s.focus = .Tree; cmds.focus(s.focus_id()) }
-        .TreeWheel { dy, precise } => s.tree_wheel(dy, precise)
-        .CollapseTree => { s.tree.collapse(); s.tree.clamp(s.tree_rows()) }
-        .RefreshTree => s.tree.look_again(true)
+        .RefreshTree => { s.tree.look_again(true); cmds.focus(s.focus_id()) }
         .TookFocus { pane } => { s.focus = pane }
         .FocusPane { pane } => {
             s.focus = pane

@@ -144,6 +144,10 @@ test "a folder that cannot be read says so" {
         std.sys.Fs.remove_tree("/w/Docs") ?? ()
         b.tree_click(0u64, 1u64)
         assert b.s.status.contains("Could not read /w/Docs") && !b.s.tree.rows[0].open
+        b.s.status = ""
+        b.s.tree.unfold("/w/Docs")
+        b.read_tree()
+        assert b.s.status.contains("Could not read /w/Docs") && !b.s.tree.rows[0].open
     }
 }
 
@@ -192,6 +196,7 @@ test "a file that does not open leaves the keyboard in the tree" {
         b.serve()
         assert b.s.docs.len() == 2u64 && b.s.focus == .Editor && b.s.status == ""
         std.sys.Fs.remove("/w/a") ?? ()
+        b.s.focus = .Tree
         b.s.open_from_tree("/w/gone", true)
         assert b.s.status.contains("Could not open /w/gone") && b.s.docs.len() == 2u64
     }
@@ -263,5 +268,58 @@ test "Refresh reads folders whose time of change stays the same, and a lost root
         b.s.status = "other"
         b.look_again()
         assert b.s.status == "other"
+    }
+}
+
+test "a second click counts only for the row that the first one pressed" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        b.read_tree()
+        b.tree_click(3u64, 1u64)
+        assert b.s.docs[0].preview
+        // Empty space below the rows.
+        b.tree_click(12u64, 2u64)
+        assert b.s.docs[0].preview && b.s.focus == .Tree
+        b.tree_click(2u64, 1u64)
+        b.s.tree_wheel(0.0, false)
+        b.s.tree_down(3.5 * TREE_ROW_H, 2u32)
+        b.serve_all()
+        assert b.text() == "text of file2.txt" && b.s.docs[0].preview && b.s.focus == .Tree
+    }
+}
+
+test "the buttons above the tree give the keyboard back" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w", "/w/file2.txt"])
+        b.read_tree()
+        for name in ["refresh", "collapse"] {
+            b.w.input_with(mut b.s, .Focus { id: pane_id(.Editor) }, no_terminal, on)
+            let id = ui.key("window").child("root").child("middle").child("sidebar").child("head").child(name)
+            b.w.input_with(mut b.s, .Focus { id }, no_terminal, on)
+            b.key(.Enter, ui.Mods {})
+            b.serve_all()
+            let before = b.text()
+            b.key(.Space, ui.Mods {})
+            assert b.text().len() == before.len() + 1u64
+        }
+    }
+}
+
+test "opening another folder drops the questions about the first" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        let asks: std.sync.Channel<Look> = std.sync.Channel.new(0u64)
+        let answers: std.sync.Channel<Seen> = std.sync.Channel.new(0u64)
+        let _ = b.s.swap_folders(asks, answers)
+        assert b.s.tree.waiting > 0u64
+        b.s.open_folder("/w/src")
+        let _ = b.s.swap_folders(asks, answers)
+        let first: Option<str> = if asks.try_recv() is .Ok(ask) { .Some(ask.path.clone()) } else { .None }
+        assert first == .Some("/w/src")
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
     }
 }
