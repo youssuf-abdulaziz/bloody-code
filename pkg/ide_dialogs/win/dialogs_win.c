@@ -1,8 +1,11 @@
 /* The Windows open and save dialogs. Both return the number of UTF-8 bytes written to `out`: each path
  * followed by a NUL. 0 means cancelled and -2 means failed; see dialogs.blood. */
+#define COBJMACROS
 #include <windows.h>
 #include <commdlg.h>
+#include <initguid.h>
 #include <objbase.h>
+#include <shobjidl.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -97,6 +100,39 @@ done:
 
 int64_t ide_dialog_open(const uint8_t *dir, uint64_t dir_len, uint8_t *out, uint64_t out_cap) {
     return run(FALSE, dir, dir_len, NULL, 0, out, out_cap);
+}
+
+int64_t ide_dialog_folder(const uint8_t *dir, uint64_t dir_len, uint8_t *out, uint64_t out_cap) {
+    int64_t result = FAILED_CODE;
+    IFileOpenDialog *dialog = NULL;
+    IShellItem *item = NULL;
+    wchar_t *path = NULL;
+    wchar_t *wdir = to_wide(dir, dir_len);
+    wchar_t *start = wdir != NULL && wdir[0] != 0 ? full_path(wdir) : NULL;
+    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&dialog))) goto done;
+    DWORD options = 0;
+    if (FAILED(IFileOpenDialog_GetOptions(dialog, &options))) goto done;
+    if (FAILED(IFileOpenDialog_SetOptions(dialog, options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR))) goto done;
+    if (start != NULL && SUCCEEDED(SHCreateItemFromParsingName(start, NULL, &IID_IShellItem, (void **)&item))) {
+        IFileOpenDialog_SetFolder(dialog, item);
+        IShellItem_Release(item);
+        item = NULL;
+    }
+    HRESULT shown = IFileOpenDialog_Show(dialog, GetActiveWindow());
+    if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) { result = 0; goto done; }
+    if (FAILED(shown) || FAILED(IFileOpenDialog_GetResult(dialog, &item))) goto done;
+    if (FAILED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &path))) goto done;
+    uint64_t used = 0;
+    if (put_path(out, out_cap, &used, NULL, path)) result = (int64_t)used;
+done:
+    if (path != NULL) CoTaskMemFree(path);
+    if (item != NULL) IShellItem_Release(item);
+    if (dialog != NULL) IFileOpenDialog_Release(dialog);
+    if (SUCCEEDED(com)) CoUninitialize();
+    free(start);
+    free(wdir);
+    return result;
 }
 
 int64_t ide_dialog_save(const uint8_t *dir, uint64_t dir_len, const uint8_t *name, uint64_t name_len, uint8_t *out, uint64_t out_cap) {

@@ -1,0 +1,391 @@
+namespace ide
+
+// The file tree of the open folder. Folders are read on their own thread, one level at a time, because
+// a large or a remote one can take long. The thread sends back what it found and `App` shows it.
+
+const LOOK_EVERY_NS: u64 = 2_000_000_000u64
+/// What VS Code hides by default.
+const HIDDEN: Vec<str> = [".git", ".svn", ".hg", ".DS_Store", "Thumbs.db"]
+
+@derive(Eq, Show)
+struct Entry {
+    name: str
+    folder: bool
+}
+
+/// One folder that was opened in the tree at least once.
+struct Folder {
+    entries: Vec<Entry> = []
+    /// Whether its contents are shown.
+    open: bool = true
+    /// Whether it was read at least once.
+    known: bool = false
+    modified: Option<std.time.Timestamp> = .None
+    /// `modified` was the same twice, so the entries belong to it. A file made within one tick of the
+    /// clock would be missed otherwise.
+    settled: bool = false
+}
+
+/// One line of the tree on screen.
+struct TreeRow {
+    path: str
+    name: str
+    depth: u64
+    folder: bool
+    open: bool
+}
+
+struct Tree {
+    /// Empty when no folder is open.
+    root: str = ""
+    folders: Vec<Folder> = []
+    /// Place in `folders` by path.
+    places: std.Map<str, u64> = std.Map.new<str, u64>()
+    rows: Vec<TreeRow> = []
+    first: u64 = 0
+    /// Path of the selected row. It may be gone.
+    selected: str = ""
+    /// Folders to read, and how many answers are still to come.
+    asks: Vec<Look> = []
+    waiting: u64 = 0
+    next_look: u64 = 0
+}
+
+/// Asks to read a folder unless it still has the `known` time of change.
+struct Look {
+    path: str
+    known: Option<std.time.Timestamp>
+}
+
+struct Seen {
+    path: str
+    modified: Option<std.time.Timestamp>
+    /// `.None` when nothing changed.
+    entries: Option<Vec<Entry>>
+    problem: str
+}
+
+fn fold(b: u8) -> u8 { if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b } }
+
+fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+/// End of the run of digits at `at`, and where it starts without leading zeros.
+fn digits(s: str, at: u64) -> (u64, u64) {
+    let from = at
+    while from < s.len() && s.byte(from) == 48u8 { from += 1u64 }
+    let end = from
+    while end < s.len() && is_digit(s.byte(end)) { end += 1u64 }
+    (from, end)
+}
+
+/// Order for people: capitals do not matter, and "file2" comes before "file10".
+fn natural(a: str, b: str) -> std.Ordering {
+    let i = 0u64
+    let j = 0u64
+    while i < a.len() && j < b.len() {
+        if is_digit(a.byte(i)) && is_digit(b.byte(j)) {
+            let (af, ae) = digits(a, i)
+            let (bf, be) = digits(b, j)
+            if ae - af != be - bf { return if ae - af < be - bf { .Less } else { .Greater } }
+            let k = 0u64
+            while af + k < ae {
+                if a.byte(af + k) != b.byte(bf + k) { return if a.byte(af + k) < b.byte(bf + k) { .Less } else { .Greater } }
+                k += 1u64
+            }
+            i = ae
+            j = be
+            continue
+        }
+        let x = fold(a.byte(i))
+        let y = fold(b.byte(j))
+        if x != y { return if x < y { .Less } else { .Greater } }
+        i += 1u64
+        j += 1u64
+    }
+    if i < a.len() { return .Greater }
+    if j < b.len() { return .Less }
+    if a == b { .Equal } else if a < b { .Less } else { .Greater }
+}
+
+/// Folders first, then by name.
+fn entry_order(a: Entry, b: Entry) -> std.Ordering {
+    if a.folder != b.folder { return if a.folder { .Less } else { .Greater } }
+    natural(a.name, b.name)
+}
+
+fn look(ask: Look) -> Seen needs { std.sys.Fs } {
+    try {
+        // Taken before the names, so a change in between is seen the next time.
+        let modified: Option<std.time.Timestamp> = .Some(std.sys.Fs.stat(ask.path)?.modified)
+        if modified == ask.known { return Seen { path: ask.path.clone(), modified, entries: .None, problem: "" } }
+        let entries: Vec<Entry> = []
+        for e in std.sys.Fs.list(ask.path)? {
+            if HIDDEN.contains(e.name) { continue }
+            // A link to a folder is not followed, because it can lead back to where it is.
+            entries.push(Entry { name: e.name.clone(), folder: e.kind == .Dir })
+        }
+        entries.sort_by(|a, b| entry_order(a, b))
+        Seen { path: ask.path.clone(), modified, entries: .Some(move entries), problem: "" }
+    } catch {
+        std.sys.IoError { kind, .. } => Seen { path: ask.path.clone(), modified: .None, entries: .None, problem: kind.message() }
+    }
+}
+
+/// Runs on its own thread until the channel closes.
+fn read_folders(asks: std.sync.Channel<Look>, answers: std.sync.Channel<Seen>) needs { std.sys.Fs } {
+    loop {
+        let ask = try { asks.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        let _ = answers.send(look(ask))
+    }
+}
+
+/// `folder` with `name` in it, written the way `folder` is.
+fn join_path(folder: str, name: str) -> str {
+    let sep = if std.os.target() is .Windows && folder.contains("\\") { "\\" } else { "/" }
+    if folder.ends_with("/") || folder.ends_with(sep) { "${folder}${name}" } else { "${folder}${sep}${name}" }
+}
+
+fn Tree.show(mut t: Tree, root: str) {
+    t = Tree { root: root.clone() }
+    t.unfold(root)
+}
+
+fn Tree.name(t: Tree) -> str {
+    let name = file_name(t.root)
+    if name.len() > 0u64 { name.clone() } else { t.root.clone() }
+}
+
+fn Tree.ask(mut t: Tree, path: str) {
+    let known: Option<std.time.Timestamp> = .None
+    if t.places.lookup(path) is .Some(i) && t.folders[i].settled { known = t.folders[i].modified }
+    t.asks.push(Look { path: path.clone(), known })
+}
+
+/// Shows a folder's contents, or asks for them when they were never read.
+fn Tree.unfold(mut t: Tree, path: str) {
+    if t.places.lookup(path) is .Some(i) { t.folders[i].open = true } else {
+        t.places.insert(path.clone(), t.folders.len())
+        t.folders.push(Folder {})
+    }
+    t.ask(path)
+    t.build()
+}
+
+fn Tree.close_folder(mut t: Tree, path: str) {
+    if t.places.lookup(path) is .Some(i) { t.folders[i].open = false }
+    t.build()
+}
+
+/// Closes every folder below the root.
+fn Tree.collapse(mut t: Tree) {
+    // The root is the first.
+    for i in 1u64..t.folders.len() { t.folders[i].open = false }
+    t.build()
+}
+
+/// Every open folder that can be seen is read again when it changed.
+fn Tree.look_again(mut t: Tree) {
+    if t.root.len() == 0u64 { return }
+    let root = t.root.clone()
+    t.ask(root)
+    let paths: Vec<str> = []
+    for r in t.rows { if r.open { paths.push(r.path.clone()) } }
+    for p in paths { t.ask(p) }
+}
+
+/// Takes in what the thread found. Returns true when the tree changed.
+fn Tree.hear(mut t: Tree, move seen: Seen) -> bool {
+    let Seen { path, modified, entries, .. } = move seen
+    let changed = false
+    if t.places.lookup(path) is .Some(i) {
+        t.folders[i].settled = modified is .Some(_) && t.folders[i].modified == modified
+        t.folders[i].modified = modified
+        if move entries is .Some(list) {
+            changed = !t.folders[i].known || t.folders[i].entries != list
+            t.folders[i].known = true
+            t.folders[i].entries = move list
+        }
+    }
+    if changed { t.build() }
+    changed
+}
+
+/// Lists the rows again after a folder opened, closed or changed.
+fn Tree.build(mut t: Tree) {
+    let rows: Vec<TreeRow> = []
+    t.add_rows(t.root, 0u64, mut rows)
+    t.rows = move rows
+}
+
+fn Tree.add_rows(t: Tree, path: str, depth: u64, mut out: Vec<TreeRow>) {
+    let .Some(place) = t.places.lookup(path) else { return }
+    if !t.folders[place].open { return }
+    for e in t.folders[place].entries {
+        let at = join_path(path, e.name)
+        let open = e.folder && t.is_open(at)
+        out.push(TreeRow { path: at.clone(), name: e.name.clone(), depth, folder: e.folder, open })
+        if open { t.add_rows(at, depth + 1u64, mut out) }
+    }
+}
+
+fn Tree.is_open(t: Tree, path: str) -> bool { if t.places.lookup(path) is .Some(i) { t.folders[i].open } else { false } }
+
+fn Tree.row_of(t: Tree, path: str) -> Option<u64> {
+    for i in 0u64..t.rows.len() { if t.rows[i].path == path { return .Some(i) } }
+    .None
+}
+
+/// Selects a row and scrolls just far enough to show it.
+fn Tree.select(mut t: Tree, i: u64, page: u64) {
+    if i >= t.rows.len() { return }
+    t.selected = t.rows[i].path.clone()
+    if i < t.first { t.first = i }
+    if page > 0u64 && i >= t.first + page { t.first = i + 1u64 - page }
+}
+
+/// Row of the folder that holds row `i`, or `i` itself at the top level.
+fn Tree.parent(t: Tree, i: u64) -> u64 {
+    let k = i
+    while k > 0u64 && t.rows[k].depth >= t.rows[i].depth { k -= 1u64 }
+    if t.rows[k].depth < t.rows[i].depth { k } else { i }
+}
+
+fn Tree.clamp(mut t: Tree, page: u64) {
+    let last = if t.rows.len() > page { t.rows.len() - page } else { 0u64 }
+    if t.first > last { t.first = last }
+}
+
+fn tree_takes(key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if mods.cmd || mods.ctrl || mods.opt { return false }
+    match key { .Up | .Down | .Left | .Right | .Home | .End | .PageUp | .PageDown | .Enter | .Space => true, _ => false }
+}
+
+fn App.tree_key(mut s: App, key: ui.KeyIn) {
+    let n = s.tree.rows.len()
+    if n == 0u64 { return }
+    let page = std.num.max<u64>(s.tree_rows(), 1u64)
+    let found = s.tree.row_of(s.tree.selected)
+    let i = found ?? 0u64
+    let last = n - 1u64
+    let to = i
+    match key {
+        .Up => { if i > 0u64 { to = i - 1u64 } }
+        .Down => { if found is .Some(_) && i < last { to = i + 1u64 } }
+        .Home => { to = 0u64 }
+        .End => { to = last }
+        .PageUp => { to = if i > page { i - page } else { 0u64 } }
+        .PageDown => { to = std.num.min<u64>(i + page, last) }
+        .Right => {
+            if s.tree.rows[i].folder && !s.tree.rows[i].open { s.tree.unfold(s.tree.rows[i].path.clone()) } else if s.tree.rows[i].open && i < last && s.tree.rows[i + 1u64].depth > s.tree.rows[i].depth { to = i + 1u64 }
+        }
+        .Left => { if s.tree.rows[i].open { s.tree.close_folder(s.tree.rows[i].path.clone()) } else { to = s.tree.parent(i) } }
+        .Enter => { s.use_row(i, true, true) }
+        .Space => { s.use_row(i, false, false) }
+        _ => {}
+    }
+    s.tree.select(to, page)
+}
+
+/// Opens or closes a folder, or opens a file. `keep` opens it for good instead of as a preview.
+fn App.use_row(mut s: App, i: u64, keep: bool, go: bool) {
+    let path = s.tree.rows[i].path.clone()
+    if !s.tree.rows[i].folder { s.requests.push(.OpenFromTree { path, keep, go }); return }
+    if s.tree.rows[i].open { s.tree.close_folder(path) } else { s.tree.unfold(path) }
+}
+
+fn App.tree_down(mut s: App, y: f32, clicks: u32) {
+    s.focus = .Tree
+    let i = s.tree.first + (std.f32.max(y, 0.0) / TREE_ROW_H).to_u64()
+    if i >= s.tree.rows.len() { return }
+    s.tree.select(i, s.tree_rows())
+    // The second click on a folder would close it again, so it counts like any other.
+    s.use_row(i, clicks >= 2u32, clicks >= 2u32)
+}
+
+fn App.tree_wheel(mut s: App, dy: f32, precise: bool) {
+    let page = s.tree_rows()
+    let want = s.tree.first.to_i64() + s.wheel_lines(dy, precise, TREE_ROW_H, page)
+    s.tree.first = if want < 0i64 { 0u64 } else { want.to_u64() }
+    s.tree.clamp(page)
+}
+
+fn App.open_folder(mut s: App, path: str) needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) ?? path.clone()
+    s.tree.show(real)
+    s.set_sidebar(true)
+    s.focus = .Tree
+    s.refocus = true
+}
+
+fn App.choose_folder(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    s.refocus = true
+    try { if ide_dialogs.Dialogs.open_folder(s.tree.root)? is .Some(path) { s.open_folder(path) } } catch { e => dialog_failed(mut s, e) }
+}
+
+/// Opens a file from the tree. A preview takes the place of the one before it.
+fn App.open_from_tree(mut s: App, path: str, keep: bool, go: bool) needs { std.sys.Fs } {
+    let from = s.focus
+    if s.tab_of(path) is .Some(i) { s.select_tab(i); if keep { s.docs[i].preview = false } } else {
+        try {
+            let d = open_document(path)?
+            d.preview = !keep
+            s.show_from_tree(move d)
+        } catch {
+            std.sys.IoError { kind, .. } => { s.status = "Could not open ${path}: ${kind.message()}" }
+            std.Malformed { .. } => { s.status = "Could not open ${path}: it is binary, or not UTF-8 text" }
+        }
+    }
+    s.focus = if go { .Editor } else { from }
+    s.refocus = true
+}
+
+fn App.show_from_tree(mut s: App, move d: Document) {
+    for i in 0u64..s.docs.len() {
+        if s.docs[i].preview && !s.docs[i].holds_unsaved() {
+            s.drop_backup(i)
+            s.next_id += 1u64
+            d.id = s.next_id
+            s.docs[i] = move d
+            s.select_tab(i)
+            return
+        }
+    }
+    s.add_document(move d)
+}
+
+/// Swaps questions and answers with the thread that reads folders. Returns true when the tree changed.
+fn App.swap_folders(mut s: App, asks: std.sync.Channel<Look>, answers: std.sync.Channel<Seen>) -> bool {
+    let changed = false
+    loop {
+        match answers.try_recv() {
+            .Ok(seen) => {
+                if s.tree.waiting > 0u64 { s.tree.waiting -= 1u64 }
+                if s.hear(move seen) { changed = true }
+            }
+            .Err(_) => break
+        }
+    }
+    if s.tree.waiting == 0u64 && s.tree.asks.len() == 0u64 && now() >= s.tree.next_look {
+        if s.sidebar_open { s.tree.look_again() }
+        s.tree.next_look = now() + LOOK_EVERY_NS
+    }
+    for ask in move std.mem.take(mut s.tree.asks) {
+        s.tree.waiting += 1u64
+        let _ = asks.try_send(move ask)
+    }
+    changed
+}
+
+/// Takes one answer. A folder that cannot be read is reported only when the user has just opened it.
+fn App.hear(mut s: App, move seen: Seen) -> bool {
+    if seen.problem.len() > 0u64 {
+        let new = if s.tree.places.lookup(seen.path) is .Some(i) { !s.tree.folders[i].known } else { false }
+        if !new { return false }
+        s.status = "Could not read ${seen.path}: ${seen.problem}"
+        if seen.path != s.tree.root { s.tree.close_folder(seen.path) }
+        return true
+    }
+    if !s.tree.hear(move seen) { return false }
+    s.tree.clamp(s.tree_rows())
+    true
+}

@@ -1,14 +1,20 @@
 # ide
 
-The Bloody Code app: tabs, the editor, the integrated terminal and a status bar in one window.
+The Bloody Code app: a file tree, tabs, the editor, the integrated terminal and a status bar in one window.
 
     blood build --release apps/ide -o bloody-code.exe
-    bloody-code.exe FILE...
+    bloody-code.exe [FOLDER] FILE...
 
 `Ctrl+`` shows and hides the terminal. Selection, copy, cut, paste, undo and redo use the usual keys.
 
 `Ctrl+S` saves, `Ctrl+Shift+S` saves under another name, `Ctrl+N` and `Ctrl+O` start and open files, and
 `Ctrl+W` or a middle click closes a tab. Closing something with unsaved changes asks first.
+
+`Ctrl+B` shows and hides the file tree, and `Ctrl+Shift+E` goes to it. Arrow keys, `Home`, `End`, `Page Up`
+and `Page Down` move through it. A click or `Space` opens a file as a preview, which the next preview
+replaces; a double click, `Enter` or an edit keeps it. Folders are read one level at a time, on their own
+thread, and read again within about two seconds after they change. Links to folders are shown but do not
+open. A new terminal starts in the open folder.
 
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
 Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
@@ -24,8 +30,8 @@ keeps the new line endings, and a file that is rewritten very often loses its un
 Unsaved text is copied about once a second to a private folder: `%LOCALAPPDATA%\Bloody Code\Backups` on Windows,
 `~/Library/Application Support/Bloody Code/Backups` on macOS and `~/.local/state/bloody-code/backups` on Linux.
 After a crash the next start offers to restore it. Windows may not wait for an answer when you sign out or shut
-down; the text is then offered at the next start too. The file dialogs work on Windows only. There is also no
-file explorer, search or settings, and painted text is not exposed to screen readers.
+down; the text is then offered at the next start too. The file dialogs work on Windows only. The tree
+cannot create, rename or delete files yet. There is also no search or settings, and painted text is not exposed to screen readers.
 
 ## Measuring typing
 

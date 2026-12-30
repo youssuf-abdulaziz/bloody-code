@@ -1,7 +1,7 @@
 namespace ide
 
 @derive(Copy, Eq, Show)
-enum Pane { Editor, Terminal }
+enum Pane { Editor, Terminal, Tree }
 
 enum Msg {
     SelectTab { index: u64 }
@@ -28,6 +28,14 @@ enum Msg {
     /// The banner about a file that changed on disk was answered.
     Resolve { id: u64, revert: bool }
     ToggleTerminal
+    ToggleSidebar
+    ShowTree
+    OpenFolder
+    TreeKey { key: ui.KeyIn }
+    TreeDown { y: f32, clicks: u32 }
+    TreeWheel { dy: f32, precise: bool }
+    CollapseTree
+    RefreshTree
     FocusPane { pane: Pane }
 }
 
@@ -40,6 +48,9 @@ enum Request {
     Paste { pane: Pane }
     ToTerminal { input: ui.terminal.PaneInput }
     Open
+    OpenFolder
+    /// `go` moves the keyboard to the editor.
+    OpenFromTree { path: str, keep: bool, go: bool }
     Recover { restore: bool }
     Resolve { id: u64, revert: bool }
     /// `closing` marks a save that belongs to closing, which stops when that is called off.
@@ -60,6 +71,8 @@ struct App {
     active: u64 = 0
     focus: Pane = .Editor
     terminal_open: bool = false
+    sidebar_open: bool = false
+    tree: Tree = Tree {}
     terminal_name: str = ""
     /// The terminal is asking whether to paste several lines. Its card blocks input to what it covers.
     terminal_asks: bool = false
@@ -106,18 +119,25 @@ const FONT_PT: f32 = 13.0
 const TAB_BAR_H: f32 = 34.0
 const STATUS_H: f32 = 24.0
 const BANNER_H: f32 = 34.0
+const SIDEBAR_W: f32 = 280.0
+const TREE_ROW_H: f32 = 22.0
 const PANEL_HEAD_H: f32 = 30.0
 const PANEL_H: f32 = 260.0
 
 const EDITOR_KEY: str = "editor"
+const TREE_KEY: str = "tree"
 const TERMINAL_KEY: str = "terminal"
 const ANSWER_KEY: str = "answer"
 const DIALOG_KEY: str = "dialog"
 
+/// The column beside the side bar.
+fn main_id() -> ui.Id { ui.key("window").child("root").child("middle").child("main") }
+
 fn pane_id(pane: Pane) -> ui.Id {
     match pane {
-        .Editor => ui.key("window").child("root").child(EDITOR_KEY)
-        .Terminal => ui.key("window").child("root").child("panel").child(TERMINAL_KEY)
+        .Editor => main_id().child(EDITOR_KEY)
+        .Terminal => main_id().child("panel").child(TERMINAL_KEY)
+        .Tree => ui.key("window").child("root").child("middle").child("sidebar").child(TREE_KEY)
     }
 }
 
@@ -152,9 +172,24 @@ fn App.editor_height(s: App) -> f32 {
     std.f32.max(s.height - TAB_BAR_H - s.banner_height() - STATUS_H - panel, 0.0)
 }
 
+fn App.sidebar_width(s: App) -> f32 { if s.sidebar_open { std.f32.min(SIDEBAR_W, s.width / 2.0) } else { 0.0 } }
+
+/// Width of the tabs, the editor and the terminal.
+fn App.main_width(s: App) -> f32 { s.width - s.sidebar_width() }
+
+/// Rows of the tree that fit.
+fn App.tree_rows(s: App) -> u64 { (std.f32.max(s.height - TAB_BAR_H - STATUS_H, 0.0) / TREE_ROW_H).to_u64() }
+
+fn App.set_sidebar(mut s: App, open: bool) {
+    s.sidebar_open = open
+    if !open && s.focus == .Tree { s.focus = .Editor }
+    s.relayout()
+    s.tree.clamp(s.tree_rows())
+}
+
 fn App.gutter(s: App) -> f64 { ide_editor.gutter_width(s.docs[s.active].buffer.line_count(), s.metrics) }
 
-fn App.text_width(s: App) -> f64 { std.f64.max(s.width.to_f64() - s.gutter(), 0.0) }
+fn App.text_width(s: App) -> f64 { std.f64.max(s.main_width().to_f64() - s.gutter(), 0.0) }
 
 /// Applies the window size. Returns true when it changed.
 fn App.resize(mut s: App, width: f32, height: f32) -> bool {
@@ -162,6 +197,7 @@ fn App.resize(mut s: App, width: f32, height: f32) -> bool {
     s.width = width
     s.height = height
     s.relayout()
+    s.tree.clamp(s.tree_rows())
     true
 }
 
@@ -170,7 +206,7 @@ fn App.relayout(mut s: App) {
     s.docs[i].vp.rows = (s.editor_height().to_f64() / s.metrics.line_height).to_u64()
     s.docs[i].colored = false
     if s.terminal_open {
-        s.requests.push(.ToTerminal { input: .Resize { width_pt: s.width, height_pt: PANEL_H - PANEL_HEAD_H } })
+        s.requests.push(.ToTerminal { input: .Resize { width_pt: s.main_width(), height_pt: PANEL_H - PANEL_HEAD_H } })
     }
 }
 
@@ -187,7 +223,7 @@ fn App.visible_end(s: App) -> u64 { let d = s.docs[s.active]; ide_editor.visible
 
 fn App.reveal_caret(mut s: App) {
     let gutter = s.gutter()
-    let view_w = s.width.to_f64()
+    let view_w = s.main_width().to_f64()
     let m = s.metrics
     let i = s.active
     let at = s.docs[i].caret
@@ -346,6 +382,8 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 /// Leaves the active document ready to draw.
 fn App.settle(mut s: App) {
     let i = s.active
+    // An edit makes a preview an ordinary tab.
+    if s.docs[i].preview && s.docs[i].buffer.is_modified() { s.docs[i].preview = false }
     let top = ide_editor.max_first_line(s.docs[i].buffer.line_count(), s.docs[i].vp.rows)
     // Clicks are placed from `first_line`, so it must be the line that is really drawn at the top.
     s.docs[i].vp.first_line = std.num.min<u64>(s.docs[i].vp.first_line, top)
@@ -363,7 +401,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .TreeKey { .. } || msg is .TreeDown { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -375,6 +413,9 @@ fn editor_input(mut s: App, msg: Msg) {
     match msg {
         .NewFile => { s.finish_composing(); s.add_document(Document.new("", "")); s.refocus = true }
         .OpenFile => { s.finish_composing(); s.requests.push(.Open) }
+        .OpenFolder => { s.finish_composing(); s.requests.push(.OpenFolder) }
+        .TreeKey { key } => s.tree_key(key)
+        .TreeDown { y, clicks } => { s.finish_composing(); s.tree_down(y, clicks) }
         .Save { rename } => {
             s.finish_composing()
             s.requests.push(.Save { id: s.docs[s.active].id, how: if rename { .Rename } else { .Plain }, closing: false })
@@ -437,6 +478,11 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.focus = if s.terminal_open { .Terminal } else { .Editor }
             cmds.focus(s.focus_id())
         }
+        .ToggleSidebar => { s.set_sidebar(!s.sidebar_open); cmds.focus(s.focus_id()) }
+        .ShowTree => { s.set_sidebar(true); s.focus = .Tree; cmds.focus(s.focus_id()) }
+        .TreeWheel { dy, precise } => s.tree_wheel(dy, precise)
+        .CollapseTree => { s.tree.collapse(); s.tree.clamp(s.tree_rows()) }
+        .RefreshTree => s.tree.look_again()
         .FocusPane { pane } => {
             s.focus = pane
             cmds.focus(s.focus_id())
@@ -449,4 +495,4 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-fn App.terminal_size(s: App) -> vt.GridSize { s.cells.grid_for(s.width, PANEL_H - PANEL_HEAD_H) }
+fn App.terminal_size(s: App) -> vt.GridSize { s.cells.grid_for(s.main_width(), PANEL_H - PANEL_HEAD_H) }

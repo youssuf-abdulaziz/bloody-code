@@ -4,10 +4,17 @@ fn say(text: str) needs { std.sys.Stdio } {
     let _ = std.sys.Stdio.write_out("${text}\n") ?? ()
 }
 
-/// Opens each file named on the command line. One that cannot be read is reported in the status bar.
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) ?? path.clone()
+    try { std.sys.Fs.stat(real)?.kind == .Dir } catch { std.sys.IoError { .. } => false }
+}
+
+/// Opens the files and the folder named on the command line. One that cannot be read is reported in the status bar.
 fn open_documents(paths: Vec<str>) -> App needs { std.sys.Fs } {
     let s = App.new([])
-    for path in paths { s.open_path(path) }
+    for path in paths {
+        if is_folder(path) { s.open_folder(path) } else { s.open_path(path) }
+    }
     s.active = 0u64
     s
 }
@@ -21,12 +28,16 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
     if opened {
         let jobs: std.sync.Channel<Job> = std.sync.Channel.new(1u64)
         let failed: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+        let asks: std.sync.Channel<Look> = std.sync.Channel.new(0u64)
+        let answers: std.sync.Channel<Seen> = std.sync.Channel.new(0u64)
         scope {
+            let reader = fork { read_folders(asks, answers) }
             let writer = fork { write_backups(jobs, failed) }
             while turn(mut r, mut s, mut term, IDLE_WAIT_MS) {
                 s.back_up_if_due()
                 b.forget_old(s)
                 s.send_jobs(jobs, failed)
+                if s.swap_folders(asks, answers) { r.invalidate(ui.app.MAIN) }
             }
             // The system can close the window without an answer about unsaved text.
             // After a normal exit the whole folder goes away.
@@ -34,9 +45,13 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
             b.forget_old(s)
             for job in move std.mem.take(mut s.jobs) { let _ = jobs.send(move job) }
             jobs.close()
+            asks.close()
             writer.join_ok()
+            reader.join_ok()
         }
         std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
     } else { say("Could not open a window") }
     close_terminals(move term)
     opened
@@ -61,6 +76,11 @@ pub fn main() -> u8 {
             if arg == "--measure-typing" { measure = true } else { paths.push(arg) }
             i += 1u64
         }
-        if measure { measure_typing(if paths.len() > 0u64 { paths[0] } else { "" }) } else { run_app(open_documents(paths)) }
+        if measure { measure_typing(if paths.len() > 0u64 { paths[0] } else { "" }) } else {
+            let s = open_documents(paths)
+            // Nothing to work on yet, so show where to start.
+            if paths.len() == 0u64 { s.sidebar_open = true }
+            run_app(move s)
+        }
     }
 }

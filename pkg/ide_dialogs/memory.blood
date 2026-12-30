@@ -14,6 +14,10 @@ pub layer Dialogs.Memory: Dialogs, DialogScript {
     fn open_files(_dir: str) -> Vec<str> fails { DialogError } {
         answers.with_mutex { mut a => a.try_remove(0).unwrap_or([]) }
     }
+    fn open_folder(_dir: str) -> Option<str> fails { DialogError } {
+        let paths: Vec<str> = answers.with_mutex { mut a => a.try_remove(0).unwrap_or([]) }
+        if paths.len() == 0u64 { .None } else { .Some(paths[0].clone()) }
+    }
     fn save_file(_dir: str, _name: str) -> Option<str> fails { DialogError } {
         let paths: Vec<str> = answers.with_mutex { mut a => a.try_remove(0).unwrap_or([]) }
         if paths.len() == 0u64 { .None } else { .Some(paths[0].clone()) }
