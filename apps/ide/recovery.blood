@@ -8,6 +8,8 @@ namespace ide
 const BACKUP_EVERY_NS: u64 = 1_000_000_000u64
 /// A disk that is full is not tried every second.
 const RETRY_BACKUP_NS: u64 = 10_000_000_000u64
+/// Longer than the two clicks of a double click are apart.
+const DOUBLE_CLICK_NS: u64 = 600_000_000u64
 const LOCK_NAME: str = "lock"
 const SNAPSHOT_EXT: str = ".snapshot"
 
@@ -17,9 +19,11 @@ enum Job {
     Remove { path: str }
     /// Removes what an app that died left, except copies that could not be read. Restored text has to be written again first.
     RemoveOld { old: OldBackup, restored: bool }
+    /// The user saved or discarded everything, so no copy is needed any more.
+    Finish
 }
 
-/// The folder of an app that died, and the copies in it that the user is asked about.
+/// The folder of an app that died, and the copies in it that go once the user has answered.
 struct OldBackup {
     dir: str
     files: Vec<str>
@@ -86,21 +90,24 @@ fn Backups.open(mut s: App, place: Option<str>) -> Backups needs { std.sys.Fs } 
     s.backup_dir = dir.clone()
     let b = Backups { root: root.clone(), dir, own: move own, old: [] }
     let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(root) ?? []
+    let dead: Vec<(std.os.Fd, str)> = []
     for e in entries {
         let other = "${root}/${e.name}"
         if e.kind != .Dir || other == b.dir || !(std.sys.Fs.exists("${other}/${LOCK_NAME}") ?? false) { continue }
-        if take_lock(other, .ExclusiveNonBlocking) is .Some(fd) {
-            match read_backups(mut s, other) {
-                .Work => b.old.push(move fd)
-                .Unreadable => std.sys.Fs.close(move fd) ?? ()
-                .Nothing => {
-                    std.sys.Fs.close(move fd) ?? ()
-                    std.sys.Fs.remove_tree(other) ?? ()
-                }
+        if take_lock(other, .ExclusiveNonBlocking) is .Some(fd) { dead.push((move fd, other)) }
+    }
+    // Reading can take long, because it looks at the user's files too. Other apps need not wait for that.
+    std.sys.Fs.close(move all) ?? ()
+    for (fd, other) in move dead {
+        match read_backups(mut s, other) {
+            .Work => b.old.push(move fd)
+            .Unreadable => std.sys.Fs.close(move fd) ?? ()
+            .Nothing => {
+                std.sys.Fs.close(move fd) ?? ()
+                std.sys.Fs.remove_tree(other) ?? ()
             }
         }
     }
-    std.sys.Fs.close(move all) ?? ()
     move b
 }
 
@@ -111,25 +118,28 @@ enum Found { Nothing, Work, Unreadable }
 fn read_backups(mut s: App, dir: str) -> Found needs { std.sys.Fs } {
     let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return .Unreadable }
     let unreadable = false
-    let offered: Vec<str> = []
+    let work = false
+    let files: Vec<str> = []
     for e in entries {
         if !e.name.ends_with(SNAPSHOT_EXT) { continue }
         let path = "${dir}/${e.name}"
         let bytes: Vec<u8> = std.sys.Fs.read(path) ?? []
         // One that a newer version wrote, or a damaged one, is left alone.
         let .Some(snap) = Snapshot.decode(bytes) else { unreadable = true; continue }
+        files.push(path)
         if snap.path.len() > 0u64 && holds(snap.path, Digest.of(snap.format.encode(snap.text))) { continue }
-        offered.push(path)
+        work = true
         // An app that died while restoring can leave the same text in two folders.
         let twice = false
         for r in s.recovered { if r.path == snap.path && r.text == snap.text { twice = true } }
         if !twice { s.recovered.push(move snap) }
     }
-    if offered.len() > 0u64 { s.old_backups.push(OldBackup { dir: dir.clone(), files: move offered }); return .Work }
+    if work { s.old_backups.push(OldBackup { dir: dir.clone(), files: move files }); return .Work }
     if unreadable { .Unreadable } else { .Nothing }
 }
 
 /// Lets go of the old folders once the user has answered. Windows cannot remove a folder with an open file in it.
+/// An app that starts before the folders are gone offers the same text again.
 fn Backups.forget_old(mut b: Backups, s: App) needs { std.sys.Fs } {
     if s.old_backups.len() > 0u64 { return }
     for fd in move std.mem.take(mut b.old) { std.sys.Fs.close(move fd) ?? () }
@@ -182,6 +192,7 @@ fn App.drop_backup(mut s: App, i: u64) {
 fn App.drop_copies(mut s: App) {
     let rest: Vec<Job> = []
     for job in move std.mem.take(mut s.jobs) { if job is .RemoveOld { .. } { rest.push(move job) } }
+    rest.push(.Finish)
     s.jobs = move rest
 }
 
@@ -196,6 +207,7 @@ fn App.back_up_if_due(mut s: App) needs { std.sys.Fs } {
 /// Opens what an app that died had not saved, or throws it away.
 fn App.recover(mut s: App, restore: bool) needs { std.sys.Fs } {
     s.refocus = true
+    s.recovered_at = now()
     let found = std.mem.take(mut s.recovered)
     if restore {
         for snap in found { s.restore(snap) }
@@ -210,7 +222,7 @@ fn App.recover(mut s: App, restore: bool) needs { std.sys.Fs } {
 fn App.restore(mut s: App, snap: Snapshot) needs { std.sys.Fs } {
     let d = Document.new("", "")
     let open: Option<u64> = if snap.path.len() > 0u64 { s.tab_of(snap.path) } else { .None }
-    if open is .Some(i) && s.docs[i].buffer.is_modified() {
+    if open is .Some(i) && s.docs[i].holds_unsaved() {
         // The user has already changed that tab, so this text gets its own.
         s.status = "The restored text of ${file_name(snap.path)} is in an untitled tab, because the file is already open with other changes"
     } else if snap.path.len() > 0u64 {
@@ -231,7 +243,7 @@ fn App.restore(mut s: App, snap: Snapshot) needs { std.sys.Fs } {
     d.format = snap.format
     d.caret = d.clamped(snap.caret)
     d.anchor = d.clamped(snap.anchor)
-    if open is .Some(i) && !s.docs[i].buffer.is_modified() {
+    if open is .Some(i) && !s.docs[i].holds_unsaved() {
         d.id = s.docs[i].id
         s.docs[i] = move d
         s.select_tab(i)
@@ -247,30 +259,49 @@ fn Document.clamped(d: Document, at: ide_text.Position) -> ide_text.Position {
     whole_char(d.buffer, pos(line, std.num.min<u64>(at.col, d.buffer.line_len(line))))
 }
 
-/// Does one job and tells whether it worked. `all_written` turns false once a copy could not be written.
-fn do_job(job: Job, mut all_written: bool) -> bool needs { std.sys.Fs } {
-    match job {
+/// What the thread that writes the copies remembers.
+struct Writer {
+    /// Copies whose last write failed.
+    missing: Vec<str> = []
+    /// Folders to remove once every copy is written.
+    waiting: Vec<OldBackup> = []
+}
+
+fn Writer.settle(mut w: Writer, path: str) {
+    let rest: Vec<str> = []
+    for m in w.missing { if m != path { rest.push(m.clone()) } }
+    w.missing = move rest
+}
+
+/// Does one job and tells whether it worked.
+fn Writer.run(mut w: Writer, move job: Job) -> bool needs { std.sys.Fs } {
+    let ok = true
+    match move job {
         .Write { path, snapshot } => {
-            try { std.sys.Fs.write(path, snapshot.encode())? } catch { std.sys.IoError { .. } => { all_written = false; return false } }
+            w.settle(path)
+            try { std.sys.Fs.write(path, snapshot.encode())? } catch { std.sys.IoError { .. } => { ok = false; w.missing.push(path.clone()) } }
         }
-        .Remove { path } => { std.sys.Fs.remove(path) ?? () }
-        .RemoveOld { old, restored } => {
-            if restored && !all_written { return true }
-            for file in old.files { std.sys.Fs.remove(file) ?? () }
-            // What is left could not be read, or was saved already.
-            let left = App.new([])
-            if read_backups(mut left, old.dir) == .Nothing { std.sys.Fs.remove_tree(old.dir) ?? () }
-        }
+        .Remove { path } => { w.settle(path); std.sys.Fs.remove(path) ?? () }
+        .RemoveOld { old, restored } => { if restored { w.waiting.push(move old) } else { remove_old(old) } }
+        .Finish => w.missing.clear()
     }
-    true
+    if w.missing.len() == 0u64 { for old in move std.mem.take(mut w.waiting) { remove_old(old) } }
+    ok
+}
+
+fn remove_old(old: OldBackup) needs { std.sys.Fs } {
+    for file in old.files { std.sys.Fs.remove(file) ?? () }
+    // What is left could not be read.
+    let left = App.new([])
+    if read_backups(mut left, old.dir) == .Nothing { std.sys.Fs.remove_tree(old.dir) ?? () }
 }
 
 /// Runs on its own thread until the channel closes, so a slow disk never holds up typing.
 fn write_backups(jobs: std.sync.Channel<Job>, failed: std.sync.Atomic<bool>) needs { std.sys.Fs } {
-    let all_written = true
+    let w = Writer {}
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
-        if !do_job(job, mut all_written) { failed.store(true, .Release) }
+        if !w.run(move job) { failed.store(true, .Release) }
     }
 }
 

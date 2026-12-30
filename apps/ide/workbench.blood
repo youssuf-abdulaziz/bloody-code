@@ -78,6 +78,8 @@ struct App {
     /// Unsaved text of apps that died, until the user says what to do with it, and the folders it is in.
     recovered: Vec<Snapshot> = []
     old_backups: Vec<OldBackup> = []
+    /// When the bar about them was answered.
+    recovered_at: u64 = 0
     /// When to look for changed files again.
     next_check: u64 = 0
     requests: Vec<Request> = []
@@ -380,6 +382,8 @@ fn editor_input(mut s: App, msg: Msg) {
         .CloseTab { id } => s.close(.Tab { id: id ?? s.docs[s.active].id })
         .CloseWindow => s.close(.Window)
         .Recover { restore } => { s.finish_composing(); s.requests.push(.Recover { restore }) }
+        // The second click of a double click on Restore, on the bar that took its place.
+        .Resolve { .. } if now() - s.recovered_at < DOUBLE_CLICK_NS => {}
         .Resolve { id, revert } => { s.finish_composing(); s.requests.push(.Resolve { id, revert }) }
         .EditorKey { key, mods } => editor_key(mut s, key, mods)
         .EditorText { text } => s.type_text(text)
