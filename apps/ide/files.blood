@@ -45,12 +45,17 @@ fn write_file(real: str, exists: bool, text: str) -> Option<Stamp> needs { std.s
     try { look_up(real)?.1 } catch { std.sys.IoError { .. } => .None }
 }
 
+/// Whether the file still has the contents it had, although it was written again.
+fn holds(real: str, digest: Digest) -> bool needs { std.sys.Fs } {
+    try { Digest.of(std.sys.Fs.read_text(real)?) == digest } catch { std.sys.IoError { .. } => false, std.Malformed { .. } => false }
+}
+
 /// Writes a document to `path` and says so in the status bar. Returns false when it is still unsaved.
 fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.sys.Fs } {
     let name = file_name(path)
     try {
         let (real, now) = look_up(path)?
-        if !replace && now is .Some(_) && now != s.docs[i].stamp {
+        if !replace && now is .Some(_) && now != s.docs[i].stamp && !holds(real, s.docs[i].disk) {
             // One question at a time: the first one stays.
             if s.question is .Some(.Replace { .. }) {
                 s.status = "${name} was not saved: another program changed it"
@@ -62,9 +67,10 @@ fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.s
         }
         let text = s.docs[i].format.encode(s.docs[i].buffer.text())
         s.docs[i].stamp = write_file(real, now is .Some(_), text)?
-        s.docs[i].disk_hash = text.hash()
+        s.docs[i].disk = Digest.of(text)
         s.docs[i].gone = false
-        if std.mem.replace(mut s.docs[i].conflict, false) { s.relayout() }
+        s.docs[i].unreadable = false
+        if s.docs[i].conflict is .Some(_) { s.docs[i].conflict = .None; s.relayout() }
         s.docs[i].buffer.mark_saved()
         if s.docs[i].path != path { s.docs[i].set_path(path) }
         s.status = ""
@@ -173,11 +179,11 @@ enum Question {
 @derive(Copy, Eq, Show)
 enum Answer { Save, Discard, Cancel }
 
-/// Documents whose changes closing would lose, by id.
+/// Documents that closing would lose, by id: those with changes, and those whose file is gone.
 fn App.unsaved(s: App) -> Vec<u64> {
     let out: Vec<u64> = []
     let .Some(what) = s.closing else { return out }
-    for d in s.docs { if d.buffer.is_modified() && (what == .Window || what == .Tab { id: d.id }) { out.push(d.id) } }
+    for d in s.docs { if (d.buffer.is_modified() || d.gone) && (what == .Window || what == .Tab { id: d.id }) { out.push(d.id) } }
     out
 }
 

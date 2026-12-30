@@ -124,13 +124,14 @@ fn App.focus_id(s: App) -> ui.Id {
 }
 
 /// Space above the editor for the question about a file that changed on disk.
-fn App.banner_height(s: App) -> f32 { if s.docs[s.active].conflict { BANNER_H } else { 0.0 } }
+fn App.banner_height(s: App) -> f32 { if s.docs[s.active].conflict is .Some(_) { BANNER_H } else { 0.0 } }
 
 /// What the status bar says: a problem, or that the shown file was just saved.
 fn App.status_text(s: App) -> str {
     let d = s.docs[s.active]
     if s.status.len() > 0u64 { return s.status.clone() }
-    if s.saved == d.id && !d.buffer.is_modified() { "Saved ${d.name()}" } else { "" }
+    if d.unreadable { return "${d.name()} is no longer a text file on disk. This tab shows the last text." }
+    if s.saved == d.id && !d.gone && !d.buffer.is_modified() { "Saved ${d.name()}" } else { "" }
 }
 
 fn App.editor_height(s: App) -> f32 {
@@ -159,6 +160,17 @@ fn App.relayout(mut s: App) {
         s.requests.push(.ToTerminal { input: .Resize { width_pt: s.width, height_pt: PANEL_H - PANEL_HEAD_H } })
     }
 }
+
+/// Lays out again after something above or below the editor changed, without covering the line being
+/// typed on. `end` is the line after the last one that was visible.
+fn App.relayout_around_caret(mut s: App, end: u64) {
+    s.relayout()
+    let i = s.active
+    let line = s.docs[i].caret.line
+    if line >= s.docs[i].vp.first_line && line < end { let n = s.docs[i].buffer.line_count(); s.docs[i].vp.scroll_to_line(line, n) }
+}
+
+fn App.visible_end(s: App) -> u64 { let d = s.docs[s.active]; ide_editor.visible_range(d.buffer.line_count(), d.vp).1 }
 
 fn App.reveal_caret(mut s: App) {
     let gutter = s.gutter()
@@ -403,13 +415,9 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if terminal_input(event, s.cells, s.terminal_size(), lines) is .Some(input) { s.requests.push(.ToTerminal { input }) }
         }
         .ToggleTerminal => {
-            let i = s.active
-            let (first, end) = ide_editor.visible_range(s.docs[i].buffer.line_count(), s.docs[i].vp)
-            let line = s.docs[i].caret.line
+            let end = s.visible_end()
             s.terminal_open = !s.terminal_open
-            s.relayout()
-            // The panel must not cover the line being typed on.
-            if line >= first && line < end { let n = s.docs[i].buffer.line_count(); s.docs[i].vp.scroll_to_line(line, n) }
+            s.relayout_around_caret(end)
             s.focus = if s.terminal_open { .Terminal } else { .Editor }
             cmds.focus(s.focus_id())
         }

@@ -18,7 +18,8 @@ its own access rules.
 
 About once a second the app looks whether open files changed on disk. Without unsaved changes the new
 version appears, and undo brings the old one back. With unsaved changes a bar asks which version to keep.
-A deleted file is marked on its tab, and saving makes it again.
+A deleted file is marked on its tab, closing it asks first, and saving makes it again. Undoing a reload
+keeps the new line endings, and a file that is rewritten very often loses its undo history now and then.
 
 There is no crash recovery yet: changes that were not saved are lost if the app
 is killed, and Windows may not wait for an answer when you sign out or shut down. The file dialogs work on Windows only. There is also no

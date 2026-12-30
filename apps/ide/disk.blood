@@ -3,6 +3,11 @@ namespace ide
 // Notices when another program changes or deletes a file that is open.
 
 const CHECK_EVERY_NS: u64 = 1_000_000_000u64
+const RESTLESS_LOOKS: u8 = 3
+
+/// A file that is generated again and again would fill the memory with old versions. Past this many
+/// bytes its undo history starts over.
+const MAX_RELOADED: u64 = 33554432
 
 /// Where `old` and `new` differ: bytes they share at the start, and at the end after that.
 fn shared_ends(old: str, new: str) -> (u64, u64) {
@@ -37,11 +42,14 @@ fn Document.reload(mut d: Document, text: str) {
         let new_end = new.len() - tail
         let caret = moved(d.buffer.offset_of(d.caret.line, d.caret.col), head, old_end, new_end)
         let anchor = moved(d.buffer.offset_of(d.anchor.line, d.anchor.col), head, old_end, new_end)
+        let top = moved(d.buffer.offset_of(d.vp.first_line, 0u64), head, old_end, new_end)
         let at = d.buffer.position_of(head)
         let _ = d.buffer.replace(at.line, at.col, old_end - head, new[head..new_end])
         d.cache.sync(mut d.buffer)
         d.caret = whole_char(d.buffer, d.buffer.position_of(caret))
         d.anchor = whole_char(d.buffer, d.buffer.position_of(anchor))
+        d.vp.first_line = d.buffer.position_of(top).line
+        d.reloaded += old_end - head + new_end - head
         d.goal_cell = .None
         d.decorations.brackets = .None
         d.stale = true
@@ -65,29 +73,48 @@ fn App.check_document(mut s: App, i: u64) -> bool needs { std.sys.Fs } {
     let gone = now is .None && s.docs[i].stamp is .Some(_)
     let changed = gone != s.docs[i].gone
     s.docs[i].gone = gone
-    if now is .None || now == s.docs[i].stamp { return changed }
-    // Wait until it has stopped changing: another program may be halfway through writing it.
-    if now != s.docs[i].seen { s.docs[i].seen = now; s.docs[i].unreadable = false; return changed }
-    if s.docs[i].conflict || s.docs[i].unreadable { return changed }
+    let .Some(stamp) = now else { return changed }
+    if now == s.docs[i].stamp {
+        let stale = s.docs[i].unreadable || s.docs[i].conflict is .Some(_)
+        s.docs[i].unreadable = false
+        s.docs[i].conflict = .None
+        return changed || stale
+    }
+    if now != s.docs[i].seen {
+        s.docs[i].seen = now
+        s.docs[i].checked = false
+        s.docs[i].restless += 1u8
+        // Another program may be halfway through writing it. A log never settles, so don't wait forever.
+        if s.docs[i].restless < RESTLESS_LOOKS { return changed }
+    }
+    // Undoing every change settles a conflict in favor of the version on disk.
+    let settled = s.docs[i].conflict is .Some(_) && !s.docs[i].buffer.is_modified()
+    if s.docs[i].checked && !settled { return changed }
     try {
         let text = read_file(real)?
-        if text.hash() == s.docs[i].disk_hash {
-            // Written again with the same contents.
-            s.docs[i].stamp = now
-            return changed
-        }
-        if s.docs[i].buffer.is_modified() { s.docs[i].conflict = true; return true }
-        s.docs[i].reload(text)
-        s.docs[i].disk_hash = text.hash()
-        s.docs[i].stamp = now
+        s.docs[i].take(text, Version { stamp, digest: Digest.of(text) })
+        if s.saved == s.docs[i].id && s.docs[i].conflict is .None { s.saved = 0u64 }
     } catch {
+        // Another program may have it locked. The next look tries again.
         std.sys.IoError { .. } => return changed
-        std.Malformed { .. } => {
-            s.docs[i].unreadable = true
-            s.status = "${s.docs[i].name()} is no longer a text file on disk. This tab shows the last text."
-        }
+        std.Malformed { .. } => { s.docs[i].unreadable = true }
     }
+    s.docs[i].restless = 0u8
+    s.docs[i].checked = true
     true
+}
+
+/// Deals with the version another program wrote: shows it, or notes the conflict with unsaved changes.
+fn Document.take(mut d: Document, text: str, v: Version) {
+    d.unreadable = false
+    if v.digest != d.disk {
+        if d.buffer.is_modified() { d.conflict = .Some(v); return }
+        d.reload(text)
+        if d.reloaded > MAX_RELOADED { d.buffer.forget_history(); d.reloaded = 0u64 }
+    }
+    d.conflict = .None
+    d.stamp = .Some(v.stamp)
+    d.disk = v.digest
 }
 
 /// Looks at every open file about once a second. Returns true when something on screen changed.
@@ -97,11 +124,12 @@ fn App.check_disk(mut s: App) -> bool needs { std.sys.Fs } {
     // Text that is still on its way in belongs to the document as it is now.
     if s.question is .Some(_) || s.closing is .Some(_) || s.dragging || s.requests.len() > 0u64 || s.docs[s.active].decorations.preedit.len() > 0u64 { return false }
     let before = s.banner_height()
+    let end = s.visible_end()
     let any = false
     for i in 0u64..s.docs.len() { if s.check_document(i) { any = true } }
     // A slow drive must not hold up typing again and again.
     s.next_check = now() + CHECK_EVERY_NS + (now() - start) * 50u64
-    if s.banner_height() != before { s.relayout() }
+    if s.banner_height() != before { s.relayout_around_caret(end) }
     if any { s.settle() }
     any
 }
@@ -110,19 +138,25 @@ fn App.check_disk(mut s: App) -> bool needs { std.sys.Fs } {
 fn App.resolve_conflict(mut s: App, id: u64, revert: bool) needs { std.sys.Fs } {
     let i = s.index_of(id) ?? return
     s.refocus = true
-    if !s.docs[i].conflict { return }
-    s.docs[i].conflict = false
+    let .Some(theirs) = s.docs[i].conflict else { return }
     if revert {
         try {
             let (real, now) = look_up(s.docs[i].path)?
             let text = read_file(real)?
             s.docs[i].reload(text)
-            s.docs[i].disk_hash = text.hash()
+            s.docs[i].disk = Digest.of(text)
             s.docs[i].stamp = now
         } catch {
             std.sys.IoError { kind, .. } => { s.status = "Could not read ${s.docs[i].name()}: ${kind.message()}" }
             std.Malformed { .. } => { s.status = "${s.docs[i].name()} is binary, or not UTF-8 text" }
         }
-    } else { s.docs[i].stamp = s.docs[i].seen }
+    } else {
+        s.docs[i].stamp = .Some(theirs.stamp)
+        s.docs[i].disk = theirs.digest
+        // Undoing back to the text that was opened is no longer what the file holds.
+        s.docs[i].buffer.mark_unsaved()
+    }
+    s.docs[i].conflict = .None
+    s.docs[i].checked = false
     s.relayout()
 }

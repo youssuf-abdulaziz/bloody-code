@@ -164,7 +164,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
             draw_tabs(s, t, mut v)
             let d = s.docs[s.active]
-            if d.conflict { draw_conflict(s, t, mut v) }
+            if d.conflict is .Some(_) { draw_conflict(s, t, mut v) }
             v.col(EDITOR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.editor_height() } }) { mut v =>
                 let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(FONT_PT, ui.FACE_MONO), tab_size: TAB_SIZE, text_width: s.text_width() }
                 ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, d.caret, d.decorations, look)

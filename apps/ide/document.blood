@@ -21,6 +21,21 @@ struct Stamp {
     file: Option<std.sys.FileId>
 }
 
+/// Tells whether two versions of a file hold the same bytes. `hash` alone collides for short texts.
+@derive(Copy, Eq)
+struct Digest {
+    len: u64
+    hash: u64
+}
+
+fn Digest.of(text: str) -> Digest { Digest { len: text.len(), hash: text.hash() } }
+
+@derive(Copy, Eq)
+struct Version {
+    stamp: Stamp
+    digest: Digest
+}
+
 /// One open file: its text, caret and scroll position.
 struct Document {
     /// Names the document while others open and close. `App` hands these out, starting at 1.
@@ -29,13 +44,19 @@ struct Document {
     /// `.None` when there was no file yet.
     stamp: Option<Stamp> = .None
     /// The file's contents as last read or written.
-    disk_hash: u64 = 0
+    disk: Digest
     /// A newer version of the file, noticed but not yet shown.
     seen: Option<Stamp> = .None
-    /// The file has a newer version, and so does this document.
-    conflict: bool = false
+    /// Looks in a row that found yet another version.
+    restless: u8 = 0
+    /// The version in `seen` has been read.
+    checked: bool = false
+    /// What another program wrote while this document had unsaved changes.
+    conflict: Option<Version> = .None
     /// The version in `seen` is not text.
     unreadable: bool = false
+    /// Undo history taken up by reloads, in bytes.
+    reloaded: u64 = 0
     /// The file was deleted.
     gone: bool = false
     path: str
@@ -98,7 +119,7 @@ fn Document.new(path: str, text: str) -> Document {
     Document {
         format,
         path: path.clone(),
-        disk_hash: text.hash(),
+        disk: Digest.of(text),
         buffer: ide_text.TextBuffer.from_text(clean),
         cache: ide_editor.HighlightCache.new(language_of(path)),
         caret: pos(0, 0),

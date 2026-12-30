@@ -41,15 +41,15 @@ test "unsaved changes are kept, and the banner decides" {
         // The same contents again are no change.
         put("/a", "one")
         b.wait()
-        assert !b.s.docs[0].conflict
+        assert b.s.docs[0].conflict is .None
         put("/a", "theirs")
         b.wait()
-        assert b.s.docs[0].conflict && b.text() == "mine one"
+        assert b.s.docs[0].conflict is .Some(_) && b.text() == "mine one"
         assert b.s.editor_height() == rows - BANNER_H
         let cmds = ui.Cmds.new<Msg>()
         update(mut b.s, .Resolve { id: b.s.docs[0].id, revert: false }, mut cmds)
         b.serve()
-        assert !b.s.docs[0].conflict && on_disk("/a") == "theirs"
+        assert b.s.docs[0].conflict is .None && on_disk("/a") == "theirs"
         b.press('s')
         assert on_disk("/a") == "mine one" && b.s.question is .None
         b.s.type_text("more ")
@@ -71,6 +71,10 @@ test "a deleted file keeps its text, and saving makes it again" {
         std.sys.Fs.remove("/a")?
         b.wait()
         assert b.s.docs[0].gone && b.text() == "one"
+        // It may be the only copy left.
+        b.press('w')
+        assert b.s.question is .Some(.Unsaved)
+        b.key(.Escape, ui.Mods {})
         b.press('s')
         assert on_disk("/a") == "one" && !b.s.docs[0].gone
     }
@@ -82,7 +86,7 @@ test "a file that turns binary leaves the last text on screen" {
         let b = opened(["/a"])
         std.sys.Fs.write("/a", [0u8, 1u8])?
         b.wait()
-        assert b.text() == "one" && b.s.status.contains("no longer a text file")
+        assert b.text() == "one" && b.s.status_text().contains("no longer a text file")
     }
 }
 
@@ -91,4 +95,86 @@ test "only the part that differs is replaced, at whole characters" {
     assert shared_ends("aa", "aaa") == (2u64, 0u64)
     assert shared_ends("", "x") == (0u64, 0u64)
     assert shared_ends("xáy", "xđáy") == (1u64, 3u64)
+}
+
+fn Bench.look(mut b: Bench) needs { std.sys.Fs } { b.s.next_check = 0u64; let _ = b.s.check_disk() }
+
+test "a short file that differs by one digit is a change" {
+    assert Digest.of("2000\n") != Digest.of("10000\n")
+}
+
+test "a file that changes at every look is still followed" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/log", "0\n")
+        let b = opened(["/log"])
+        let log = "0\n"
+        for i in 1u64..7u64 { log.push("${i}\n"); put("/log", log); b.look() }
+        assert b.text() == log
+    }
+}
+
+test "keeping my version leaves it unsaved, even after undo, and the same version does not ask again" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened(["/a"])
+        b.s.type_text("X")
+        put("/a", "theirs")
+        b.wait()
+        b.s.resolve_conflict(b.s.docs[0].id, false)
+        put("/a", "theirs")
+        b.wait()
+        assert b.s.docs[0].conflict is .None
+        b.key(.Char { ch: 'z' }, CTRL)
+        assert b.text() == "one" && b.s.docs[0].buffer.is_modified()
+    }
+}
+
+test "a conflict ends when either side takes its change back" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened(["/a"])
+        b.s.type_text("X")
+        put("/a", "theirs")
+        b.wait()
+        put("/a", "one")
+        b.wait()
+        assert b.s.docs[0].conflict is .None && b.text() == "Xone"
+        put("/a", "theirs")
+        b.wait()
+        b.key(.Char { ch: 'z' }, CTRL)
+        b.look()
+        assert b.s.docs[0].conflict is .None && b.text() == "theirs"
+        // The same contents written again are no reason to ask before saving.
+        b.s.type_text("Y")
+        put("/a", "theirs")
+        b.press('s')
+        assert on_disk("/a") == "Ytheirs"
+    }
+}
+
+test "the view follows its text when lines appear above it" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let text = "line\n".repeat(200u64)
+        put("/a", text)
+        let b = opened(["/a"])
+        b.s.docs[0].move_to(pos(100u64, 0u64), false)
+        b.s.settle()
+        let above = 100u64 - b.s.docs[0].vp.first_line
+        put("/a", "new ${text}")
+        b.wait()
+        assert b.caret().0 == 100u64
+        put("/a", "${"top\n".repeat(60u64)}new ${text}")
+        b.wait()
+        assert b.caret().0 == 160u64 && 160u64 - b.s.docs[0].vp.first_line == above
+    }
+}
+
+test "forgetting the history keeps the unsaved mark" {
+    let d = Document.new("", "one")
+    d.replace_selection("X")
+    d.buffer.forget_history()
+    assert d.buffer.is_modified()
+    d.buffer.mark_saved()
+    d.buffer.forget_history()
+    assert !d.buffer.is_modified()
 }
