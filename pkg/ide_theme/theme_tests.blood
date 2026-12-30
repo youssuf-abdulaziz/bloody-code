@@ -128,3 +128,17 @@ test "theme selection and exact design values" {
     assert (ratio(d.syntax_keyword, d.canvas) - 7.59).abs() < 0.02
     assert (ratio(l.syntax_keyword, l.raised) - 5.08).abs() < 0.02
 }
+
+test "every syntax tone resolves to a readable color in both themes" {
+    let tones: Vec<syntax.Tone> = [
+        .Plain, .Space, .Keyword, .StringLit, .Comment, .Number, .Type, .Function, .Property,
+        .Parameter, .Variable, .Constant, .Operator, .Punctuation, .Addition, .Deletion, .Info,
+    ]
+    for t in [Theme.dark(), Theme.light()] {
+        for tone in tones {
+            assert ratio(t.syntax_color(tone), t.canvas) >= 4.5
+        }
+        assert t.syntax_color(.Keyword) == t.syntax_keyword
+        assert t.syntax_color(.Plain) == t.text_primary
+    }
+}

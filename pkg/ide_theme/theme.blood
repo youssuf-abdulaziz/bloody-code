@@ -5,7 +5,7 @@ namespace ide_theme
 /// Every token is stored as packed sRGB `0xRRGGBB`. All values are opaque semantic colors:
 /// views turn them into `ui.Color.from_rgb(token, 1.0)` at draw time, while WCAG tests compare
 /// them directly against the allowed surface pairs.
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct Theme {
     pub is_dark: bool
 
@@ -176,6 +176,28 @@ pub fn Theme.syntax_tokens(t: Theme) -> [u32; 9] {
         t.syntax_punctuation,
         t.syntax_parameter,
     ]
+}
+
+/// The color a highlighted token is drawn in, following the design's nine syntax tokens.
+///
+/// Constants (`true`, `none`) share the number color as other literal values do, and properties
+/// share the parameter color. Tones without a token of their own use `text_primary`.
+pub fn Theme.syntax_color(t: Theme, tone: syntax.Tone) -> u32 {
+    match tone {
+        .Keyword => t.syntax_keyword
+        .Type => t.syntax_type
+        .Function => t.syntax_function
+        .StringLit => t.syntax_string
+        .Number | .Constant => t.syntax_number
+        .Comment => t.syntax_comment
+        .Operator => t.syntax_operator
+        .Punctuation => t.syntax_punctuation
+        .Parameter | .Property => t.syntax_parameter
+        .Addition => t.success
+        .Deletion => t.error
+        .Info => t.info
+        .Plain | .Space | .Variable => t.text_primary
+    }
 }
 
 pub fn version() -> str { "0.1.0\n" }

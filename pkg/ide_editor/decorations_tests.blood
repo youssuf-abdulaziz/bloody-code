@@ -1,0 +1,77 @@
+namespace ide_editor
+
+fn at(line: u64, col: u64) -> ide_text.Position { ide_text.Position { line, col } }
+
+fn range(l0: u64, c0: u64, l1: u64, c1: u64) -> Range { Range { start: at(l0, c0), end: at(l1, c1) } }
+
+fn bracket(src: str, line: u64, col: u64) -> BracketMatch {
+    let c = HighlightCache.new("blood")
+    let b = ide_text.TextBuffer.from_text(src)
+    c.sync(mut b)
+    match_bracket(mut c, b, at(line, col))
+}
+
+test "a range is cut to each line it covers" {
+    let r = range(1, 4, 3, 2)
+    assert r.on_line(0, 10) is .None
+    assert r.on_line(1, 10) == .Some(LinePart { from: 4, to: 10, past_end: true })
+    assert r.on_line(2, 0) == .Some(LinePart { from: 0, to: 0, past_end: true })
+    assert r.on_line(3, 10) == .Some(LinePart { from: 0, to: 2, past_end: false })
+    assert r.on_line(4, 10) is .None
+    // Stale after an edit made the line shorter.
+    assert range(0, 5, 0, 9).on_line(0, 7) == .Some(LinePart { from: 5, to: 7, past_end: false })
+    assert range(0, 5, 0, 9).on_line(0, 3) is .None
+}
+
+test "first_match_from skips matches above the viewport" {
+    let d = Decorations { matches: [range(0, 0, 0, 1), range(2, 0, 4, 1), range(9, 0, 9, 1)] }
+    assert d.first_match_from(0) == 0
+    assert d.first_match_from(1) == 1
+    assert d.first_match_from(4) == 1
+    assert d.first_match_from(5) == 2
+    assert d.first_match_from(10) == 3
+}
+
+test "cells count tabs to the next stop and wide characters as two" {
+    assert cell_at("abc", 2, 4) == 2
+    assert cell_at("\tx", 1, 4) == 4
+    assert cell_at("ab\tx", 3, 4) == 4
+    assert cell_at("a\t\tx", 3, 4) == 8
+    assert cell_at("é日x", 2, 4) == 1
+    assert cell_at("é日x", 5, 4) == 3
+    assert cell_at("abc", 99, 4) == 3
+}
+
+test "brackets match across lines, on either side of the caret" {
+    let src = "fn f(a: u64) {\n    g([a])\n}\n"
+    let braces: BracketMatch = .Pair { open: at(0, 13), close: at(2, 0) }
+    assert bracket(src, 0, 13) == braces
+    assert bracket(src, 0, 14) == braces
+    assert bracket(src, 2, 0) == braces
+    assert bracket(src, 2, 1) == braces
+    assert bracket(src, 0, 4) == .Pair { open: at(0, 4), close: at(0, 11) }
+    // Between `(` and `[` the one after the caret wins.
+    assert bracket(src, 1, 6) == .Pair { open: at(1, 6), close: at(1, 8) }
+    assert bracket(src, 1, 0) is .None
+    assert bracket(src, 99, 0) is .None
+}
+
+test "brackets in strings and comments do not count, and a missing partner is reported" {
+    assert bracket("f(\")\" // )\n)", 0, 1) == .Pair { open: at(0, 1), close: at(1, 0) }
+    assert bracket("let s = \"(\"", 0, 9) is .None
+    assert bracket("f((a)\n", 0, 1) == .Unmatched { at: at(0, 1) }
+    assert bracket("a)\n", 0, 1) == .Unmatched { at: at(0, 1) }
+}
+
+test "a far jump lexes in slices, and always makes progress" {
+    let src = std.bytes.Bytes.new()
+    for _ in 0u64..3_000u64 { src.push_str("let x = 1\n") }
+    let b = ide_text.TextBuffer.from_text(src.view_of().to_str()?)
+    let c = HighlightCache.new("blood")
+    let vp = Viewport { first_line: 1_450, rows: 50, scroll_x: 0.0 }
+    assert !c.advance(mut b, vp, 0)
+    assert c.valid_lines() == LEX_CHUNK_LINES
+    assert c.advance(mut b, vp, 0)
+    assert c.valid_lines() == 1_500
+    assert c.advance(mut b, vp, 0)
+}
