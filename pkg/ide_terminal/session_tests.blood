@@ -17,7 +17,7 @@ fn screen(s: Session) -> str {
 
 /// Pumps on a simulated clock until `want` is on screen or the shell ends; true if it showed up.
 fn pump_until(mut s: Session, mut now: u64, want: str) -> bool
-    needs { pty.PtySys, std.os.Libc, std.sys.SleepSys } fails { std.sys.IoError }
+    needs { pty.PtySys, std.os.Libc, std.sys.Clock } fails { std.sys.IoError }
 {
     let out: Vec<ui.terminal.PaneAction> = []
     for _ in 0u64..500u64 {
@@ -25,14 +25,14 @@ fn pump_until(mut s: Session, mut now: u64, want: str) -> bool
         let more = s.pump(now, mut out)?
         if screen(s).contains(want) { return true }
         if !s.is_running() { return false }
-        if !more { let _ = std.sys.SleepSys.usleep(10_000i32) }
+        if !more { std.time.sleep(std.time.millis(10i64)) }
     }
     false
 }
 
 test "a shell echoes input, and its screen and exit code outlive it" {
     if std.os.target() is .Windows { return () }
-    provide { pty.PtySys, std.os.Libc, std.sys.SleepSys } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live } {
         let script = r#"echo "READY $TERM_PROGRAM"; IFS= read -r line; echo "GOT:$line"; exit 7"#
         let s = Session.start([sh(script)], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
         errdefer { let _ = Session.close(move s) }
@@ -51,7 +51,7 @@ test "a shell echoes input, and its screen and exit code outlive it" {
 
 test "a missing shell falls through to the next one, and none at all is an error" {
     if std.os.target() is .Windows { return () }
-    provide { pty.PtySys, std.os.Libc, std.sys.SleepSys } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live } {
         let missing = Profile { name: "gone", program: "/nonexistent/shell", args: [] }
         let s = Session.start([missing.clone(), sh("exit 0")], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
         let name = s.profile.name.clone()
@@ -70,7 +70,7 @@ test "a missing shell falls through to the next one, and none at all is an error
 
 test "resizing the pane resizes the shell's terminal" {
     if std.os.target() is .Windows { return () }
-    provide { pty.PtySys, std.os.Libc, std.sys.SleepSys } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live } {
         let script = r#"echo READY; read -r _; stty size; read -r _"#
         let s = Session.start([sh(script)], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
         errdefer { let _ = Session.close(move s) }
@@ -94,7 +94,7 @@ test "resizing the pane resizes the shell's terminal" {
 
 /// Starts a shell with a background child, closes it, and returns the child's pid.
 fn close_with_child() -> (str, Status)
-    needs { pty.PtySys, std.os.Libc, std.sys.SleepSys } fails { std.sys.IoError, NotFound }
+    needs { pty.PtySys, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, NotFound }
 {
     let s = Session.start([sh(r#"sleep 300 & echo "PID=$!="; wait"#)], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
     errdefer { let _ = Session.close(move s) }
@@ -106,7 +106,7 @@ fn close_with_child() -> (str, Status)
 
 test "closing a terminal also kills what it started" {
     if std.os.target() is .Windows { return () }
-    provide { pty.PtySys, std.os.Libc, std.sys.SleepSys } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live } {
         let (pid, status) = close_with_child()?
         // Killed children can stay behind as zombies when nothing reaps them, so read the state.
         let probe = "for i in 1 2 3 4 5 6 7 8 9 10; do case $$(ps -o stat= -p ${pid}) in ''|Z*) echo DEAD; exit;; esac; sleep 0.1; done; echo ALIVE"
@@ -122,7 +122,7 @@ test "closing a terminal also kills what it started" {
 
 test "the Windows default shell starts, answers and exits" {
     if !(std.os.target() is .Windows) { return () }
-    provide { pty.PtySys, std.os.Libc, std.sys.SleepSys } {
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live } {
         let cmd = Profile { name: "Command Prompt", program: "cmd.exe", args: [] }
         let s = Session.start([cmd], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
         errdefer { let _ = Session.close(move s) }
@@ -134,5 +134,17 @@ test "the Windows default shell starts, answers and exits" {
         let _ = Session.close(move s)
         assert answered
         assert ended
+    }
+}
+
+test "the exit note shows even when output stops inside an escape sequence" {
+    if std.os.target() is .Windows { return () }
+    provide { pty.PtySys, std.os.Libc, std.sys.Clock.Live } {
+        let s = Session.start([sh(r"printf '\033]0;abc'; exit 3")], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
+        errdefer { let _ = Session.close(move s) }
+        let now = 0u64
+        let seen = pump_until(mut s, mut now, "exited with code 3")?
+        let _ = Session.close(move s)
+        assert seen
     }
 }

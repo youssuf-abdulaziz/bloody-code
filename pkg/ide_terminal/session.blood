@@ -84,8 +84,8 @@ pub fn Session.set_theme(mut s: Session, theme: ide_theme.Theme) {
     s.pane.set_custom_theme(terminal_theme(theme), theme_kind(theme))
 }
 
-/// Sends raw bytes to the shell. Ignored once it has exited; fails `WouldBlock` when the shell has
-/// stopped reading and 4 MiB is already queued.
+/// Sends raw bytes to the shell. Ignored once it has exited; fails `WouldBlock`, sending none of
+/// `bytes`, when they would bring what the shell has not read yet over 4 MiB.
 pub fn Session.write(mut s: Session, bytes: [u8]) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
     for p in mut s.process { send_or_drop(mut p, bytes)? }
 }
@@ -135,6 +135,9 @@ pub fn Session.pump(
 }
 
 /// Kills the shell and everything it started. The screen stays; does nothing after exit.
+///
+/// Waits for the processes to go, which normally takes about a millisecond. One that will not die can
+/// hold the caller for half a second, or five seconds on Windows; the same goes for `close`.
 pub fn Session.kill(mut s: Session, now_ns: u64) needs { pty.PtySys, std.os.Libc } {
     let ending = std.mem.take(mut s.process)
     for p in move ending {
@@ -202,5 +205,6 @@ priv fn Session.finish(mut s: Session, status: pty.ExitStatus, now_ns: u64) {
         _ => "[process ended]"
     }
     let ignored: Vec<ui.terminal.PaneAction> = []
-    s.pane.feed("\r\n${note}\r\n", now_ns, mut ignored)
+    // CAN first: output that stopped inside an escape sequence would swallow the note.
+    s.pane.feed("\x18\r\n${note}\r\n", now_ns, mut ignored)
 }
