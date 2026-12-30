@@ -69,20 +69,41 @@ fn draw_status(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
 }
 
-/// Asks which version to keep, above the editor, while the file can still be edited.
-fn draw_conflict(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
-    let d = s.docs[s.active]
+/// A bar above the editor that asks something, while the file can still be edited.
+fn draw_banner(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>, text: str, yes: str, move on_yes: Msg, no: str, move on_no: Msg) {
     let bar = v.style(ui.Style { bg: .Some(color(t.raised)) })
     let mark = v.style(ui.Style { bg: .Some(color(t.warning)) })
-    let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
+    let look = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
     let button = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), bg: .Some(color(t.active)), radius: 4.0, pad: ui.Insets.xy(10.0, 4.0) })
-    v.row("conflict", ui.Box { w: .Fill, h: .Fixed { pt: BANNER_H }, align: .Center, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 12.0, bottom: 0.0 }, style: bar }) { mut v =>
+    v.row("banner", ui.Box { w: .Fill, h: .Fixed { pt: BANNER_H }, align: .Center, gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 12.0, bottom: 0.0 }, style: bar }) { mut v =>
         v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: mark })
-        v.text("text", "Another program changed this file, and you have unsaved changes.", text)
-        v.button_styled("revert", "Revert", button, .Resolve { id: d.id, revert: true })
-        v.button_styled("keep", "Keep My Version", button, .Resolve { id: d.id, revert: false })
+        v.text("text", text, look)
+        v.button_styled("yes", yes, button, move on_yes)
+        v.button_styled("no", no, button, move on_no)
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+}
+
+/// Names the files that can be restored, as many as fit.
+fn recovery_text(found: Vec<Snapshot>) -> str {
+    let names = ""
+    let shown = std.num.min<u64>(found.len(), 3u64)
+    for i in 0u64..shown {
+        if i > 0u64 { names.push(", ") }
+        names.push(if found[i].path.len() > 0u64 { file_name(found[i].path) } else { "Untitled" })
+    }
+    if found.len() > shown { names.push(" and ${found.len() - shown} more") }
+    "Bloody Code did not close properly. Unsaved changes were kept in ${names}."
+}
+
+fn draw_banners(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    if s.recovered.len() > 0u64 {
+        draw_banner(s, t, mut v, recovery_text(s.recovered), "Restore", .Recover { restore: true }, "Discard", .Recover { restore: false })
+        return
+    }
+    let d = s.docs[s.active]
+    if d.conflict is .None { return }
+    draw_banner(s, t, mut v, "Another program changed this file, and you have unsaved changes.", "Revert", .Resolve { id: d.id, revert: true }, "Keep My Version", .Resolve { id: d.id, revert: false })
 }
 
 const DIALOG_W: f32 = 480.0
@@ -164,7 +185,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
             draw_tabs(s, t, mut v)
             let d = s.docs[s.active]
-            if d.conflict is .Some(_) { draw_conflict(s, t, mut v) }
+            draw_banners(s, t, mut v)
             v.col(EDITOR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.editor_height() } }) { mut v =>
                 let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(FONT_PT, ui.FACE_MONO), tab_size: TAB_SIZE, text_width: s.text_width() }
                 ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, d.caret, d.decorations, look)

@@ -1,0 +1,300 @@
+namespace ide
+
+/// Does all waiting work, as the writing thread would.
+fn App.do_jobs(mut s: App) -> bool needs { std.sys.Fs } {
+    let w = Writer {}
+    s.do_jobs_with(mut w)
+}
+
+fn App.do_jobs_with(mut s: App, mut w: Writer) -> bool needs { std.sys.Fs } {
+    for job in move std.mem.take(mut s.jobs) { let _ = w.run(move job) }
+    w.missing.len() == 0u64
+}
+
+/// Copies the text and then dies: the folder stays and its lock is free.
+fn crash(mut b: Bench) needs { std.sys.Fs } {
+    let folders = Backups.open(mut b.s, .Some("/backups"))
+    b.s.back_up()
+    let _ = b.s.do_jobs()
+    folders.close(true)
+}
+
+/// Starts the app again after a crash and answers the banner.
+fn restart(mut b: Bench, restore: bool) -> str needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    let folders = Backups.open(mut b.s, .Some("/backups"))
+    let text = recovery_text(b.s.recovered)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut b.s, .Recover { restore }, mut cmds)
+    b.serve()
+    folders.forget_old(b.s)
+    let _ = b.s.do_jobs()
+    folders.close(true)
+    text
+}
+
+test "a snapshot survives the round trip, and any damage makes it unreadable" {
+    let s = Snapshot { path: "/dir/é.txt", format: Format { crlf: true, bom: false }, base: Digest.of("old"), caret: pos(1, 2), anchor: pos(0, 1), text: "one\ntwo 😀\n" }
+    let bytes = s.encode()
+    assert Snapshot.decode(bytes) == .Some(s.clone())
+    for n in 0u64..bytes.len() { assert Snapshot.decode(bytes[..n]) is .None }
+    for i in 0u64..bytes.len() {
+        let bad = bytes.clone()
+        bad[i] = bad[i] ^ 1u8
+        assert Snapshot.decode(bad) is .None
+    }
+}
+
+test "text from an app that died comes back with its caret and unsaved mark" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one\r\ntwo\r\n")
+        put("/b", "kept")
+        let b = opened(["/a", "/b"])
+        b.s.select_tab(0u64)
+        b.click(3.0, 1.0, false)
+        b.s.type_text("!")
+        b.s.add_document(Document.new("", ""))
+        b.s.type_text("never saved")
+        b.s.type_text(" ".repeat(400u64))
+        crash(mut b)
+        let again = opened([])
+        let text = restart(mut again, true)
+        assert text.contains("a, Untitled")
+        assert again.s.docs.len() == 2u64
+        assert again.text().starts_with("never saved  ") && again.s.docs[1].vp.scroll_x > 0.0 && again.s.docs[1].path == ""
+        again.s.select_tab(0u64)
+        assert again.text() == "one\ntwo!\n" && again.caret() == (1, 4)
+        assert again.s.docs[0].buffer.is_modified() && again.s.docs[0].conflict is .None
+        again.press('s')
+        assert on_disk("/a") == "one\r\ntwo!\r\n"
+        // The restored text was copied again before the old copies went away.
+        let third = opened([])
+        assert restart(mut third, false).contains("in Untitled.")
+        assert opened_backups() == 0u64
+    }
+}
+
+fn opened_backups() -> u64 needs { std.sys.Fs } {
+    let b = opened([])
+    let folders = Backups.open(mut b.s, .Some("/backups"))
+    folders.close(false)
+    b.s.recovered.len()
+}
+
+test "a file that changed since the crash asks which version to keep" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        put("/gone", "here")
+        let b = opened(["/a", "/gone"])
+        b.s.select_tab(1u64)
+        b.s.type_text("still ")
+        b.s.select_tab(0u64)
+        b.s.type_text("mine ")
+        crash(mut b)
+        put("/a", "theirs")
+        std.sys.Fs.remove("/gone") ?? ()
+        // The file is already open, and has no changes of its own.
+        let again = opened(["/a"])
+        let _ = restart(mut again, true)
+        assert again.s.docs.len() == 2u64
+        assert again.text() == "still here" && again.s.docs[1].buffer.is_modified()
+        again.press('s')
+        assert on_disk("/gone") == "still here"
+        again.s.select_tab(0u64)
+        assert again.text() == "mine one" && again.s.docs[0].conflict is .Some(_)
+        again.wait()
+        assert again.text() == "mine one" && again.s.docs[0].conflict is .Some(_)
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut again.s, .Resolve { id: again.s.docs[0].id, revert: true }, mut cmds)
+        again.serve()
+        // A double click on Restore must not answer the bar that comes next.
+        assert again.text() == "mine one"
+        again.s.recovered_at = 0u64
+        update(mut again.s, .Resolve { id: again.s.docs[0].id, revert: true }, mut cmds)
+        again.serve()
+        assert again.text() == "theirs"
+    }
+}
+
+test "a restored file does not replace changes made since the start" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened(["/a"])
+        b.s.type_text("lost ")
+        crash(mut b)
+        let again = opened(["/a"])
+        again.s.type_text("new ")
+        let _ = restart(mut again, true)
+        assert again.s.docs[0].buffer.text() == "new one"
+        assert again.text() == "lost one" && again.s.docs[1].path == ""
+    }
+}
+
+test "saved and discarded text leaves no copy, and a running app's copies are not offered" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened(["/a"])
+        let folders = Backups.open(mut b.s, .Some("/backups"))
+        let copy = b.s.backup_path(b.s.docs[0].id)
+        b.s.type_text("x")
+        b.s.back_up()
+        assert b.s.do_jobs() && (std.sys.Fs.exists(copy) ?? false)
+        // Nothing new, nothing to write.
+        b.s.back_up()
+        assert b.s.jobs.len() == 0u64
+        assert opened_backups() == 0u64
+        b.press('s')
+        b.s.back_up()
+        let _ = b.s.do_jobs()
+        assert !(std.sys.Fs.exists(copy) ?? true)
+        b.s.type_text("y")
+        b.s.back_up()
+        let _ = b.s.do_jobs()
+        b.s.remove_document(b.s.docs[0].id)
+        let _ = b.s.do_jobs()
+        assert !(std.sys.Fs.exists(copy) ?? true)
+        folders.close(false)
+        // Only the lock that all apps share is left.
+        assert (std.sys.Fs.list("/backups") ?? []).len() == 1u64
+    }
+}
+
+test "the old copies stay when the restored text cannot be written again, and Discard still removes them" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened(["/a"])
+        b.s.type_text("lost ")
+        crash(mut b)
+        let again = opened([])
+        let folders = Backups.open(mut again.s, .Some("/backups"))
+        std.sys.Fs.remove_tree(again.s.backup_dir) ?? ()
+        again.s.recover(true)
+        assert again.s.jobs.len() == 2u64 && !again.s.do_jobs()
+        folders.close(true)
+        let third = opened([])
+        assert restart(mut third, false).contains("in a.")
+        assert opened_backups() == 0u64
+    }
+}
+
+test "a copy that cannot be read is never removed" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened(["/a"])
+        b.s.type_text("lost ")
+        crash(mut b)
+        let odd = "${b.s.backup_dir}/9${SNAPSHOT_EXT}"
+        put(odd, "from a newer version")
+        assert restart(mut opened([]), false).contains("in a.")
+        assert on_disk(odd) == "from a newer version"
+        assert opened_backups() == 0u64
+        assert on_disk(odd) == "from a newer version"
+    }
+}
+
+test "every way to be done with text removes its copy, and a deleted file's text is copied" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        let b = opened([])
+        let folders = Backups.open(mut b.s, .Some("/backups"))
+        b.s.type_text("secret")
+        b.s.back_up()
+        let first = b.s.backup_path(b.s.docs[0].id)
+        assert b.s.do_jobs() && (std.sys.Fs.exists(first) ?? false)
+        b.key(.Char { ch: 'z' }, CTRL)
+        // The untouched tab makes way.
+        b.s.open_path("/a")
+        let _ = b.s.do_jobs()
+        assert b.s.docs.len() == 1u64 && !(std.sys.Fs.exists(first) ?? true)
+        std.sys.Fs.remove("/a") ?? ()
+        b.wait()
+        b.s.back_up()
+        let second = b.s.backup_path(b.s.docs[0].id)
+        assert b.s.do_jobs() && (std.sys.Fs.exists(second) ?? false)
+        // As after a write that failed: the older copy still has to go.
+        b.s.docs[0].backed_up = .None
+        b.press('s')
+        b.s.back_up()
+        let _ = b.s.do_jobs()
+        assert !(std.sys.Fs.exists(second) ?? true)
+        folders.close(false)
+    }
+}
+
+test "a restored caret is on screen, and a file that comes back unchanged is no conflict" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", numbered(500u64))
+        let b = opened(["/a"])
+        b.s.docs[0].move_to(pos(400, 0), false)
+        b.s.type_text("x")
+        crash(mut b)
+        std.sys.Fs.remove("/a") ?? ()
+        let again = opened([])
+        let _ = restart(mut again, true)
+        let d = again.s.docs[0]
+        assert d.caret.line == 400u64 && d.vp.first_line > 0u64 && again.s.visible_end() > 400u64
+        put("/a", numbered(500u64))
+        again.wait()
+        assert again.s.docs[0].conflict is .None && again.s.docs[0].buffer.is_modified()
+    }
+}
+
+test "the same text left twice is offered once" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        for _ in 0u64..2u64 {
+            let b = opened([])
+            b.s.type_text("draft")
+            crash(mut b)
+        }
+        let b = opened([])
+        assert restart(mut b, true).contains("in Untitled.")
+        assert b.s.docs.len() == 1u64 && b.text() == "draft"
+        assert restart(mut opened([]), false).contains("in Untitled.")
+        assert opened_backups() == 0u64
+    }
+}
+
+test "restoring leaves a tab alone that holds the only copy of a deleted file" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "old")
+        let b = opened(["/a"])
+        b.s.type_text("lost ")
+        crash(mut b)
+        put("/a", "newer")
+        let again = opened(["/a"])
+        std.sys.Fs.remove("/a") ?? ()
+        again.wait()
+        let _ = restart(mut again, true)
+        assert again.s.docs[0].buffer.text() == "newer" && again.text() == "lost old"
+    }
+}
+
+test "old copies go once a failed write worked later, and saved ones never come back" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        put("/a", "one")
+        put("/b", "two")
+        let b = opened(["/a", "/b"])
+        b.s.select_tab(0u64)
+        b.s.type_text("saved ")
+        b.s.select_tab(1u64)
+        b.s.type_text("lost ")
+        crash(mut b)
+        // The save reached the disk, but the app died before the copy was removed.
+        put("/a", "saved one")
+        let again = opened([])
+        let folders = Backups.open(mut again.s, .Some("/backups"))
+        assert recovery_text(again.s.recovered).contains("in b.")
+        put("/a", "newer")
+        let mine = again.s.backup_dir.clone()
+        std.sys.Fs.remove_tree(mine) ?? ()
+        again.s.recover(true)
+        folders.forget_old(again.s)
+        let w = Writer {}
+        assert !again.s.do_jobs_with(mut w) && w.waiting.len() == 1u64
+        std.sys.Fs.make_dir_all(mine) ?? ()
+        again.s.docs[0].backed_up = .None
+        again.s.back_up()
+        assert again.s.do_jobs_with(mut w) && w.waiting.len() == 0u64
+        folders.close(false)
+        assert opened_backups() == 0u64
+    }
+}

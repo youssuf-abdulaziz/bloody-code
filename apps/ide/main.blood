@@ -12,18 +12,47 @@ fn open_documents(paths: Vec<str>) -> App needs { std.sys.Fs } {
     s
 }
 
-fn run_app(move s: App) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio } {
-    let r = ui.app.Runner.open<ui.app.Main, Msg>()
-    defer r.close()
+/// Draws and handles input until the window closes, while another thread writes copies of unsaved text.
+fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups) -> bool
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
+{
     let term: Vec<ide_terminal.Session> = []
     let opened = open_window(mut r, mut s, mut term)
-    if opened { while turn(mut r, mut s, mut term, IDLE_WAIT_MS) {} } else { say("Could not open a window") }
+    if opened {
+        let jobs: std.sync.Channel<Job> = std.sync.Channel.new(1u64)
+        let failed: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+        scope {
+            let writer = fork { write_backups(jobs, failed) }
+            while turn(mut r, mut s, mut term, IDLE_WAIT_MS) {
+                s.back_up_if_due()
+                b.forget_old(s)
+                s.send_jobs(jobs, failed)
+            }
+            // The system can close the window without an answer about unsaved text.
+            // After a normal exit the whole folder goes away.
+            if s.quit { s.drop_copies() } else { s.back_up() }
+            b.forget_old(s)
+            for job in move std.mem.take(mut s.jobs) { let _ = jobs.send(move job) }
+            jobs.close()
+            writer.join_ok()
+        }
+        std.sync.Channel.release(move jobs)
+    } else { say("Could not open a window") }
     close_terminals(move term)
+    opened
+}
+
+fn run_app(move s: App) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let b = Backups.open(mut s, backup_root())
+    let opened = run_window(mut r, mut s, mut b)
+    b.close(opened && !s.quit)
     if opened { 0u8 } else { 2u8 }
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, ide_dialogs.DialogSys, ide_dialogs.Dialogs.Live } {
+    provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, ide_dialogs.DialogSys, ide_dialogs.Dialogs.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
         let paths: Vec<str> = []
         let measure = false
         let i = 0u64

@@ -1,0 +1,72 @@
+namespace ide
+
+/// The unsaved text of one document, as crash recovery keeps it.
+@derive(Eq)
+struct Snapshot {
+    /// Empty for a file that was never saved.
+    path: str
+    format: Format
+    /// The file's contents that the changes started from.
+    base: Digest
+    caret: ide_text.Position
+    anchor: ide_text.Position
+    text: str
+}
+
+/// First bytes of a snapshot file. The last one is the version of the layout below.
+const SNAPSHOT_MAGIC: str = "BLOODYC1"
+const SNAPSHOT_SUM: u64 = 32
+
+fn push_text(mut out: std.bytes.Bytes, text: str) {
+    out.push_u64_le(text.len())
+    out.push_bytes(text)
+}
+
+/// The magic, eight numbers, the path and the text, then a SHA-256 of all of that.
+fn Snapshot.encode(s: Snapshot) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(s.text.len() + s.path.len() + 128u64)
+    out.push_bytes(SNAPSHOT_MAGIC)
+    for n in [if s.format.crlf { 1u64 } else { 0u64 }, if s.format.bom { 1u64 } else { 0u64 }, s.base.len, s.base.hash, s.caret.line, s.caret.col, s.anchor.line, s.anchor.col] { out.push_u64_le(n) }
+    push_text(mut out, s.path)
+    push_text(mut out, s.text)
+    let h = std.crypto.Sha256.new()
+    h.update(out.view_of())
+    let sum = h.finish()
+    out.push_bytes(sum)
+    out.into_vec()
+}
+
+fn number(bytes: [u8], mut at: u64) -> Option<u64> {
+    if bytes.len() < 8u64 || at > bytes.len() - 8u64 { return .None }
+    at += 8u64
+    .Some(std.bytes.load_u64_le(bytes, at - 8u64))
+}
+
+fn text_at(bytes: [u8], mut at: u64) -> Option<str> {
+    let n = number(bytes, mut at)?
+    if n > bytes.len() - at { return .None }
+    at += n
+    let text = try { std.text.from_utf8_slice(bytes[at - n..at])? } catch { std.Malformed { .. } => return .None }
+    .Some(text)
+}
+
+/// `.None` for anything that is not a whole snapshot in this layout.
+fn Snapshot.decode(file: [u8]) -> Option<Snapshot> {
+    if file.len() < SNAPSHOT_MAGIC.len() + SNAPSHOT_SUM { return .None }
+    let body = file[..file.len() - SNAPSHOT_SUM]
+    if !std.bytes.eq(body[..SNAPSHOT_MAGIC.len()], SNAPSHOT_MAGIC) { return .None }
+    let h = std.crypto.Sha256.new()
+    h.update(body)
+    let sum = h.finish()
+    if !std.bytes.eq(sum, file[body.len()..]) { return .None }
+    let at = SNAPSHOT_MAGIC.len()
+    let crlf = number(body, mut at)? == 1u64
+    let bom = number(body, mut at)? == 1u64
+    let base = Digest { len: number(body, mut at)?, hash: number(body, mut at)? }
+    let caret = pos(number(body, mut at)?, number(body, mut at)?)
+    let anchor = pos(number(body, mut at)?, number(body, mut at)?)
+    let path = text_at(body, mut at)?
+    let text = text_at(body, mut at)?
+    if at != body.len() { return .None }
+    .Some(Snapshot { path, format: Format { crlf, bom }, base, caret, anchor, text })
+}

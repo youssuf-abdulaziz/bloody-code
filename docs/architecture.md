@@ -373,7 +373,7 @@ Diagnostics arrive per server owner via push (`publishDiagnostics`) or pull (`te
 |---|---|---|
 | User settings, keybindings, snippets | `%APPDATA%\BloodIDE\User` / `~/Library/Application Support/BloodIDE/User` / `$XDG_CONFIG_HOME/blood-ide/User` | Plain JSON/JSONC files users can edit |
 | Workspace state, caches | `%LOCALAPPDATA%\BloodIDE` / `~/Library/Caches/BloodIDE` / `$XDG_CACHE_HOME/blood-ide` | Rebuildable; may be pruned |
-| Recovery snapshots, logs | `%LOCALAPPDATA%\BloodIDE\Backups` and `Logs` / `~/Library/Application Support/BloodIDE/{Backups,Logs}` / `$XDG_STATE_HOME/blood-ide/{backups,logs}` | Not in the workspace, not synced |
+| Recovery snapshots, logs | `%LOCALAPPDATA%\Bloody Code\Backups` and `Logs` / `~/Library/Application Support/Bloody Code/{Backups,Logs}` / `$XDG_STATE_HOME/bloody-code/{backups,logs}` | Not in the workspace, not synced |
 | Extension storage/secrets | Per extension under user data; secrets in OS credential store | Phase 5 |
 
 ### 11.2 State files
@@ -384,7 +384,7 @@ Global state (`storage.json`), per-window workspace state (`workspaceStorage/<wo
 
 After the first edit to a dirty document, the persistence worker writes a snapshot containing document identity, base saved revision/hash, full canonical text (or chunk delta for large files), cursor/selection, encoding/EOL, and a checksum. Snapshots are written every ~2 seconds of ongoing edits and on important boundaries. On launch:
 
-- An unclean-shutdown marker triggers scanning of snapshots for this user/workspace.
+- Each running app holds a lock on its own folder of snapshots and removes the folder on a clean exit. A folder whose lock is free belongs to an app that died, so its snapshots are offered.
 - A snapshot restores only if it decodes, verifies its checksum, and its base revision/hash matches either the saved file or the snapshot chain recorded in the manifest. Files edited elsewhere while the app was down are shown in a recovery diff/conflict choice instead of being overwritten automatically.
 - Restored documents are dirty buffers over the current disk file; the user saves or discards them. Snapshots are removed only after a successful save or explicit discard.
 
