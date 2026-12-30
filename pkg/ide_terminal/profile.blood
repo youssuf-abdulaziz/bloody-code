@@ -1,0 +1,77 @@
+namespace ide_terminal
+
+@derive(Copy, Eq, Show)
+pub enum Platform { Windows, MacOs, Linux }
+
+pub fn Platform.current() -> Platform {
+    match std.os.target() {
+        .Windows => .Windows
+        .MacOs => .MacOs
+        _ => .Linux
+    }
+}
+
+/// A shell the terminal can start. `name` is the profile name used by the
+/// `terminal.integrated.defaultProfile.*` settings.
+@derive(Eq, Show)
+pub struct Profile {
+    pub name: str
+    pub program: str
+    pub args: Vec<str>
+}
+
+priv fn profile(name: str, program: str) -> Profile {
+    Profile { name: name.clone(), program: program.clone(), args: [] }
+}
+
+/// The supported profile with this settings name, or `.None` for an unknown name.
+pub fn Profile.named(platform: Platform, name: str) -> Option<Profile> {
+    if platform == .Windows {
+        if name == "PowerShell" { return .Some(profile(name, "pwsh.exe")) }
+        if name == "Windows PowerShell" { return .Some(profile(name, "powershell.exe")) }
+        if name == "Command Prompt" { return .Some(profile(name, "cmd.exe")) }
+        return .None
+    }
+    for known in ["bash", "zsh", "fish", "sh", "pwsh"] {
+        if name == known { return .Some(profile(name, name)) }
+    }
+    .None
+}
+
+priv fn push_new(mut out: Vec<Profile>, move p: Profile) {
+    for seen in out {
+        if seen.program == p.program { return }
+    }
+    out.push(move p)
+}
+
+/// Shells to try, best first: the configured profile, then the platform defaults.
+///
+/// `configured` is the setting's value (`""` auto-detects) and `shell_env` is `$SHELL`, which only
+/// matters off Windows. An unknown configured name is skipped; the caller can tell from the started
+/// profile that it was not honored.
+pub fn shell_candidates(platform: Platform, configured: str, shell_env: Option<str>) -> Vec<Profile> {
+    let out: Vec<Profile> = []
+    if Profile.named(platform, configured) is .Some(p) { push_new(mut out, p.clone()) }
+    if platform == .Windows {
+        for name in ["PowerShell", "Windows PowerShell", "Command Prompt"] {
+            if Profile.named(platform, name) is .Some(p) { push_new(mut out, p.clone()) }
+        }
+        return out
+    }
+    if shell_env is .Some(path) {
+        if path.starts_with("/") {
+            let base = path[(path_name_start(path))..path.len()]
+            push_new(mut out, Profile { name: base.clone(), program: path.clone(), args: [] })
+        }
+    }
+    if platform == .MacOs { push_new(mut out, profile("zsh", "/bin/zsh")) }
+    push_new(mut out, profile("sh", "/bin/sh"))
+    out
+}
+
+priv fn path_name_start(path: str) -> u64 {
+    let i = path.len()
+    while i > 0u64 && path.byte(i - 1u64) != '/' { i -= 1u64 }
+    i
+}
