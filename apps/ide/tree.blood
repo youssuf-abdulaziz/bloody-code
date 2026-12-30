@@ -399,7 +399,7 @@ fn App.open_from_tree(mut s: App, path: str, keep: bool) needs { std.sys.Fs } {
     } else {
         try {
             let .Some(file) = look_up(path)?.1 else { fail std.sys.IoError { kind: .NotFound, path: path.clone() } }
-            if !keep && file.len > LARGE_FILE {
+            if !keep && from == .Tree && file.len > LARGE_FILE {
                 s.status = "${file_name(path)} is ${file.len / 1_000_000u64} MB. Double-click it or press Enter to open it."
                 return
             }

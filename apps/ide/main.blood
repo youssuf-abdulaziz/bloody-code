@@ -30,7 +30,11 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
         let failed: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
         let asks: std.sync.Channel<Look> = std.sync.Channel.new(0u64)
         let answers: std.sync.Channel<Seen> = std.sync.Channel.new(0u64)
+        let list_asks: std.sync.Channel<ListAsk> = std.sync.Channel.new(0u64)
+        let lists: std.sync.Channel<Listing> = std.sync.Channel.new(0u64)
+        let latest: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
         scope {
+            let lister = fork { read_lists(list_asks, lists, latest) }
             let reader = fork { read_folders(asks, answers) }
             let writer = fork { write_backups(jobs, failed) }
             while turn(mut r, mut s, mut term, IDLE_WAIT_MS) {
@@ -38,6 +42,7 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
                 b.forget_old(s)
                 s.send_jobs(jobs, failed)
                 if s.swap_folders(asks, answers) { r.invalidate(ui.app.MAIN) }
+                if s.swap_lists(list_asks, lists, latest) { r.invalidate(ui.app.MAIN) }
             }
             // The system can close the window without an answer about unsaved text.
             // After a normal exit the whole folder goes away.
@@ -48,12 +53,19 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
             // Nobody needs the folders that were not read yet.
             while asks.try_recv() is .Ok(_) {}
             asks.close()
+            // Stops a list that is being read.
+            latest.store(0u64, .Relaxed)
+            while list_asks.try_recv() is .Ok(_) {}
+            list_asks.close()
             writer.join_ok()
             reader.join_ok()
+            lister.join_ok()
         }
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move answers)
+        std.sync.Channel.release(move list_asks)
+        std.sync.Channel.release(move lists)
     } else { say("Could not open a window") }
     close_terminals(move term)
     opened

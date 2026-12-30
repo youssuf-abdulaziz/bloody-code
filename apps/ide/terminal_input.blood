@@ -44,6 +44,12 @@ fn is_toggle(key: ui.KeyIn, mods: ui.Mods) -> bool {
     false
 }
 
+/// The shortcuts for the box with files and commands, which the terminal must not swallow either.
+fn is_pick(key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if mods.opt || (std.os.target() is .MacOs && mods.ctrl) { return false }
+    (mods.cmd && is_letter(key, 'p')) || (key == .F { n: 1u8 } && !mods.cmd && !mods.shift)
+}
+
 fn terminal_takes(kind: ui.InputKind) -> bool {
     match kind {
         .Key { key, .. } => !(key is .Hotkey { .. })

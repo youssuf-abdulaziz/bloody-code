@@ -1,0 +1,171 @@
+namespace ide
+
+/// Reads the list of files that was asked for, as the listing thread would.
+fn Bench.read_list(mut b: Bench) needs { std.sys.Fs } {
+    b.s.want_list(false)
+    if !std.mem.replace(mut b.s.index.ask, false) { return }
+    let id = b.s.index.id
+    let _ = b.s.take_list(list_files(ListAsk { id, root: b.s.index.root.clone() }, std.sync.Atomic.new(id)))
+    b.frame()
+}
+
+fn Bench.shown(b: Bench) -> str {
+    let .Some(p) = b.s.pick else { return "closed" }
+    let out = ""
+    for r in p.rows { out.push(r.label); if r.detail.len() > 0u64 { out.push(" (${r.detail})") }; out.push("; ") }
+    out
+}
+
+fn picking(text: str) -> Bench needs { std.sys.Fs } {
+    project()
+    std.sys.Fs.make_dir_all("/w/node_modules/x") ?? ()
+    std.sys.Fs.make_dir_all("/w/out") ?? ()
+    for f in ["node_modules/x/main.js", "out/main.o", "src/main_tests.blood", "Docs/main notes.md", ".env"] { put("/w/${f}", "x") }
+    put("/w/.gitignore", "out/\n")
+    let b = opened(["/w"])
+    b.read_list()
+    b.key(.Char { ch: 'p' }, CTRL)
+    b.refocus()
+    b.write_name(text)
+    b
+}
+
+test "the list of files leaves out what the project ignores" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = picking("")
+        let files = b.s.index.files.clone()
+        files.sort()
+        assert files == [".env", ".gitignore", "Docs/main notes.md", "File1.txt", "file10.txt", "file2.txt", "src/deep/x", "src/main.blood", "src/main_tests.blood"]
+        // A question that is no longer the last one gives nothing that is used.
+        assert !b.s.take_list(Listing { id: b.s.index.id + 1u64 }) && b.s.index.files.len() == 9u64
+    }
+}
+
+test "typing finds files, by name first, and Enter opens one" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = picking("main")
+        assert b.shown() == "main.blood (src); main notes.md (Docs); main_tests.blood (src); "
+        b.write_name(" src")
+        assert b.shown() == "main.blood (src); main_tests.blood (src); "
+        b.tap(.Down)
+        assert b.s.pick is .Some(p) && p.at == 1u64
+        b.tap(.Down)
+        b.tap(.Up)
+        b.tap(.Enter)
+        assert b.s.pick is .None && b.s.focus == .Editor && b.s.docs[b.s.active].path == "/w/src/main_tests.blood"
+        assert b.s.docs[b.s.active].preview
+        // The keyboard is in the file.
+        b.w.input_with(mut b.s, .Commit { text: "y" }, no_terminal, on)
+        assert b.text() == "yx"
+    }
+}
+
+test "nothing typed shows the files used before, and Escape changes nothing" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = picking("x")
+        assert b.shown().starts_with("x (src/deep); ")
+        b.tap(.Enter)
+        b.key(.Char { ch: 'p' }, CTRL)
+        b.refocus()
+        assert b.shown() == ""
+        b.write_name("file2")
+        b.tap(.Enter)
+        b.key(.Char { ch: 'p' }, CTRL)
+        b.refocus()
+        assert b.shown() == "x (src/deep); "
+        b.tap(.Escape)
+        assert b.s.pick is .None && b.w.focused() == pane_id(.Editor) && b.s.docs[b.s.active].path == "/w/file2.txt"
+        b.key(.Char { ch: 'p' }, CTRL)
+        b.refocus()
+        b.tap(.Enter)
+        assert b.s.docs[b.s.active].path == "/w/src/deep/x" && !b.s.docs[b.s.active].preview
+    }
+}
+
+test "the command list runs what is chosen" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = bench("one\ntwo")
+        b.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true })
+        b.refocus()
+        // Nothing that needs a folder is offered without one.
+        assert b.shown().contains("View: Toggle Terminal") && !b.shown().contains("Explorer: New File")
+        b.write_name("tog side")
+        assert b.shown() == "View: Toggle Side Bar; "
+        b.key(.Enter, ui.Mods {})
+        b.refocus()
+        assert b.s.pick is .None && b.s.sidebar_open && b.s.run is .None
+        b.key(.F { n: 1u8 }, ui.Mods {})
+        b.refocus()
+        assert b.shown().starts_with("View: Toggle Side Bar; File: New File; ")
+        b.write_name("find")
+        b.key(.Enter, ui.Mods {})
+        b.refocus()
+        assert b.s.find.open && b.s.focus == .Find
+        b.key(.F { n: 1u8 }, ui.Mods {})
+        b.refocus()
+        b.write_name("zzz")
+        b.key(.Enter, ui.Mods {})
+        assert b.s.pick is .Some(p) && b.s.pick_message(p) == "No matching commands"
+    }
+}
+
+test "going to a line and a column" {
+    for (text, want) in [("12", (12u64, 1u64)), (" 3:4", (3u64, 4u64)), ("3,4", (3u64, 4u64)), ("3:", (3u64, 1u64)), ("99999999999999999999", (1_000_000_000_000u64, 1u64))] { assert parse_place(text) == .Some(want) }
+    for bad in ["", "0", "a", "-1", "3:4:5", "3:0", ":3", "1.5"] { assert parse_place(bad) is .None }
+    let b = bench(numbered(200u64))
+    b.key(.Char { ch: 'g' }, CTRL)
+    b.refocus()
+    b.write_name("0")
+    b.key(.Enter, ui.Mods {})
+    assert b.s.pick is .Some(p) && p.error.len() > 0u64 && b.caret() == (0u64, 0u64)
+    b.key(.Backspace, ui.Mods {})
+    b.write_name("150:3")
+    b.key(.Enter, ui.Mods {})
+    b.refocus()
+    let vp = b.s.docs[0].vp
+    assert b.s.pick is .None && b.caret() == (149u64, 2u64) && vp.first_line < 145u64 && vp.first_line + vp.rows > 153u64
+    b.key(.Char { ch: 'g' }, CTRL)
+    b.refocus()
+    b.write_name("9999:99")
+    b.key(.Enter, ui.Mods {})
+    assert b.caret().0 == b.s.docs[0].buffer.line_count() - 1u64
+}
+
+test "the list scrolls with the chosen row, and clicks beside the box close it" {
+    let b = bench("text")
+    b.key(.F { n: 1u8 }, ui.Mods {})
+    b.refocus()
+    b.key(.Up, ui.Mods {})
+    let n = if b.s.pick is .Some(p) { p.rows.len() } else { 0u64 }
+    assert b.s.pick is .Some(p) && p.at == n - 1u64 && p.first == n - PICK_ROWS
+    b.key(.PageUp, ui.Mods {})
+    b.key(.PageUp, ui.Mods {})
+    assert b.s.pick is .Some(p) && p.at == 0u64 && p.first == 0u64
+    b.s.pick_act(.Wheel { dy: 1000.0, precise: true })
+    assert b.s.pick is .Some(p) && p.first == n - PICK_ROWS && p.at == 0u64
+    // Its own field keeps the keyboard through clicks on it, and the editor gets none of them.
+    b.click(1.0, 20.0, false)
+    assert b.s.pick is .None && b.caret() == (0u64, 0u64)
+    b.refocus()
+    b.w.input_with(mut b.s, .Commit { text: "a" }, no_terminal, on)
+    assert b.text() == "atext"
+}
+
+test "a row that is clicked is used" {
+    let b = bench("one\ntwo\n")
+    b.key(.F { n: 1u8 }, ui.Mods {})
+    b.refocus()
+    b.write_name("new file")
+    b.click_id(ui.key("window").child(PICK_KEY).child("panel").child("rows").index(0u64))
+    assert b.s.docs.len() == 2u64 && b.s.pick is .None && b.w.focused() == pane_id(.Editor)
+}
+
+test "fifty thousand files are searched within the time for one key" {
+    let files: Vec<str> = []
+    for i in 0u64..50000u64 { files.push("src/module${i % 97u64}/component${i}/index_file_${i}.blood") }
+    let start = std.perf.now_ns()
+    let hits = rank(pick_words("mod42 file_4"), files)
+    let ms = (std.perf.now_ns() - start) / 1_000_000u64
+    assert hits.len() == MAX_FOUND
+    assert ms < 1000u64
+}

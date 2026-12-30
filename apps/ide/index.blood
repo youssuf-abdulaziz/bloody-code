@@ -1,0 +1,105 @@
+namespace ide
+
+// The names of all files in the open folder, for opening one by name. They are read on their own thread,
+// because a large project takes a while.
+
+/// A list that is older than this is read again when it is needed.
+const LIST_AGE_NS: u64 = 3_000_000_000u64
+/// Reading stops here, so that a whole drive does not fill the memory.
+const MAX_FILES: u64 = 300_000u64
+/// Folders that no project wants to see, next to what its ignore files say. VS Code skips the same ones.
+const SKIPPED: Vec<str> = ["node_modules", "bower_components", "*.code-search"]
+
+struct ListAsk {
+    id: u64
+    root: str
+}
+
+struct Listing {
+    id: u64
+    /// Paths from the root on, with `/` between the names.
+    files: Vec<str> = []
+    /// There were more files than `MAX_FILES`.
+    cut: bool = false
+}
+
+struct Index {
+    /// The folder `files` belongs to.
+    root: str = ""
+    files: Vec<str> = []
+    cut: bool = false
+    /// The last list that was asked for, and whether it is still to come.
+    id: u64 = 0
+    waiting: bool = false
+    /// The question to send.
+    ask: bool = false
+    /// When `files` came.
+    at: u64 = 0
+}
+
+/// Lists the files below a folder. Stops early when `latest` names another question.
+fn list_files(ask: ListAsk, latest: std.sync.Atomic<u64>) -> Listing needs { std.sys.Fs } {
+    let opts = walk.Options.from_strs([ask.root.clone()])
+    opts.hidden = true
+    // Ignore files count in a folder that is not a repository too.
+    opts.gitignore = .Always
+    for g in HIDDEN { opts.excludes.push(walk.Glob.parse(g)) }
+    for g in SKIPPED { opts.excludes.push(walk.Glob.parse(g)) }
+    let w = walk.Walk.new(move opts)
+    let out = Listing { id: ask.id }
+    let looked = 0u64
+    loop {
+        let .Some(e) = w.next() else { break }
+        looked += 1u64
+        if looked % 64u64 == 0u64 && latest.load(.Relaxed) != ask.id { break }
+        if e.kind == .Dir { continue }
+        if out.files.len() >= MAX_FILES { out.cut = true; break }
+        let rel = e.rel.to_str_lossy()
+        out.files.push(if rel.contains("\\") && std.os.target() is .Windows { rel.replace("\\", "/") } else { rel })
+    }
+    out
+}
+
+/// Runs on its own thread until the channel closes.
+fn read_lists(asks: std.sync.Channel<ListAsk>, lists: std.sync.Channel<Listing>, latest: std.sync.Atomic<u64>) needs { std.sys.Fs } {
+    loop {
+        let ask = try { asks.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        let _ = lists.send(list_files(ask, latest))
+    }
+}
+
+/// Asks for a new list when another folder is open or `fresh` wants one.
+fn App.want_list(mut s: App, fresh: bool) {
+    let other = s.index.root != s.tree.root
+    if other { s.index = Index { root: s.tree.root.clone(), id: s.index.id } }
+    if s.index.root.len() == 0u64 { return }
+    if other || (fresh && !s.index.waiting && now() >= s.index.at + LIST_AGE_NS) {
+        s.index.id += 1u64
+        s.index.waiting = true
+        s.index.ask = true
+    }
+}
+
+/// Swaps questions and answers with the thread that lists files. Returns true when a list came.
+fn App.swap_lists(mut s: App, asks: std.sync.Channel<ListAsk>, lists: std.sync.Channel<Listing>, latest: std.sync.Atomic<u64>) -> bool {
+    s.want_list(false)
+    let changed = false
+    while lists.try_recv() is .Ok(got) { if s.take_list(move got) { changed = true } }
+    if s.index.ask {
+        s.index.ask = false
+        latest.store(s.index.id, .Relaxed)
+        let _ = asks.try_send(ListAsk { id: s.index.id, root: s.index.root.clone() })
+    }
+    changed
+}
+
+fn App.take_list(mut s: App, move got: Listing) -> bool {
+    if got.id != s.index.id { return false }
+    s.index.waiting = false
+    s.index.at = now()
+    s.index.cut = got.cut
+    if got.files == s.index.files { return true }
+    s.index.files = move got.files
+    s.refresh_pick()
+    true
+}
