@@ -186,3 +186,114 @@ test "Ctrl+PageDown and Ctrl+PageUp go around the tabs" {
     b.key(.PageUp, CTRL)
     assert b.s.active == 2u64
 }
+
+test "only a closing character that was added is stepped over, wherever the caret went" {
+    let b = typing("|", "arr[0")
+    b.key(.End, ui.Mods {})
+    b.keys("=10")
+    b.key(.Left, ui.Mods {})
+    b.keys("0")
+    assert b.seen() == "arr[0]=10|0"
+    let b = typing("|", "f(")
+    b.key(.Delete, ui.Mods {})
+    b.keys("x")
+    b.key(.Left, ui.Mods {})
+    b.keys("x")
+    assert b.seen() == "f(x|x"
+    let b = typing("|", "print(\"hi")
+    b.key(.Right, ui.Mods {})
+    b.keys(");")
+    assert b.seen() == "print(\"hi\");|"
+    let b = typing("|", "f([1")
+    b.key(.End, ui.Mods {})
+    b.key(.Left, ui.Mods {})
+    b.keys(")")
+    assert b.seen() == "f([1])|"
+    // Letters outside ASCII are typing too.
+    let b = typing("|", "f(\"")
+    b.s.type_keys("é日")
+    b.keys("\")")
+    assert b.seen() == "f(\"é日\")|"
+    let b = typing("|", "na")
+    b.s.type_keys("ï")
+    b.keys("ve")
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == ""
+}
+
+test "what is typed over a selection is undone right, and comes back selected" {
+    let b = typing("abc|", "<")
+    b.key(.Char { ch: 'a' }, CTRL)
+    b.keys("x")
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == "ab" && b.s.docs[0].selected_text() == "ab" && b.s.docs[0].buffer.is_modified()
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "abc|" && !b.s.docs[0].buffer.is_modified()
+    b.key(.Char { ch: 'a' }, CTRL)
+    b.keys("(")
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == "abc" && b.s.docs[0].selected_text() == "abc"
+    // Delete keeps the caret where it was, and words go one by one.
+    let b = typing("ab|cdef", "")
+    for _ in 0u64..3u64 { b.key(.Delete, ui.Mods {}) }
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "ab|cdef"
+    let b = typing("one two|", "")
+    let word = if std.os.target() is .MacOs { ui.Mods { opt: true } } else { CTRL }
+    b.key(.Backspace, word)
+    b.key(.Backspace, word)
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "one |"
+}
+
+test "a string that lost its end gets one quote back, and lines of marks do not go on" {
+    assert typing("\"foo!\"|", "<\"").seen() == "\"foo!\"|"
+    assert typing("\"a\"|", "(").seen() == "\"a\"(|)"
+    assert typing("/* a */|", "(").seen() == "/* a */(|)"
+    for (path, text, want) in [("a.sh", "#!/bin/sh|", "#!/bin/sh\n|"), ("a.sh", "# a|", "# a\n# |"), ("a.blood", "////////|", "////////\n|"), ("a.blood", "//|", "//\n//|")] {
+        assert typing_in(path, text, "\n").seen() == want
+    }
+    for (text, want) in [("remove.exe|", "rem remove.exe|"), ("REM x|", "x|")] {
+        let b = typing_in("a.bat", text, "")
+        b.key(.Char { ch: '/' }, CTRL)
+        assert b.seen() == want
+    }
+}
+
+test "random typing, deleting and undoing always comes back to the start" {
+    let word = if std.os.target() is .MacOs { ui.Mods { opt: true } } else { CTRL }
+    let seed = 7u64
+    for _ in 0u64..60u64 {
+        let first = "fn a(é) {\n    let b = \"日\" // c\n}\n"
+        let b = typing(first, "")
+        for _ in 0u64..60u64 {
+            seed = (seed * 1_103_515u64 + 12_345u64) % 2_147_483_648u64
+            match (seed / 64u64) % 20u64 {
+                0 => b.keys("(")
+                1 => b.keys(")")
+                2 => b.keys("\"")
+                3 => b.keys("{")
+                4 => b.keys("}")
+                5 => b.keys("\n")
+                6 => b.key(.Backspace, ui.Mods {})
+                7 => b.key(.Delete, ui.Mods {})
+                8 => b.key(.Backspace, word)
+                9 => b.key(.Left, SHIFT)
+                10 => b.key(.Right, ui.Mods {})
+                11 => b.key(.Up, SHIFT)
+                12 => b.key(.Down, ui.Mods {})
+                13 => b.key(.Char { ch: '/' }, CTRL)
+                14 => b.key(.Char { ch: 'a' }, CTRL)
+                15 => b.key(.Char { ch: 'x' }, CTRL)
+                16 => b.key(.Char { ch: 'z' }, CTRL)
+                17 => b.key(.Tab, ui.Mods {})
+                18 => b.s.type_keys("é")
+                _ => b.keys("x ")
+            }
+            let d = b.s.docs[0]
+            assert d.buffer.is_modified() || d.buffer.text() == first
+        }
+        while b.s.docs[0].buffer.undo() {}
+        assert b.text() == first && !b.s.docs[0].buffer.is_modified()
+    }
+}

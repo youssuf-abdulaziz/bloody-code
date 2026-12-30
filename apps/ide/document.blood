@@ -182,6 +182,16 @@ fn Document.move_to(mut d: Document, to: ide_text.Position, extend: bool) {
     d.place(to, extend)
 }
 
+/// Selects from `anchor` to `caret` without scrolling.
+fn Document.select(mut d: Document, anchor: ide_text.Position, caret: ide_text.Position) {
+    d.buffer.end_typing()
+    d.closers.clear()
+    d.anchor = anchor
+    d.caret = caret
+    d.goal_cell = .None
+    d.stale = true
+}
+
 fn Document.place(mut d: Document, to: ide_text.Position, extend: bool) {
     // Elsewhere on the line the closing characters are still the ones that were added.
     if to.line != d.caret.line { d.closers.clear() }
@@ -218,7 +228,12 @@ fn end_of(at: ide_text.Position, text: str) -> ide_text.Position {
 /// Types or pastes `text` over the selection.
 fn Document.replace_selection(mut d: Document, text: str) {
     let at = match d.selection() { .Some(r) => r.start, .None => d.caret }
-    if d.buffer.replace(at.line, at.col, d.selected_text().len(), text) { at = end_of(at, text) }
+    let was = (d.caret, d.anchor)
+    let count = d.selected_text().len()
+    if (count > 0u64 || text.len() > 0u64) && d.buffer.replace(at.line, at.col, count, text) {
+        d.buffer.set_selected(was.0, was.1)
+        at = end_of(at, text)
+    }
     d.edited(at)
 }
 
@@ -253,7 +268,8 @@ fn Document.indent(mut d: Document, left: bool) {
         if anchor.line == line && (left || anchor.col > 0u64) { anchor.col = anchor.col + add - std.num.min<u64>(cut, anchor.col) }
     }
     if out.len() == old { return }
-    let _ = d.buffer.replace(r.start.line, 0u64, old, out)
+    let was = (d.caret, d.anchor)
+    if d.buffer.replace(r.start.line, 0u64, old, out) { d.buffer.set_selected(was.0, was.1) }
     d.edited(caret)
     d.anchor = anchor
 }
@@ -274,8 +290,7 @@ fn Document.step_right(d: Document) -> ide_text.Position {
 
 /// Deletes the selection, or else from the caret to `to`.
 fn Document.erase(mut d: Document, to: ide_text.Position) {
-    if d.caret == d.anchor { d.anchor = to }
-    if d.caret != d.anchor { d.type_plain("") }
+    if d.selection() is .Some(r) { d.change(r, "") } else if to != d.caret { d.change(if before(to, d.caret) { ide_editor.Range { start: to, end: d.caret } } else { ide_editor.Range { start: d.caret, end: to } }, "") }
 }
 
 fn Document.move_lines(mut d: Document, delta: i64, extend: bool) {
@@ -306,7 +321,10 @@ fn Document.word_at(d: Document, at: ide_text.Position) -> ide_editor.Range {
 
 fn Document.history(mut d: Document, redo: bool) {
     let done = if redo { d.buffer.redo() } else { d.buffer.undo() }
-    if done { d.edited(d.buffer.history_caret()) }
+    if done {
+        d.edited(d.buffer.history_caret())
+        d.anchor = d.buffer.history_anchor()
+    }
 }
 
 /// Finishes the work a frame needs. Leaves `colored` false while a far jump is still being colored:

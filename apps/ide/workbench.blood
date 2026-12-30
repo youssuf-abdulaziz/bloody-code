@@ -321,8 +321,8 @@ fn editor_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
             if mods.shift || at.line != s.docs[i].anchor.line { s.docs[i].indent(mods.shift) } else { s.docs[i].tab() }
         }
         .Space => s.docs[i].type_plain(" ")
-        .Backspace => { if word { let to = s.docs[i].word_cut(true); s.docs[i].erase(to) } else { s.docs[i].backspace() } }
-        .Delete => { let to = if word { s.docs[i].word_cut(false) } else { s.docs[i].step_right() }; s.docs[i].erase(to) }
+        .Backspace => { if word { let to = s.docs[i].word_cut(true); s.docs[i].erase_word(to) } else { s.docs[i].backspace() } }
+        .Delete => { if word { let to = s.docs[i].word_cut(false); s.docs[i].erase_word(to) } else { let to = s.docs[i].step_right(); s.docs[i].erase(to) } }
         .Left => { let to = if word { s.docs[i].word_left() } else if mods.cmd { s.docs[i].line_home() } else { s.docs[i].step_left() }; s.docs[i].move_to(to, mods.shift) }
         .Right => { let to = if word { s.docs[i].word_right() } else if mods.cmd { pos(at.line, s.docs[i].buffer.line_len(at.line)) } else { s.docs[i].step_right() }; s.docs[i].move_to(to, mods.shift) }
         .Up => s.docs[i].move_lines(-1i64, mods.shift)
@@ -346,9 +346,7 @@ fn editor_chord(mut s: App, ch: u32, shift: bool) {
     if ch == 'a' {
         let last = s.docs[i].buffer.line_count() - 1u64
         let col = s.docs[i].buffer.line_len(last)
-        s.docs[i].anchor = pos(0, 0)
-        s.docs[i].caret = pos(last, col)
-        s.docs[i].stale = true
+        s.docs[i].select(pos(0, 0), pos(last, col))
         return
     }
     if ch == 'v' { s.requests.push(.Paste { pane: .Editor }); return }
@@ -377,7 +375,7 @@ fn App.finish_composing(mut s: App) {
     let i = s.active
     if s.docs[i].decorations.preedit.len() == 0u64 { return }
     let text = std.mem.take(mut s.docs[i].decorations.preedit)
-    s.type_text(text)
+    s.type_keys(text)
     s.ime_cancel = true
 }
 
@@ -399,11 +397,11 @@ fn App.type_text(mut s: App, text: str) {
 
 /// Text from the keyboard. One character can bring its closing partner or new indentation with it.
 fn App.type_keys(mut s: App, text: str) {
-    if text.len() != 1u64 || text.byte(0u64) < 32u8 { s.type_text(text); return }
+    if text.len() == 0u64 || text.contains("\n") { s.type_text(text); return }
     s.find.jump = .None
     let i = s.active
     s.docs[i].decorations.preedit = ""
-    s.docs[i].type_char(text)
+    if text.len() == 1u64 { s.docs[i].type_char(text) } else { s.docs[i].type_plain(text) }
     s.docs[i].colored = false
     s.reveal_caret()
 }
@@ -535,14 +533,13 @@ fn editor_input(mut s: App, msg: Msg) {
             s.docs[i].move_to(at, extend)
             if clicks == 2u32 {
                 let word = s.docs[i].word_at(at)
-                s.docs[i].anchor = word.start
-                s.docs[i].caret = word.end
+                s.docs[i].select(word.start, word.end)
             }
             if clicks >= 3u32 {
                 // The whole line, with its line break where it has one.
                 let more = at.line + 1u64 < s.docs[i].buffer.line_count()
-                s.docs[i].anchor = pos(at.line, 0u64)
-                s.docs[i].caret = if more { pos(at.line + 1u64, 0u64) } else { pos(at.line, s.docs[i].buffer.line_len(at.line)) }
+                let end = if more { pos(at.line + 1u64, 0u64) } else { pos(at.line, s.docs[i].buffer.line_len(at.line)) }
+                s.docs[i].select(pos(at.line, 0u64), end)
             }
             s.focus = .Editor
             s.dragging = clicks < 2u32

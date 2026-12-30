@@ -56,6 +56,8 @@ fn Document.show_text(mut d: Document, new: str) {
         d.anchor = whole_char(d.buffer, d.buffer.position_of(anchor))
         d.vp.first_line = d.buffer.position_of(top).line
         d.reloaded += old_end - head + new_end - head
+        d.closers.clear()
+        d.indent = guess_indent(d.buffer)
         d.goal_cell = .None
         d.decorations.brackets = .None
         d.stale = true

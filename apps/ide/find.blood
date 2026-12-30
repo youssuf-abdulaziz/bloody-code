@@ -150,10 +150,7 @@ fn App.show_match(mut s: App, at: u64) {
     s.show_line(m.start.line, ((FIND_TOP + s.find_height()) / s.metrics.line_height.to_f32()).to_u64() + 1u64)
     s.docs[i].caret = m.start
     s.reveal_caret()
-    s.docs[i].caret = m.end
-    s.docs[i].anchor = m.start
-    s.docs[i].goal_cell = .None
-    s.docs[i].stale = true
+    s.docs[i].select(m.start, m.end)
     s.reveal_caret()
 }
 

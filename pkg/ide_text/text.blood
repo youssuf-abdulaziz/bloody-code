@@ -16,6 +16,8 @@ pub struct Edit {
     pub inserted: str
     /// Where the caret goes after undoing and after redoing, when not to the end of the text.
     pub carets: Option<(Position, Position)> = .None
+    /// The caret and the other end of the selection before the edit, for undoing.
+    pub selected: Option<(Position, Position)> = .None
 }
 
 /// UTF-8 text stored as lines without their trailing `\n`. A trailing newline yields a final empty line.
@@ -30,6 +32,7 @@ pub struct TextBuffer {
     /// Lines touched since the last `take_dirty`, for incremental re-lexing.
     dirty: Option<DirtyLines> = .None
     history_caret: Position = Position { line: 0, col: 0 }
+    history_anchor: Position = Position { line: 0, col: 0 }
     /// The last undo entry is typing that may still grow.
     typing: bool = false
     /// Undo entries behind the text that was last loaded or saved. `.None` once that text can no longer
@@ -397,12 +400,14 @@ pub fn TextBuffer.replace(mut b: TextBuffer, line: u64, col: u64, count: u64, te
 const MAX_STEP: u64 = 1_000
 
 /// Like `replace` for one step of typing or deleting, which joins the undo entry of the step before it
-/// when it continues at the same place. A new entry starts with each word that is typed.
-pub fn TextBuffer.type_step(mut b: TextBuffer, line: u64, col: u64, count: u64, text: str) -> bool {
+/// when it continues at the same place. A new entry starts with each word that is typed. `selected` is the
+/// caret and the other end of the selection before the step.
+pub fn TextBuffer.type_step(mut b: TextBuffer, line: u64, col: u64, count: u64, text: str, selected: (Position, Position)) -> bool {
     let grows = b.typing && b.redo.len() == 0 && b.saved != .Some(b.undo.len())
     if !b.replace(line, col, count, text) { return false }
     if count == 0 && text.len() == 0 { return true }
     let n = b.undo.len()
+    b.undo[n - 1].selected = .Some(selected)
     b.typing = !text.contains("\n") && !b.undo[n - 1].removed.contains("\n")
     if !grows || !b.typing || n < 2 { return true }
     let old = b.undo[n - 2].clone()
@@ -410,11 +415,11 @@ pub fn TextBuffer.type_step(mut b: TextBuffer, line: u64, col: u64, count: u64, 
     let joined: Option<Edit> = .None
     if count == 0 {
         let blank = text.starts_with(" ") && !old.inserted.ends_with(" ")
-        if old.col + old.inserted.len() == col && old.inserted.len() > 0 && !blank { joined = .Some(Edit { line, col: old.col, removed: old.removed, inserted: "${old.inserted}${text}" }) }
-    } else if old.inserted.len() == 0 {
+        if old.col + old.inserted.len() == col && old.inserted.len() > 0 && !blank { joined = .Some(Edit { line, col: old.col, removed: old.removed, inserted: "${old.inserted}${text}", selected: old.selected }) }
+    } else if text.len() == 0 && old.inserted.len() == 0 && selected.0 == selected.1 && old.selected is .Some(s) && s.0 == s.1 {
         // Backspace goes on before the last step, and Delete at the same place.
-        if col + count == old.col { joined = .Some(Edit { line, col, removed: "${b.undo[n - 1].removed}${old.removed}", inserted: "" }) }
-        else if col == old.col { joined = .Some(Edit { line, col, removed: "${old.removed}${b.undo[n - 1].removed}", inserted: "" }) }
+        if col + count == old.col { joined = .Some(Edit { line, col, removed: "${b.undo[n - 1].removed}${old.removed}", inserted: "", selected: old.selected }) }
+        else if col == old.col { joined = .Some(Edit { line, col, removed: "${old.removed}${b.undo[n - 1].removed}", inserted: "", selected: old.selected }) }
     }
     let .Some(edit) = move joined else { return true }
     b.undo.truncate(n - 2)
@@ -452,6 +457,14 @@ pub fn TextBuffer.set_carets(mut b: TextBuffer, before: Position, after: Positio
     if b.undo.len() > 0 { b.undo[b.undo.len() - 1].carets = .Some((before, after)) }
 }
 
+/// Says what was selected before the last edit, so that undoing it selects that again.
+pub fn TextBuffer.set_selected(mut b: TextBuffer, caret: Position, anchor: Position) {
+    if b.undo.len() > 0 { b.undo[b.undo.len() - 1].selected = .Some((caret, anchor)) }
+}
+
+/// The other end of the selection after the last `undo` or `redo`. The caret's place when nothing is selected.
+pub fn TextBuffer.history_anchor(b: TextBuffer) -> Position { b.history_anchor }
+
 /// Where the caret belongs after the last `undo` or `redo`: the end of the text it put back, or the
 /// place it took text from.
 pub fn TextBuffer.history_caret(b: TextBuffer) -> Position { b.history_caret }
@@ -464,6 +477,8 @@ pub fn TextBuffer.undo(mut b: TextBuffer) -> bool {
     let edit = b.undo.pop() ?? Edit { line: 0, col: 0, removed: "", inserted: "" }
     let _ = apply_replace(mut b, edit.line, edit.col, edit.inserted.len(), edit.removed)
     b.history_caret = if edit.carets is .Some(c) { c.0 } else { advance(b, edit.line, edit.col, edit.removed.len()) }
+    b.history_anchor = b.history_caret
+    if edit.selected is .Some(s) { b.history_caret = s.0; b.history_anchor = s.1 }
     b.redo.push(move edit)
     true
 }
@@ -476,6 +491,7 @@ pub fn TextBuffer.redo(mut b: TextBuffer) -> bool {
     let edit = b.redo.pop() ?? Edit { line: 0, col: 0, removed: "", inserted: "" }
     let _ = apply_replace(mut b, edit.line, edit.col, edit.removed.len(), edit.inserted)
     b.history_caret = if edit.carets is .Some(c) { c.1 } else { advance(b, edit.line, edit.col, edit.inserted.len()) }
+    b.history_anchor = b.history_caret
     b.undo.push(move edit)
     true
 }
