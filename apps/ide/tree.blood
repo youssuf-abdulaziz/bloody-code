@@ -63,6 +63,13 @@ struct Tree {
     next_look: u64 = 0
     looks: u64 = 0
     edit: Option<Edit> = .None
+    /// How many names were typed so far, and the one whose Enter is not carried out yet.
+    edits: u64 = 0
+    sent: u64 = 0
+    /// The field went away because its row did.
+    dropped: bool = false
+    /// The last click ended a name.
+    ended: bool = false
     menu: Option<TreeMenu> = .None
 }
 
@@ -234,7 +241,7 @@ fn Tree.build(mut t: Tree) {
     t.add_rows(t.root, 0u64, mut rows)
     t.rows = move rows
     // What was being renamed is gone, or its folder is closed.
-    if t.edit is .Some(_) && t.edited_row() is .None { t.edit = .None }
+    if t.edit is .Some(_) && t.edited_row() is .None { t.edit = .None; t.dropped = true }
 }
 
 fn Tree.edited_row(t: Tree) -> Option<u64> {
@@ -337,9 +344,12 @@ fn App.tree_down(mut s: App, y: f32, clicks: u32) {
     if s.tree.edit is .Some(_) {
         // Rows may move when the name is used, so this click does nothing else.
         s.tree.pressed = ""
+        s.tree.ended = true
         s.end_edit(false)
         return
     }
+    // The rows have moved since the first click.
+    if std.mem.replace(mut s.tree.ended, false) && clicks >= 2u32 { return }
     if clicks >= 2u32 && s.tree.pressed.len() > 0u64 {
         // The first click may have moved the rows, and it has already opened or closed a folder.
         if s.tree.row_of(s.tree.pressed) is .Some(i) && !s.tree.rows[i].folder { s.use_row(i, true) }
@@ -450,6 +460,12 @@ fn App.swap_folders(mut s: App, asks: std.sync.Channel<Look>, answers: std.sync.
 
 /// Takes one answer. A folder that cannot be read is reported once.
 fn App.hear(mut s: App, move seen: Seen) -> bool {
+    let changed = s.take_answer(move seen)
+    s.after_drop()
+    changed
+}
+
+fn App.take_answer(mut s: App, move seen: Seen) -> bool {
     if seen.problem.len() > 0u64 {
         let .Some(i) = s.tree.places.lookup(seen.path) else { return false }
         // A folder that was deleted disappears from its parent.
@@ -459,12 +475,10 @@ fn App.hear(mut s: App, move seen: Seen) -> bool {
         if seen.path != s.tree.root { s.tree.close_folder(seen.path) }
         return true
     }
-    let naming = s.tree.edit is .Some(_)
     // It can be read again.
     let settled = s.status.starts_with("Could not read ${seen.path}:")
     if settled { s.status = "" }
     if !s.tree.hear(move seen) { return settled }
-    if naming && s.tree.edit is .None && s.focus == .Tree { s.refocus = true }
     s.tree.clamp(s.tree_rows())
     true
 }

@@ -271,7 +271,7 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
         }
         .Recover { restore } => s.recover(restore)
         .Resolve { id, revert } => s.resolve_conflict(id, revert)
-        .Name { what, folder, old, name, enter } => s.use_name(what, folder, old, name, enter)
+        .Name { id, what, folder, old, name, enter } => s.use_name(id, what, folder, old, name, enter)
         .Trash { path } => s.delete_path(path)
         .Reveal { path } => s.reveal(path)
         _ => {}

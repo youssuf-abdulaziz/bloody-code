@@ -35,6 +35,14 @@ static wchar_t *full_path(const wchar_t *path) {
     return full;
 }
 
+/* `full_path` of an absolute path, unless that would be another file: Windows drops dots and spaces at the
+ * end of a name, which other systems can create. */
+static wchar_t *same_path(const wchar_t *path) {
+    wchar_t *full = path != NULL && path[0] != 0 ? full_path(path) : NULL;
+    if (full != NULL && wcslen(full) != wcslen(path)) { free(full); return NULL; }
+    return full;
+}
+
 /* Appends "folder\name", or `name` alone when there is no folder. Returns false when it does not fit. */
 static BOOL put_path(uint8_t *out, uint64_t cap, uint64_t *used, const wchar_t *folder, const wchar_t *name) {
     size_t f = folder == NULL ? 0 : wcslen(folder);
@@ -190,7 +198,7 @@ int64_t ide_dialog_trash(const uint8_t *path, uint64_t path_len) {
     IShellItem *item = NULL;
     RecycleOnly sink = { { &recycle_only }, FALSE };
     wchar_t *wide = to_wide(path, path_len);
-    wchar_t *full = wide != NULL && wide[0] != 0 ? full_path(wide) : NULL;
+    wchar_t *full = same_path(wide);
     HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (full == NULL) goto done;
     if (FAILED(CoCreateInstance(&CLSID_FileOperation, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOperation, (void **)&op))) goto done;
@@ -218,7 +226,7 @@ done:
 int64_t ide_dialog_reveal(const uint8_t *path, uint64_t path_len) {
     int64_t result = FAILED_CODE;
     wchar_t *wide = to_wide(path, path_len);
-    wchar_t *full = wide != NULL && wide[0] != 0 ? full_path(wide) : NULL;
+    wchar_t *full = same_path(wide);
     HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     LPITEMIDLIST item = full != NULL ? ILCreateFromPathW(full) : NULL;
     if (item != NULL && SUCCEEDED(SHOpenFolderAndSelectItems(item, 0, NULL, 0))) result = 0;

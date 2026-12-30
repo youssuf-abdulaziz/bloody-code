@@ -63,7 +63,7 @@ enum Request {
     /// `keep` opens it for good and moves the keyboard to it. Otherwise it is a preview.
     OpenFromTree { path: str, keep: bool }
     /// Creates or renames what was named in the tree. `enter` as in `App.end_edit`.
-    Name { what: Naming, folder: str, old: str, name: str, enter: bool }
+    Name { id: u64, what: Naming, folder: str, old: str, name: str, enter: bool }
     Trash { path: str }
     Reveal { path: str }
     Recover { restore: bool }
@@ -405,6 +405,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 
 /// Leaves the active document ready to draw.
 fn App.settle(mut s: App) {
+    s.after_drop()
     let i = s.active
     // An edit makes a preview an ordinary tab.
     if s.docs[i].preview && s.docs[i].buffer.is_modified() { s.docs[i].preview = false }
@@ -441,15 +442,15 @@ fn editor_input(mut s: App, msg: Msg) {
     match msg {
         .NewFile => { s.finish_composing(); s.add_document(Document.new("", "")); s.refocus = true }
         .OpenFile => { s.finish_composing(); s.requests.push(.Open) }
-        .OpenFolder => { s.finish_composing(); s.requests.push(.OpenFolder) }
+        .OpenFolder => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenFolder) }
         .TreeKey { key } => s.tree_key(key)
         .TreeWheel { dy, precise } => s.tree_wheel(dy, precise)
-        .CollapseTree => { s.tree.collapse(); s.tree.clamp(s.tree_rows()); s.refocus = true }
+        .CollapseTree => { s.end_edit(false); s.tree.collapse(); s.tree.clamp(s.tree_rows()); s.refocus = true }
         .TreeAct { act } => s.tree_act(act)
         .TreeMenu { x, y } => s.open_menu(x, y)
         .OpenMenu => s.menu_at_selection()
         .MenuKey { key } => s.menu_key(key)
-        .EndEdit { keep } => { if keep { s.end_edit(true) } else { s.status = ""; s.drop_edit() } }
+        .EndEdit { keep } => { s.focus = .Tree; if keep { s.end_edit(true) } else { s.status = ""; s.drop_edit() } }
         .TreeDown { y, clicks } => { s.finish_composing(); s.tree_down(y, clicks) }
         .Save { rename } => {
             s.finish_composing()
@@ -498,7 +499,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .EditorWheel { dx, dy, precise } => scroll_editor(mut s, dx, dy, precise)
         .TerminalEvent { event } => {
-            if event.kind is .Focus { s.focus = .Terminal }
+            if event.kind is .Focus { s.focus = .Terminal; s.end_edit(false) }
             if wants_paste(event) {
                 s.requests.push(.Paste { pane: .Terminal })
                 return
@@ -507,6 +508,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if terminal_input(event, s.cells, s.terminal_size(), lines) is .Some(input) { s.requests.push(.ToTerminal { input }) }
         }
         .ToggleTerminal => {
+            s.end_edit(false)
             let end = s.visible_end()
             s.terminal_open = !s.terminal_open
             s.relayout_around_caret(end)

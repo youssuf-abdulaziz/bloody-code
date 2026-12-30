@@ -18,7 +18,8 @@ open. A new terminal starts in the open folder.
 
 The right button, or `Shift+F10`, opens a menu to create, rename (`F2`) and delete files and folders, to show them in
 the system's file manager and to copy their path. A name is typed in the tree itself: `Enter` or a click elsewhere
-uses it, `Escape` gives up. Deleting asks first and moves to the Recycle Bin; what cannot go there is not deleted.
+uses it, `Escape` gives up. Deleting asks first and moves to the Recycle Bin. On a drive without one
+nothing is deleted, and Windows itself asks about a file that is too large for it.
 Open files follow a rename, and keep unsaved text when they are deleted. Deleting and showing files works on
 Windows only so far.
 

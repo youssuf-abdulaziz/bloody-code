@@ -10,6 +10,8 @@ enum Naming { File, Folder, Rename }
 
 /// A name being typed in the tree.
 struct Edit {
+    /// Tells one field from the next, for a name that is used later.
+    id: u64
     what: Naming
     /// The folder it is in.
     folder: str
@@ -25,6 +27,9 @@ struct TreeMenu {
     x: f32
     y: f32
     acts: Vec<TreeAct>
+    /// What it is for. The row may be gone by the time an item is chosen.
+    path: str
+    folder: bool
     /// The item the arrow keys are on.
     at: u64 = 0
 }
@@ -106,6 +111,18 @@ fn is_under(path: str, top: str) -> bool {
     path.len() == top.len() || path.byte(top.len()) == '/' || path.byte(top.len()) == '\\'
 }
 
+/// `path` after `old` was renamed to `to`.
+fn after_rename(path: str, old: str, to: str) -> str { if is_under(path, old) { "${to}${path[old.len()..]}" } else { path.clone() } }
+
+/// `is_under` for paths that people typed, on systems that ignore capitals.
+fn is_under_any_case(path: str, top: str) -> bool {
+    if is_under(path, top) { return true }
+    if std.os.target() is .Linux || path.len() < top.len() { return false }
+    // The separator also makes sure that the cut is not inside a character.
+    if path.len() > top.len() && path.byte(top.len()) != '/' && path.byte(top.len()) != '\\' { return false }
+    path[..top.len()].lower() == top.lower()
+}
+
 /// The folder part of a path in the tree.
 fn folder_of(path: str) -> str {
     let end = path.len() - file_name(path).len()
@@ -145,22 +162,21 @@ fn App.select_path(mut s: App, path: str) {
 }
 
 fn App.tree_act(mut s: App, act: TreeAct) {
-    if s.tree.menu is .Some(_) { s.close_menu() }
-    if act == .OpenFolder { s.finish_composing(); s.requests.push(.OpenFolder); return }
+    let path = s.tree.root.clone()
+    let folder = true
+    if s.tree.menu is .Some(m) { path = m.path.clone(); folder = m.folder; s.close_menu() } else if s.tree.row_of(s.tree.selected) is .Some(i) { path = s.tree.rows[i].path.clone(); folder = s.tree.rows[i].folder }
+    let row = path != s.tree.root
+    if act == .OpenFolder { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenFolder); return }
     if s.tree.root.len() == 0u64 { return }
     s.finish_composing()
     s.end_edit(false)
     s.refocus = true
-    let row = s.tree.row_of(s.tree.selected)
-    let path = s.tree.root.clone()
-    let folder = true
-    if row is .Some(i) { path = s.tree.rows[i].path.clone(); folder = s.tree.rows[i].folder }
     match act {
         .NewFile => s.start_edit(.File, if folder { path } else { folder_of(path) }, "")
         .NewFolder => s.start_edit(.Folder, if folder { path } else { folder_of(path) }, "")
-        .Rename => { if row is .Some(_) { s.start_edit(.Rename, folder_of(path), path) } }
+        .Rename => { if row { s.start_edit(.Rename, folder_of(path), path) } }
         .Delete => {
-            if row is .Some(_) {
+            if row {
                 s.deleting = path.clone()
                 s.closing = .None
                 s.question = .Some(.Delete { folder })
@@ -177,7 +193,8 @@ fn App.tree_act(mut s: App, act: TreeAct) {
 }
 
 fn App.start_edit(mut s: App, what: Naming, folder: str, old: str) {
-    let e = Edit { what, folder: folder.clone(), old: old.clone() }
+    s.tree.edits += 1u64
+    let e = Edit { id: s.tree.edits, what, folder: folder.clone(), old: old.clone() }
     if what == .Rename {
         let name = file_name(old)
         e.field.set(name)
@@ -197,10 +214,14 @@ fn App.start_edit(mut s: App, what: Naming, folder: str, old: str) {
 /// elsewhere it closes at once.
 fn App.end_edit(mut s: App, enter: bool) {
     let .Some(e) = s.tree.edit else { return }
+    // Enter was pressed, and its name is about to be used.
+    if s.tree.sent == e.id { if !enter { s.drop_edit() }; return }
+    let id = e.id
     let name: str = e.field.value.trim().clone()
-    let same = e.what == .Rename && name == file_name(e.old)
+    let same = e.what == .Rename && (name == file_name(e.old) || e.field.value == file_name(e.old))
     let use_it = name.len() > 0u64 && !same
-    if use_it { s.requests.push(.Name { what: e.what, folder: e.folder.clone(), old: e.old.clone(), name, enter }) }
+    if use_it { s.requests.push(.Name { id, what: e.what, folder: e.folder.clone(), old: e.old.clone(), name, enter }) }
+    if enter && use_it { s.tree.sent = id }
     if !enter || !use_it { s.drop_edit() }
 }
 
@@ -214,31 +235,37 @@ fn App.drop_edit(mut s: App) {
 
 fn App.change_name(mut s: App, change: ui.FieldChange) {
     if s.tree.edit is .None { return }
-    let e = std.mem.take(mut s.tree.edit).unwrap_or(Edit { what: .File, folder: "", old: "" })
+    s.focus = .Tree
+    let e = std.mem.take(mut s.tree.edit).unwrap_or(Edit { id: 0u64, what: .File, folder: "", old: "" })
     let _ = e.field.apply_change(change)
     if e.failed { e.failed = false; s.status = "" }
     s.tree.edit = .Some(move e)
 }
 
 fn App.open_menu(mut s: App, x: f32, y: f32) {
+    if s.tree.root.len() == 0u64 { return }
+    // Taken now, because ending a name moves the rows.
+    let i = s.tree.first + (std.f32.max(y, 0.0) / TREE_ROW_H).to_u64()
+    s.tree.selected = if i < s.tree.rows.len() { s.tree.rows[i].path.clone() } else { "" }
     s.finish_composing()
     s.end_edit(false)
     s.focus = .Tree
     s.refocus = true
     s.tree.pressed = ""
-    let i = s.tree.first + (std.f32.max(y, 0.0) / TREE_ROW_H).to_u64()
-    if s.tree.root.len() == 0u64 { return }
-    if i < s.tree.rows.len() { s.tree.select(i, s.tree_rows()) } else { s.tree.selected = "" }
+    s.select_path(s.tree.selected.clone())
     s.show_menu(x, TREE_TOP + y)
 }
 
 /// Shows the menu for what is selected, as near to a point in the window as fits.
 fn App.show_menu(mut s: App, x: f32, y: f32) {
-    let acts: Vec<TreeAct> = if s.tree.row_of(s.tree.selected) is .Some(_) { [.NewFile, .NewFolder, .Reveal, .CopyPath, .CopyRelative, .Rename, .Delete] } else { [.NewFile, .NewFolder, .Reveal, .CopyPath, .OpenFolder] }
+    let path = s.tree.root.clone()
+    let folder = true
+    if s.tree.row_of(s.tree.selected) is .Some(i) { path = s.tree.rows[i].path.clone(); folder = s.tree.rows[i].folder }
+    let acts: Vec<TreeAct> = if path != s.tree.root { [.NewFile, .NewFolder, .Reveal, .CopyPath, .CopyRelative, .Rename, .Delete] } else { [.NewFile, .NewFolder, .Reveal, .CopyPath, .OpenFolder] }
     let h = acts.len().to_f32() * MENU_ROW_H + 2.0 * MENU_PAD
     let left = std.f32.max(std.f32.min(x, s.width - MENU_W), 0.0)
     let top = std.f32.max(std.f32.min(y, s.height - h), 0.0)
-    s.tree.menu = .Some(TreeMenu { x: left, y: top, acts })
+    s.tree.menu = .Some(TreeMenu { x: left, y: top, acts, path, folder })
     s.refocus = true
 }
 
@@ -264,7 +291,7 @@ fn App.menu_key(mut s: App, key: ui.KeyIn) {
         .Enter | .Space => { let act = m.acts[at]; s.tree_act(act); return }
         _ => { s.close_menu(); return }
     }
-    s.tree.menu = .Some(TreeMenu { x: m.x, y: m.y, acts: m.acts.clone(), at })
+    s.tree.menu = .Some(TreeMenu { x: m.x, y: m.y, acts: m.acts.clone(), path: m.path.clone(), folder: m.folder, at })
 }
 
 /// Whether two paths lead to one file whose name differs only in capitals, which some systems do not tell apart.
@@ -277,14 +304,16 @@ fn same_but_case(a: str, b: str) -> bool needs { std.sys.Fs } {
 }
 
 /// Carries out a name that was typed in the tree.
-fn App.use_name(mut s: App, what: Naming, folder: str, old: str, name: str, enter: bool) needs { std.sys.Fs } {
-    // Enter was pressed twice.
-    if enter && s.tree.edit is .None { return }
+fn App.use_name(mut s: App, id: u64, what: Naming, folder: str, old: str, name: str, enter: bool) needs { std.sys.Fs } {
+    // The field can be gone, or be another one, by now.
+    let here = enter && s.tree.edit is .Some(e) && e.id == id
+    if here { s.tree.sent = 0u64 }
     let path = join_path(folder, name)
     let problem = name_problem(name, std.os.target() is .Windows)
     if problem.len() == 0u64 {
         try {
             if std.sys.Fs.exists(path)? && !(what == .Rename && same_but_case(old, path)) { problem = "there is already something with that name" } else {
+                s.keep_deleted(path)
                 match what {
                     .File => std.sys.Fs.close(std.sys.Fs.open(path, .CreateNew)?)?
                     .Folder => std.sys.Fs.create_dir_mode(path, 511u32)?
@@ -295,8 +324,8 @@ fn App.use_name(mut s: App, what: Naming, folder: str, old: str, name: str, ente
     }
     if problem.len() > 0u64 {
         s.status = if what == .Rename { "Could not rename ${file_name(old)} to ${name}: ${problem}" } else { "Could not create ${name}: ${problem}" }
-        if enter {
-            let e = std.mem.take(mut s.tree.edit).unwrap_or(Edit { what, folder: folder.clone(), old: old.clone() })
+        if here {
+            let e = std.mem.take(mut s.tree.edit).unwrap_or(Edit { id, what, folder: folder.clone(), old: old.clone() })
             e.failed = true
             s.tree.edit = .Some(move e)
             s.refocus = true
@@ -304,13 +333,20 @@ fn App.use_name(mut s: App, what: Naming, folder: str, old: str, name: str, ente
         return
     }
     s.status = ""
-    if enter { s.drop_edit() }
+    if here { s.drop_edit() }
     if what != .Rename {
         s.tree.change_entry(folder, "", .Some(Entry { name: name.clone(), folder: what == .Folder }))
-        s.select_path(path)
+        if here { s.select_path(path) }
     }
     // Someone who went on elsewhere gets no other file in front of them.
-    if what == .File && enter { s.open_from_tree(path, true) }
+    if what == .File && here { s.open_from_tree(path, true) }
+}
+
+/// A tab whose file was deleted holds the only copy of its text. A new file under that name must not replace it.
+fn App.keep_deleted(mut s: App, path: str) needs { std.sys.Fs } {
+    for i in 0u64..s.docs.len() {
+        if s.docs[i].gone && (std.sys.Fs.resolve(s.docs[i].path) ?? s.docs[i].path.clone()) == path { s.docs[i].buffer.mark_unsaved() }
+    }
 }
 
 fn is_link(path: str) -> bool needs { std.sys.Fs } { try { let _ = std.sys.Fs.read_link(path)?; true } catch { std.sys.IoError { .. } => false } }
@@ -321,9 +357,9 @@ fn App.documents_under(s: App, top: str) -> Vec<(u64, str)> needs { std.sys.Fs }
     let real_top = if is_link(top) { top.clone() } else { std.sys.Fs.resolve(top) ?? top.clone() }
     for d in s.docs {
         if d.path.len() == 0u64 { continue }
-        if is_under(d.path, top) { out.push((d.id, d.path[top.len()..].clone())); continue }
+        if is_under_any_case(d.path, top) { out.push((d.id, d.path[top.len()..].clone())); continue }
         let real = std.sys.Fs.resolve(d.path) ?? d.path.clone()
-        if is_under(real, real_top) { out.push((d.id, real[real_top.len()..].clone())) }
+        if is_under_any_case(real, real_top) { out.push((d.id, real[real_top.len()..].clone())) }
     }
     out
 }
@@ -340,10 +376,21 @@ fn App.rename_path(mut s: App, old: str, to: str) needs { std.sys.Fs } fails { s
     }
     let folder = if s.tree.row_of(old) is .Some(i) { s.tree.rows[i].folder } else { false }
     s.tree.move_places(old, to)
-    if is_under(s.tree.selected, old) { s.tree.selected = "${to}${s.tree.selected[old.len()..]}" }
+    s.tree.selected = after_rename(s.tree.selected, old, to)
+    s.deleting = after_rename(s.deleting, old, to)
+    if s.tree.menu is .Some(m) { s.tree.menu = .Some(TreeMenu { x: m.x, y: m.y, acts: m.acts.clone(), path: after_rename(m.path, old, to), folder: m.folder, at: m.at }) }
+    if std.mem.take(mut s.tree.edit) is .Some(e) {
+        e.folder = after_rename(e.folder, old, to)
+        // The field for this name goes away by itself.
+        if e.old != old { e.old = after_rename(e.old, old, to) }
+        s.tree.edit = .Some(move e)
+    }
     s.tree.change_entry(folder_of(old), file_name(old), .Some(Entry { name: file_name(to), folder }))
     s.select_path(s.tree.selected.clone())
 }
+
+/// Gives the keyboard back to the tree when a field went away with its row.
+fn App.after_drop(mut s: App) { if std.mem.replace(mut s.tree.dropped, false) && s.focus == .Tree { s.refocus = true } }
 
 fn trash_name() -> str { if std.os.target() is .Windows { "Recycle Bin" } else { "Trash" } }
 
@@ -355,7 +402,7 @@ fn App.delete_path(mut s: App, path: str) needs { std.sys.Fs, ide_dialogs.Dialog
     try { ide_dialogs.Dialogs.trash(path)? } catch {
         ide_dialogs.DialogError.Unsupported => { s.status = "Deleting files is not supported on this system yet"; return }
         ide_dialogs.DialogError.NoTrash => { s.status = "${name} was not deleted: it cannot go to the ${trash_name()}"; return }
-        ide_dialogs.DialogError.Failed => { s.status = "Could not delete ${name}. A program may be using it."; return }
+        ide_dialogs.DialogError.Failed => { s.status = "${name} was not deleted. A program may be using it."; return }
     }
     s.status = ""
     let at = s.tree.row_of(path)
@@ -365,7 +412,7 @@ fn App.delete_path(mut s: App, path: str) needs { std.sys.Fs, ide_dialogs.Dialog
     s.tree.clamp(s.tree_rows())
     for (id, _) in open {
         let i = s.index_of(id) ?? continue
-        if s.docs[i].buffer.is_modified() { s.docs[i].gone = true } else { s.remove_document(id) }
+        if s.docs[i].holds_unsaved() { s.docs[i].gone = true } else { s.remove_document(id) }
     }
 }
 
