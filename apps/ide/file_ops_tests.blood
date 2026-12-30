@@ -1,0 +1,418 @@
+namespace ide
+
+/// A project with its tree read, and the row of `path` selected with the keyboard in the tree.
+fn at_row(path: str) -> Bench needs { std.sys.Fs } {
+    project()
+    let b = opened(["/w"])
+    b.read_tree()
+    b.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true })
+    b.s.select_path(path)
+    assert b.s.tree.selected == path
+    b.frame()
+    b
+}
+
+/// Answers any message the way the app loop moves the keyboard.
+fn to_focus(mut s: App, move _msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, .FocusPane { pane: s.focus }, mut cmds)
+    move cmds
+}
+
+/// Moves the keyboard where the app asks for it, as the app loop does, and checks that it is there.
+fn Bench.refocus(mut b: Bench) {
+    b.frame()
+    if std.mem.replace(mut b.s.refocus, false) {
+        if b.s.question is .Some(_) { b.w.input_with(mut b.s, .Focus { id: b.s.focus_id() }, no_terminal, on) } else if b.s.tree.menu is .Some(_) {
+            // The menu keeps the shortcut away, so a press beside it stands in.
+            b.w.input_with(mut b.s, .Move { x: 790.0, y: 300.0 }, no_terminal, to_focus)
+            b.w.input_with(mut b.s, .Down { x: 790.0, y: 300.0 }, no_terminal, to_focus)
+            b.w.input_with(mut b.s, .Up { x: 790.0, y: 300.0 }, no_terminal, to_focus)
+        } else { b.w.input_with(mut b.s, .Key { key: .Char { ch: 'b' }, mods: CTRL }, no_terminal, to_focus) }
+    }
+    b.frame()
+    assert b.w.focused() == b.s.focus_id()
+}
+
+fn Bench.tap(mut b: Bench, key: ui.KeyIn) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    b.key(key, ui.Mods {})
+    b.act()
+}
+
+/// Does what was asked for, as the app loop does.
+fn Bench.act(mut b: Bench) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    for q in move std.mem.take(mut b.s.requests) { serve_file(mut b.s, q) }
+    b.s.finish_saved_close()
+    b.s.settle()
+    b.read_tree()
+    b.refocus()
+}
+
+fn Bench.write_name(mut b: Bench, text: str) {
+    for i in 0u64..text.len() { b.w.input_with(mut b.s, .Commit { text: text[i..i + 1u64].clone() }, no_terminal, on); b.frame() }
+}
+
+fn Bench.name(b: Bench) -> str { if b.s.tree.edit is .Some(e) { e.field.value.clone() } else { "-" } }
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+test "names that Windows would refuse or change are caught" {
+    for name in ["a.txt", ".gitignore", "é", "console", "com10", "a b", "nul-1"] { assert name_problem(name, true) == "" }
+    for name in ["..", "a/b", "a\\b", "a:b", "what?", "x.", "NUL", "con.txt", "Com1.log", "a\tb"] { assert name_problem(name, true) != "" }
+    assert name_problem("a:b", false) == "" && name_problem("a/b", false) != "" && name_problem("con", false) == ""
+    assert stem_end("a.tar.gz") == 5u64 && stem_end(".gitignore") == 10u64 && stem_end("Makefile") == 8u64
+    assert folder_of("/w/a") == "/w" && folder_of("/a") == "/" && folder_of("C:\\a") == "C:\\" && folder_of("C:\\w\\a") == "C:\\w"
+    assert is_under("/w/a", "/w") && is_under("/w", "/w") && !is_under("/wide", "/w")
+    assert is_under_typed("d:\\Proj\\a", "D:\\proj", false) && is_under_typed("/É", "/é", false) && !is_under_typed("/Wide", "/w", false) && !is_under_typed("/W/a", "/w", true)
+}
+
+test "a new file is named in the tree and opens" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.s.tree_act(.NewFile)
+        b.read_tree()
+        b.refocus()
+        // Its folder opens, and the field stands above what is in it.
+        assert names(b.s) == "Docs src - -deep -main.blood File1.txt file2.txt file10.txt "
+        b.write_name("new file.txt")
+        assert b.name() == "new file.txt" && b.text() == ""
+        b.tap(.Enter)
+        assert there("/w/src/new file.txt") && b.s.tree.edit is .None
+        assert names(b.s) == "Docs src -deep -main.blood -new file.txt File1.txt file2.txt file10.txt "
+        assert b.s.tree.selected == "/w/src/new file.txt" && b.s.docs[b.s.active].path == "/w/src/new file.txt" && b.s.focus == .Editor
+    }
+}
+
+test "a taken or impossible name keeps the field, and Escape gives up" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/file2.txt")
+        b.s.tree_act(.NewFolder)
+        b.refocus()
+        b.write_name("src")
+        b.tap(.Enter)
+        assert b.s.status.contains("already") && b.name() == "src"
+        // The next key goes on with the name and takes the message away.
+        b.write_name("2")
+        assert b.name() == "src2" && b.s.status == ""
+        b.tap(.Escape)
+        assert b.name() == "-" && !there("/w/src2") && b.s.focus == .Tree
+        b.tap(.Down)
+        assert b.s.tree.selected == "/w/file10.txt"
+        b.s.tree_act(.NewFolder)
+        b.refocus()
+        b.write_name("src2")
+        b.tap(.Enter)
+        assert there("/w/src2") && names(b.s).starts_with("Docs src src2 ") && b.s.focus == .Tree
+        // An empty name creates nothing.
+        b.s.tree_act(.NewFile)
+        b.refocus()
+        b.tap(.Enter)
+        assert b.name() == "-" && b.s.status == ""
+    }
+}
+
+test "renaming keeps open files, their text and their folder" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.tap(.Right)
+        b.s.open_from_tree("/w/src/main.blood", true)
+        b.s.type_text("unsaved ")
+        b.s.focus = .Tree
+        b.s.refocus = true
+        b.refocus()
+        b.tap(.F { n: 2u8 })
+        assert b.name() == "src"
+        b.write_name("lib")
+        b.tap(.Enter)
+        assert b.name() == "-" && there("/w/lib/main.blood") && !there("/w/src")
+        assert names(b.s) == "Docs lib -deep -main.blood File1.txt file2.txt file10.txt " && b.s.tree.selected == "/w/lib"
+        assert b.s.docs.len() == 1u64 && b.s.docs[0].path == "/w/lib/main.blood" && b.text() == "unsaved text of src/main.blood"
+        b.s.next_check = 0u64
+        let _ = b.s.check_disk()
+        assert !b.s.docs[0].gone && b.s.docs[0].conflict is .None
+        assert b.s.save(0u64, .Plain) && std.sys.Fs.read_text("/w/lib/main.blood")? == "unsaved text of src/main.blood"
+        // Only the part before the extension is selected.
+        b.s.select_path("/w/file2.txt")
+        b.tap(.F { n: 2u8 })
+        assert b.name() == "file2.txt"
+        b.write_name("x")
+        assert b.name() == "x.txt"
+        b.tap(.Escape)
+        // Another file is never replaced.
+        b.tap(.F { n: 2u8 })
+        b.key(.Char { ch: 'a' }, CTRL)
+        b.write_name("File1.txt")
+        b.tap(.Enter)
+        assert b.s.status.contains("already") && std.sys.Fs.read_text("/w/File1.txt")? == "text of File1.txt"
+    }
+}
+
+test "a click elsewhere uses the name, without another file in front" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.s.open_from_tree("/w/File1.txt", true)
+        b.s.focus = .Tree
+        b.s.tree_act(.NewFile)
+        b.read_tree()
+        b.refocus()
+        b.write_name("n")
+        b.click_editor()
+        assert b.s.tree.edit is .None
+        b.serve_all()
+        b.s.type_text("!")
+        assert there("/w/src/n") && b.s.focus == .Editor && b.text().contains("!") && b.s.docs[b.s.active].path == "/w/File1.txt"
+    }
+}
+
+test "Delete asks first, and keeps unsaved text" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.tap(.Right)
+        b.s.open_from_tree("/w/src/deep/x", true)
+        b.s.type_text("unsaved ")
+        b.s.open_from_tree("/w/src/main.blood", true)
+        b.s.open_from_tree("/w/File1.txt", true)
+        b.s.focus = .Tree
+        b.s.refocus = true
+        b.refocus()
+        b.tap(.Delete)
+        assert b.s.question == .Some(.Delete { folder: true })
+        b.tap(.Escape)
+        assert b.s.question is .None && ide_dialogs.DialogScript.handled().len() == 0u64 && b.s.focus == .Tree
+        b.tap(.Delete)
+        b.tap(.Enter)
+        assert ide_dialogs.DialogScript.handled() == ["/w/src"]
+        assert names(b.s) == "Docs File1.txt file2.txt file10.txt " && b.s.tree.selected == "/w/File1.txt"
+        assert b.s.docs.len() == 2u64 && b.s.docs[0].gone && b.s.docs[0].buffer.text() == "unsaved text of src/deep/x" && b.text() == "text of File1.txt"
+    }
+}
+
+test "what the trash cannot take stays" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/File1.txt")
+        ide_dialogs.DialogScript.trash_fails(.Some(.NoTrash))
+        b.tap(.Delete)
+        b.tap(.Enter)
+        assert b.s.status.contains("was not deleted") && names(b.s) == "Docs src File1.txt file2.txt file10.txt "
+    }
+}
+
+test "the right button opens a menu for the row under it" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.s.open_menu(100.0, 3.5 * TREE_ROW_H)
+        b.refocus()
+        assert b.s.tree.selected == "/w/file2.txt" && b.s.tree.menu is .Some(_)
+        b.key(.Up, ui.Mods {})
+        b.key(.Up, ui.Mods {})
+        b.key(.Up, ui.Mods {})
+        b.key(.Enter, ui.Mods {})
+        assert b.s.tree.menu is .None && b.s.requests.len() == 1u64
+        assert b.s.requests[0] is .Copy { text } && text == "file2.txt"
+        b.s.requests.clear()
+        b.refocus()
+        // The menu key opens it too, and a click on an item uses that.
+        b.key(.F { n: 10u8 }, SHIFT)
+        b.refocus()
+        let .Some(m) = b.s.tree.menu else { assert false; return }
+        let (mx, my) = (m.x + 30.0, m.y + MENU_PAD + 2.5 * MENU_ROW_H)
+        b.w.input_with(mut b.s, .Move { x: mx, y: my }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x: mx, y: my }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x: mx, y: my }, no_terminal, on)
+        b.serve_all()
+        assert b.s.tree.menu is .None && ide_dialogs.DialogScript.handled() == ["/w/file2.txt"]
+    }
+}
+
+test "a menu opened while a name is typed is for the row under it" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/Docs")
+        b.s.tree_act(.NewFile)
+        b.act()
+        b.write_name("n")
+        // Docs, the field, src, File1.txt
+        assert b.s.tree.rows[3u64].path == "/w/File1.txt"
+        b.s.open_menu(50.0, 3.5 * TREE_ROW_H)
+        b.act()
+        assert there("/w/Docs/n") && b.s.tree.selected == "/w/File1.txt"
+        std.sys.Fs.remove("/w/File1.txt") ?? ()
+        b.look_again()
+        b.s.tree_act(.Delete)
+        assert b.s.deleting == "/w/File1.txt" && b.s.question is .Some(_)
+    }
+}
+
+test "a menu follows a rename" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.tap(.F { n: 2u8 })
+        b.write_name("lib")
+        b.s.open_menu(50.0, 1.5 * TREE_ROW_H)
+        b.act()
+        b.s.tree_act(.NewFile)
+        b.act()
+        b.write_name("n")
+        b.tap(.Enter)
+        assert there("/w/lib/n") && !there("/w/src")
+        // Renaming a folder while a new name in it begins keeps the new field.
+        b.s.focus = .Tree
+        b.s.select_path("/w/lib")
+        b.s.refocus = true
+        b.refocus()
+        b.tap(.F { n: 2u8 })
+        b.write_name("src")
+        b.s.tree_act(.NewFile)
+        b.act()
+        assert b.name() == "" && b.s.tree.edit is .Some(e) && e.folder == "/w/src"
+    }
+}
+
+test "the terminal and other buttons use a name that is being typed" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.s.tree_act(.NewFile)
+        b.act()
+        b.write_name("one")
+        b.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL })
+        assert b.s.tree.edit is .None && b.s.focus == .Terminal
+        b.act()
+        assert there("/w/src/one") && b.s.focus == .Terminal
+        b.s.focus = .Tree
+        b.s.select_path("/w/src")
+        b.s.tree_act(.NewFolder)
+        b.act()
+        b.write_name("two")
+        b.w.input_with(mut b.s, .Key { key: .Char { ch: 'b' }, mods: CTRL }, no_terminal, |mut s, move _m, move cmds| { update(mut s, .CollapseTree, mut cmds); move cmds })
+        b.act()
+        assert there("/w/src/two") && b.s.tree.edit is .None
+    }
+}
+
+test "the keyboard returns to the tree when the field goes away" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/Docs")
+        std.sys.Fs.remove_tree("/w/Docs")?
+        b.s.tree_act(.NewFile)
+        b.frame()
+        b.act()
+        assert b.s.tree.edit is .None && b.s.status.contains("Could not read")
+        b.tap(.Down)
+        assert b.s.tree.selected == "/w/src"
+    }
+}
+
+test "two names in a row are both used" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.s.tree_act(.NewFolder)
+        b.act()
+        b.write_name("one")
+        b.key(.Enter, ui.Mods {})
+        b.key(.Enter, ui.Mods {})
+        b.s.tree_act(.NewFolder)
+        b.act()
+        assert there("/w/src/one") && b.s.status == "" && b.name() == ""
+        b.write_name("two")
+        b.tap(.Enter)
+        assert there("/w/src/two") && b.name() == "-"
+    }
+}
+
+test "text whose file is gone is never lost" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.s.open_from_tree("/w/src/main.blood", true)
+        std.sys.Fs.remove("/w/src/main.blood") ?? ()
+        b.wait()
+        assert b.s.docs[0].gone
+        b.s.delete_path("/w/src")
+        assert b.s.docs[0].gone && b.text() == "text of src/main.blood"
+        std.sys.Fs.make_dir_all("/w/src") ?? ()
+        // A new file with its name asks, as when another program had written it.
+        b.s.use_name(0u64, .File, "/w/src", "", "main.blood", false)
+        b.wait()
+        assert b.text() == "text of src/main.blood" && b.s.docs[0].conflict is .Some(_)
+    }
+}
+
+test "F2 and Enter change nothing, and a double click beside a field opens nothing" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        put("/w/ lead", "")
+        let b = opened(["/w"])
+        b.read_tree()
+        b.s.focus = .Tree
+        b.s.select_path("/w/ lead")
+        assert b.s.tree.selected == "/w/ lead"
+        b.s.tree_act(.Rename)
+        b.act()
+        b.tap(.Enter)
+        assert there("/w/ lead") && b.name() == "-"
+        b.s.select_path("/w/src")
+        b.s.tree_act(.NewFile)
+        b.act()
+        b.tree_click(6u64, 2u64)
+        assert b.name() == "-" && b.s.docs[0].path == ""
+    }
+}
+
+test "with nothing selected, new names go to the open folder" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        project()
+        let b = opened(["/w"])
+        b.read_tree()
+        b.s.tree_act(.NewFile)
+        b.act()
+        b.write_name("one")
+        b.s.tree_act(.NewFolder)
+        b.act()
+        assert there("/w/one") && b.s.status == "" && b.name() == ""
+        b.write_name("two")
+        b.tap(.Enter)
+        assert there("/w/two")
+        // Another folder is opened while a name is typed: the name belongs to the first.
+        b.s.tree_act(.NewFile)
+        b.act()
+        b.write_name("three")
+        ide_dialogs.DialogScript.answer(["/w/Docs"])
+        b.w.input_with(mut b.s, .Key { key: .Char { ch: 'b' }, mods: CTRL }, no_terminal, |mut s, move _m, move cmds| { update(mut s, .OpenFolder, mut cmds); move cmds })
+        b.act()
+        assert there("/w/two/three") && b.s.tree.root == "/w/Docs"
+    }
+}
+
+test "a file that disappears before its folder is deleted keeps its text" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.s.open_from_tree("/w/src/main.blood", true)
+        b.s.focus = .Tree
+        b.s.refocus = true
+        b.refocus()
+        b.tap(.Delete)
+        std.sys.Fs.remove("/w/src/main.blood") ?? ()
+        b.tap(.Enter)
+        assert !there("/w/src") && b.s.docs[0].gone && b.text() == "text of src/main.blood"
+        // Another folder takes its place, with a file of the same name.
+        std.sys.Fs.make_dir_all("/w/lib") ?? ()
+        put("/w/lib/main.blood", "other")
+        b.s.use_name(0u64, .Rename, "/w", "/w/lib", "src", false)
+        b.wait()
+        assert b.text() == "text of src/main.blood" && b.s.docs[0].conflict is .Some(_)
+    }
+}
+
+test "a click in the terminal uses the name" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.s.terminal_open = true
+        b.s.tree_act(.NewFile)
+        b.act()
+        b.write_name("n")
+        let (x, y) = (b.s.sidebar_width() + 50.0, b.s.height - STATUS_H - 50.0)
+        b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+        assert b.s.tree.edit is .None && b.s.focus == .Terminal
+        b.serve_all()
+        assert there("/w/src/n")
+    }
+}

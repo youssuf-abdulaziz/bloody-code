@@ -42,7 +42,7 @@ fn Bench.click(mut b: Bench, col: f64, row: f64, hold: bool) {
 
 fn Bench.at_cell(b: Bench, col: f64, row: f64) -> (f32, f32) {
     let m = b.s.metrics
-    let x = b.s.gutter() + m.text_left + col * m.char_width + 1.0
+    let x = b.s.sidebar_width().to_f64() + b.s.gutter() + m.text_left + col * m.char_width + 1.0
     (x.to_f32(), TAB_BAR_H + ((row + 0.5) * m.line_height).to_f32())
 }
 

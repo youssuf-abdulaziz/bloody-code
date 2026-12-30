@@ -36,6 +36,15 @@ enum Msg {
     TreeWheel { dy: f32, precise: bool }
     CollapseTree
     RefreshTree
+    TreeAct { act: TreeAct }
+    /// The right button went down in the tree.
+    TreeMenu { x: f32, y: f32 }
+    /// The key for the menu.
+    OpenMenu
+    MenuKey { key: ui.KeyIn }
+    CloseMenu
+    EditName { change: ui.FieldChange }
+    EndEdit { keep: bool }
     FocusPane { pane: Pane }
     /// The keyboard has moved there, for example with Tab.
     TookFocus { pane: Pane }
@@ -53,6 +62,10 @@ enum Request {
     OpenFolder
     /// `keep` opens it for good and moves the keyboard to it. Otherwise it is a preview.
     OpenFromTree { path: str, keep: bool }
+    /// Creates or renames what was named in the tree. `enter` as in `App.end_edit`.
+    Name { id: u64, what: Naming, folder: str, old: str, name: str, enter: bool }
+    Trash { path: str }
+    Reveal { path: str }
     Recover { restore: bool }
     Resolve { id: u64, revert: bool }
     /// `closing` marks a save that belongs to closing, which stops when that is called off.
@@ -75,6 +88,8 @@ struct App {
     terminal_open: bool = false
     sidebar_open: bool = false
     tree: Tree = Tree {}
+    /// The path that `Question.Delete` asks about.
+    deleting: str = ""
     terminal_name: str = ""
     /// The terminal is asking whether to paste several lines. Its card blocks input to what it covers.
     terminal_asks: bool = false
@@ -122,6 +137,9 @@ const TAB_BAR_H: f32 = 34.0
 const STATUS_H: f32 = 24.0
 const BANNER_H: f32 = 34.0
 const SIDEBAR_W: f32 = 280.0
+const TREE_BUTTONS_H: f32 = 26.0
+/// Top of the first row of the tree.
+const TREE_TOP: f32 = TAB_BAR_H + TREE_BUTTONS_H
 const TREE_ROW_H: f32 = 22.0
 const PANEL_HEAD_H: f32 = 30.0
 const PANEL_H: f32 = 260.0
@@ -131,6 +149,8 @@ const TREE_KEY: str = "tree"
 const TERMINAL_KEY: str = "terminal"
 const ANSWER_KEY: str = "answer"
 const DIALOG_KEY: str = "dialog"
+const MENU_KEY: str = "menu"
+const NAME_KEY: str = "name"
 
 /// The column beside the side bar.
 fn main_id() -> ui.Id { ui.key("window").child("root").child("middle").child("main") }
@@ -154,7 +174,9 @@ fn App.new(move docs: Vec<Document>) -> App {
 /// The node that takes the keyboard: the focused pane, or the question in front of it.
 fn App.focus_id(s: App) -> ui.Id {
     if s.question is .Some(q) { return default_button_id(q) }
+    if s.tree.menu is .Some(_) { return ui.key("window").child(MENU_KEY).child("panel") }
     let id = pane_id(s.focus)
+    if s.focus == .Tree && s.tree.edit is .Some(_) { return id.child("edit").child(NAME_KEY) }
     if s.focus == .Terminal && s.terminal_asks { id.child(ANSWER_KEY) } else { id }
 }
 
@@ -180,11 +202,11 @@ fn App.sidebar_width(s: App) -> f32 { if s.sidebar_open { std.f32.min(SIDEBAR_W,
 fn App.main_width(s: App) -> f32 { s.width - s.sidebar_width() }
 
 /// Rows of the tree that fit.
-fn App.tree_rows(s: App) -> u64 { (std.f32.max(s.height - TAB_BAR_H - STATUS_H, 0.0) / TREE_ROW_H).to_u64() }
+fn App.tree_rows(s: App) -> u64 { (std.f32.max(s.height - TREE_TOP - STATUS_H, 0.0) / TREE_ROW_H).to_u64() }
 
 fn App.set_sidebar(mut s: App, open: bool) {
     s.sidebar_open = open
-    if !open && s.focus == .Tree { s.focus = .Editor }
+    if !open { s.end_edit(false); if s.focus == .Tree { s.focus = .Editor } }
     s.relayout()
     s.tree.clamp(s.tree_rows())
 }
@@ -383,6 +405,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 
 /// Leaves the active document ready to draw.
 fn App.settle(mut s: App) {
+    s.after_drop()
     let i = s.active
     // An edit makes a preview an ordinary tab.
     if s.docs[i].preview && s.docs[i].buffer.is_modified() { s.docs[i].preview = false }
@@ -407,7 +430,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -419,10 +442,15 @@ fn editor_input(mut s: App, msg: Msg) {
     match msg {
         .NewFile => { s.finish_composing(); s.add_document(Document.new("", "")); s.refocus = true }
         .OpenFile => { s.finish_composing(); s.requests.push(.Open) }
-        .OpenFolder => { s.finish_composing(); s.requests.push(.OpenFolder) }
+        .OpenFolder => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenFolder) }
         .TreeKey { key } => s.tree_key(key)
         .TreeWheel { dy, precise } => s.tree_wheel(dy, precise)
-        .CollapseTree => { s.tree.collapse(); s.tree.clamp(s.tree_rows()); s.refocus = true }
+        .CollapseTree => { s.end_edit(false); s.tree.collapse(); s.tree.clamp(s.tree_rows()); s.refocus = true }
+        .TreeAct { act } => s.tree_act(act)
+        .TreeMenu { x, y } => s.open_menu(x, y)
+        .OpenMenu => s.menu_at_selection()
+        .MenuKey { key } => s.menu_key(key)
+        .EndEdit { keep } => { s.focus = .Tree; if keep { s.end_edit(true) } else { s.status = ""; s.drop_edit() } }
         .TreeDown { y, clicks } => { s.finish_composing(); s.tree_down(y, clicks) }
         .Save { rename } => {
             s.finish_composing()
@@ -471,7 +499,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .EditorWheel { dx, dy, precise } => scroll_editor(mut s, dx, dy, precise)
         .TerminalEvent { event } => {
-            if event.kind is .Focus { s.focus = .Terminal }
+            if event.kind is .Focus { s.focus = .Terminal; s.end_edit(false) }
             if wants_paste(event) {
                 s.requests.push(.Paste { pane: .Terminal })
                 return
@@ -480,6 +508,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if terminal_input(event, s.cells, s.terminal_size(), lines) is .Some(input) { s.requests.push(.ToTerminal { input }) }
         }
         .ToggleTerminal => {
+            s.end_edit(false)
             let end = s.visible_end()
             s.terminal_open = !s.terminal_open
             s.relayout_around_caret(end)
@@ -489,7 +518,12 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleSidebar => { s.set_sidebar(!s.sidebar_open); cmds.focus(s.focus_id()) }
         .ShowTree => { s.set_sidebar(true); s.focus = .Tree; cmds.focus(s.focus_id()) }
         .RefreshTree => { s.tree.look_again(true); cmds.focus(s.focus_id()) }
-        .TookFocus { pane } => { s.focus = pane }
+        .TookFocus { pane } => {
+            s.focus = pane
+            if pane != .Tree { s.end_edit(false) }
+        }
+        .EditName { change } => s.change_name(change)
+        .CloseMenu => { s.close_menu(); s.refocus = false; cmds.focus(s.focus_id()) }
         .FocusPane { pane } => {
             s.focus = pane
             cmds.focus(s.focus_id())

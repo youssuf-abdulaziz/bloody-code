@@ -15,3 +15,13 @@ int64_t ide_dialog_save(const uint8_t *dir, uint64_t dir_len, const uint8_t *nam
     (void)dir; (void)dir_len; (void)name; (void)name_len; (void)out; (void)out_cap;
     return -1;
 }
+
+int64_t ide_dialog_trash(const uint8_t *path, uint64_t path_len) {
+    (void)path; (void)path_len;
+    return -1;
+}
+
+int64_t ide_dialog_reveal(const uint8_t *path, uint64_t path_len) {
+    (void)path; (void)path_len;
+    return -1;
+}

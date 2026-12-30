@@ -178,9 +178,11 @@ enum Question {
     Unsaved
     /// Whether to replace the version another program wrote.
     Replace { id: u64 }
+    /// Whether to delete `App.deleting`.
+    Delete { folder: bool }
 }
 
-/// Save is also "Replace".
+/// Save is also "Replace" and "Delete".
 @derive(Copy, Eq, Show)
 enum Answer { Save, Discard, Cancel }
 
@@ -240,6 +242,11 @@ fn App.answer(mut s: App, a: Answer) {
         if a == .Save { s.requests.push(.Save { id, how: .Replace, closing: false }) }
         return
     }
+    if s.question is .Some(.Delete { .. }) {
+        s.question = .None
+        if a == .Save { s.requests.push(.Trash { path: s.deleting.clone() }) }
+        return
+    }
     match a {
         .Cancel => { s.closing = .None; s.question = .None }
         .Discard => s.finish_closing(true)
@@ -264,6 +271,9 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
         }
         .Recover { restore } => s.recover(restore)
         .Resolve { id, revert } => s.resolve_conflict(id, revert)
+        .Name { id, what, folder, old, name, enter } => s.use_name(id, what, folder, old, name, enter)
+        .Trash { path } => s.delete_path(path)
+        .Reveal { path } => s.reveal(path)
         _ => {}
     }
 }

@@ -15,5 +15,7 @@ test "a system without dialogs says so" {
         assert (try Dialogs.open_files("")) is .Err(.Unsupported)
         assert (try Dialogs.open_folder("")) is .Err(.Unsupported)
         assert (try Dialogs.save_file("/", "a.txt")) is .Err(.Unsupported)
+        assert (try Dialogs.trash("/a.txt")) is .Err(.Unsupported)
+        assert (try Dialogs.reveal("/a.txt")) is .Err(.Unsupported)
     }
 }

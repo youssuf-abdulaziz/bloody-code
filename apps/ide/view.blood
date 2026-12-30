@@ -56,8 +56,14 @@ fn draw_tabs(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
 
 fn tree_reply(s: App, e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
-        .Key { key, .. } => if tree_takes(key, e.mods) { .Send(.TreeKey { key }) } else { .Pass }
-        .Down { button, clicks } => if button is .Left { .Send(.TreeDown { y: e.y, clicks }) } else { .Take }
+        .Key { key, .. } => {
+            // Keys the field with a name does not want must not move the tree.
+            if s.tree.edit is .Some(_) { return .Pass }
+            if tree_act_of(key, e.mods) is .Some(act) { return .Send(.TreeAct { act }) }
+            if is_menu_key(key, e.mods) { return .Send(.OpenMenu) }
+            if tree_takes(key, e.mods) { .Send(.TreeKey { key }) } else { .Pass }
+        }
+        .Down { button, clicks } => if button is .Left { .Send(.TreeDown { y: e.y, clicks }) } else if button is .Right { .Send(.TreeMenu { x: e.x, y: e.y }) } else { .Take }
         .Focus => .Send(.TookFocus { pane: .Tree })
         .Wheel { dy, precise, .. } => .Send(.TreeWheel { dy, precise })
         _ => .Pass
@@ -74,6 +80,13 @@ fn draw_sidebar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             v.text_box("title", if open { s.tree.name() } else { "EXPLORER" }, .Fill, .Hug, title)
             if open {
                 v.button_styled("open", "Open", button, .OpenFolder)
+            }
+        }
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+        v.row("buttons", ui.Box { w: .Fill, h: .Fixed { pt: TREE_BUTTONS_H }, align: .Center, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            if open {
+                v.button_styled("file", "New File", button, .TreeAct { act: .NewFile })
+                v.button_styled("folder", "New Folder", button, .TreeAct { act: .NewFolder })
                 v.button_styled("refresh", "Refresh", button, .RefreshTree)
                 v.button_styled("collapse", "Collapse", button, .CollapseTree)
             }
@@ -96,6 +109,7 @@ fn draw_sidebar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
 
 fn draw_tree_row(s: App, i: u64, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let r = s.tree.rows[i]
+    if r.edited { draw_name_field(s, r, t, mut v); return }
     let on = r.path == s.tree.selected
     let row = v.style(ui.Style { bg: .Some(if on { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(color(if on { t.active } else { t.hover })), clip_children: true })
     let mark = v.style(ui.Style { bg: .Some(if on && s.focus == .Tree { color(t.accent_fg) } else { ui.Color.clear() }) })
@@ -106,6 +120,46 @@ fn draw_tree_row(s: App, i: u64, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         v.text_box("arrow", if !r.folder { "" } else if r.open { "▾" } else { "▸" }, .Fixed { pt: 16.0 }, .Hug, text)
         v.text("name", r.name, text)
     }
+}
+
+fn edit_name(move change: ui.FieldChange) -> Msg { .EditName { change: move change } }
+
+/// The row where a new name is typed.
+fn draw_name_field(s: App, r: TreeRow, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let .Some(e) = s.tree.edit else { return }
+    let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
+    let look = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(if e.failed { t.error } else { t.border_strong })), radius: 2.0, pad: ui.Insets.xy(3.0, 1.0) })
+    v.row("edit", ui.Box { w: .Fill, h: .Fixed { pt: TREE_ROW_H }, align: .Center, pad: ui.Insets { left: 6.0 + 12.0 * r.depth.to_f32(), top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+        v.text_box("arrow", if r.folder { "▸" } else { "" }, .Fixed { pt: 13.0 }, .Hug, text)
+        v.text_field(NAME_KEY, "Name", e.field, ui.FieldSpec { h: .Fixed { pt: 20.0 }, style: look }, edit_name)
+        v.on_key(.Enter, ui.Mods {}, .EndEdit { keep: true })
+        v.on_key(.Tab, ui.Mods {}, .EndEdit { keep: true })
+        v.on_key(.Escape, ui.Mods {}, .EndEdit { keep: false })
+    }
+}
+
+/// The menu of the tree, in front of everything.
+fn draw_menu(m: TreeMenu, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let behind = v.style(ui.Style { overlay: true, blocks_input: true })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.all(MENU_PAD), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
+    let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
+    let hint = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_muted)), pad: ui.Insets.xy(0.0, 2.0) })
+    v.col(MENU_KEY, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.x, top: m.y, right: 0.0, bottom: 0.0 }, style: behind }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: MENU_W }, h: .Hug, style: panel }) { mut v =>
+            for i in 0u64..m.acts.len() {
+                let row = v.style(ui.Style { bg: .Some(if i == m.at { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(color(t.active)), radius: 3.0 })
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: MENU_ROW_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
+                    v.on_click(.TreeAct { act: m.acts[i] })
+                    v.text_box("label", m.acts[i].label(), .Fill, .Hug, text)
+                    v.text("key", m.acts[i].shortcut(), hint)
+                }
+            }
+        }
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+            match e.kind { .Key { key, .. } => .Send(.MenuKey { key }), .Down { .. } => .Take, _ => .Pass }
+        })
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { if e.kind is .Down { .. } { .Send(.CloseMenu) } else { .Pass } })
 }
 
 fn draw_status(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
@@ -169,7 +223,28 @@ const DIALOG_ROWS: u64 = 6
 
 /// The button Enter presses. Replacing another program's version has to be chosen.
 fn default_button_id(q: Question) -> ui.Id {
-    ui.key("window").child(DIALOG_KEY).child("panel").child("buttons").child(if q is .Unsaved { "save" } else { "cancel" })
+    ui.key("window").child(DIALOG_KEY).child("panel").child("buttons").child(if q is .Replace { .. } { "cancel" } else { "save" })
+}
+
+/// Asks whether to delete something in the tree.
+fn draw_delete(s: App, folder: bool, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let look = dialog_look(t, mut v)
+    v.text("title", "Delete the ${if folder { "folder" } else { "file" }} ${file_name(s.deleting)}?", look.title)
+    v.text("warning", "${if folder { "The folder and everything in it go" } else { "The file goes" }} to the ${trash_name()}, where you can restore it.", look.text)
+    v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+        answer_button(mut v, "cancel", "Cancel", t.text_primary, t.active, t.border_strong, .Cancel)
+        answer_button(mut v, "save", "Delete", t.text_on_accent, t.accent_bg, t.accent_bg, .Save)
+    }
+}
+
+@derive(Copy)
+struct DialogLook { title: ui.StyleId, text: ui.StyleId }
+
+fn dialog_look(t: ide_theme.Theme, mut v: ui.View<Msg>) -> DialogLook {
+    DialogLook {
+        title: v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(color(t.text_primary)) })
+        text: v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0) })
+    }
 }
 
 /// Asks a question in front of everything else.
@@ -186,6 +261,7 @@ fn draw_question(s: App, q: Question, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         v.col("panel", ui.Box { w: .Fixed { pt: std.f32.min(DIALOG_W, std.f32.max(s.width - 32.0, 0.0)) }, h: .Hug, gap: 16.0, style: panel }) { mut v =>
             v.describe_dialog()
             v.key(.Escape, ui.Mods {}, .Answer { answer: .Cancel })
+            if q is .Delete { folder } { draw_delete(s, folder, t, mut v); return }
             v.text("title", if replace { "Replace the version on disk?" } else if many { "Save changes to the following ${ids.len()} files?" } else { "Save changes to the following file?" }, title)
             v.scroll("files", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min<u64>(ids.len(), DIALOG_ROWS).to_f32() * DIALOG_ROW_H } }) { mut v =>
                 for i in 0u64..ids.len() {
@@ -278,6 +354,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
             }
             draw_status(s, t, mut v)
         }
+        if s.tree.menu is .Some(m) { draw_menu(m, t, mut v) }
         if s.question is .Some(q) { draw_question(s, q, t, mut v) }
     }
 }
