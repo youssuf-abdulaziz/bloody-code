@@ -1,0 +1,206 @@
+namespace ide_terminal
+
+/// Most output bytes one `pump` parses, so a flood such as `yes` cannot stall a frame.
+const PUMP_BUDGET: u64 = 262_144u64
+
+/// How long a shell may outlive its closed terminal before `pump` kills it.
+const EXIT_GRACE_NS: u64 = 2_000_000_000u64
+
+/// How long `pump` keeps reading after the shell exits. Its last output can arrive after the exit is
+/// visible, and ConPTY or a background child can hold the terminal open so end-of-file never comes.
+const DRAIN_GRACE_NS: u64 = 250_000_000u64
+
+@derive(Copy, Eq, Show)
+pub enum Status {
+    Running
+    Exited { code: u32 }
+    Signaled { signal: u32 }
+    /// The process is gone but the OS reported no status.
+    Lost
+}
+
+priv fn Status.of(s: pty.ExitStatus) -> Status {
+    match s {
+        .Exited(code) => .Exited { code }
+        .Signaled(signal) => .Signaled { signal }
+        .Unknown => .Lost
+    }
+}
+
+/// One integrated terminal: the shell process and the screen it draws on.
+///
+/// Holds a linear process handle, so the compiler requires every `Session` to reach `close`; that is
+/// what keeps app shutdown from orphaning shells. After the shell exits the screen stays readable.
+pub struct Session {
+    pub pane: ui.terminal.PaneState
+    pub status: Status
+    pub profile: Profile
+    // One process, or none after it ends. A `Vec` because its element can be edited in place.
+    priv process: Vec<ui.terminal.LocalSession>
+    priv eof_at_ns: Option<u64>
+    priv exit_at_ns: Option<u64>
+    priv scratch: std.bytes.Bytes
+}
+
+/// Starts the first candidate that exists, in `cwd`. Only a missing program moves on to the next
+/// candidate; any other failure is reported at once. The caller checks that `cwd` exists.
+pub fn Session.start(
+    candidates: [Profile],
+    cwd: str,
+    size: vt.GridSize,
+    theme: ide_theme.Theme,
+) -> Session needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    for i in 0..candidates.len() {
+        let c = candidates[i]
+        let started: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
+            ui.terminal.LocalSession.spawn_with_env(c.program, c.args.view_of(), cwd, size, [("TERM_PROGRAM", "BloodyCode")])?
+        }
+        match move started {
+            .Ok(process) => {
+                let pane = ui.terminal.PaneState.new(size.rows, size.cols, theme_kind(theme))
+                pane.set_custom_theme(terminal_theme(theme), theme_kind(theme))
+                return Session {
+                    pane: move pane,
+                    status: .Running,
+                    profile: c.clone(),
+                    process: [move process],
+                    eof_at_ns: .None,
+                    exit_at_ns: .None,
+                    scratch: std.bytes.Bytes.new(),
+                }
+            }
+            .Err(e) => {
+                let missing = e.kind is .NotFound
+                if !missing || i + 1u64 == candidates.len() { fail e }
+            }
+        }
+    }
+    fail std.sys.io(.NotFound, "shell")
+}
+
+pub fn Session.is_running(s: Session) -> bool { s.status == .Running }
+
+pub fn Session.set_theme(mut s: Session, theme: ide_theme.Theme) {
+    s.pane.set_custom_theme(terminal_theme(theme), theme_kind(theme))
+}
+
+/// Sends raw bytes to the shell. Ignored once it has exited; fails `WouldBlock` when the shell has
+/// stopped reading and 4 MiB is already queued.
+pub fn Session.write(mut s: Session, bytes: [u8]) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    for p in mut s.process { send_or_drop(mut p, bytes)? }
+}
+
+/// Feeds one key, mouse, paste, focus or resize event to the terminal. Requests the workbench has to
+/// serve, such as clipboard access and links, are appended to `out`.
+pub fn Session.input(
+    mut s: Session,
+    input: ui.terminal.PaneInput,
+    now_ns: u64,
+    mut out: Vec<ui.terminal.PaneAction>,
+) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let actions: Vec<ui.terminal.PaneAction> = []
+    s.pane.handle_input(input, now_ns, mut actions)
+    s.perform(move actions, mut out)?
+}
+
+/// Moves pending bytes both ways without blocking, advances timers, and notices the shell exiting.
+/// Call once per frame or wake-up. Returns true while more output is already waiting.
+pub fn Session.pump(
+    mut s: Session,
+    now_ns: u64,
+    mut out: Vec<ui.terminal.PaneAction>,
+) -> bool needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let actions: Vec<ui.terminal.PaneAction> = []
+    let taken: u64 = 0
+    let eof = false
+    let more = false
+    s.scratch.clear()
+    for p in mut s.process {
+        send_or_drop(mut p, [])?
+        loop {
+            if taken >= PUMP_BUDGET { more = true; break }
+            match p.poll_read(mut s.scratch)? {
+                .Ready(n) => { taken += n }
+                .Pending => break
+                .Eof => { eof = true; break }
+            }
+        }
+    }
+    if taken > 0u64 { s.pane.feed_deferred(s.scratch.view_of(), now_ns, mut actions) }
+    s.pane.tick(now_ns, mut actions)
+    s.pane.flush_snapshot()
+    s.perform(move actions, mut out)?
+    if !more { s.reap(eof, now_ns) }
+    more
+}
+
+/// Kills the shell and everything it started. The screen stays; does nothing after exit.
+pub fn Session.kill(mut s: Session, now_ns: u64) needs { pty.PtySys, std.os.Libc } {
+    let ending = std.mem.take(mut s.process)
+    for p in move ending {
+        let status = p.kill_and_close()
+        s.finish(status, now_ns)
+    }
+}
+
+/// Ends the session, killing the shell and everything it started if it is still running.
+pub fn Session.close(move s: Session) -> Status needs { pty.PtySys, std.os.Libc } {
+    let Session { process, status, .. } = move s
+    let last = status
+    for p in move process { last = Status.of(p.kill_and_close()) }
+    last
+}
+
+priv fn Session.perform(
+    mut s: Session,
+    move actions: Vec<ui.terminal.PaneAction>,
+    mut out: Vec<ui.terminal.PaneAction>,
+) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    for action in move actions {
+        match move action {
+            .SendBytes(bytes) => s.write(bytes.view_of())?
+            .ResizePty { size, pixels } => {
+                for p in s.process { p.resize(size, pixels)? }
+            }
+            other => out.push(move other)
+        }
+    }
+}
+
+priv fn Session.reap(mut s: Session, eof: bool, now_ns: u64) needs { pty.PtySys, std.os.Libc } {
+    let exited = false
+    for p in mut s.process { exited = p.try_wait() is .Some(_) }
+    if eof && s.eof_at_ns is .None { s.eof_at_ns = .Some(now_ns) }
+    if exited && s.exit_at_ns is .None { s.exit_at_ns = .Some(now_ns) }
+    let hung = past(s.eof_at_ns, EXIT_GRACE_NS, now_ns)
+    let drained = eof || past(s.exit_at_ns, DRAIN_GRACE_NS, now_ns)
+    if hung || (exited && drained) { s.kill(now_ns) }
+}
+
+priv fn past(since: Option<u64>, grace: u64, now_ns: u64) -> bool {
+    match since { .Some(at) => now_ns >= at + grace, .None => false }
+}
+
+/// Queues and flushes `bytes`. A shell that died with input still queued reports a broken pipe: the
+/// input is dropped, because its remaining output still has to be read and its exit noticed.
+priv fn send_or_drop(mut p: ui.terminal.LocalSession, bytes: [u8]) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    try {
+        let _ = p.send(bytes)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if kind is .WouldBlock { fail std.sys.IoError { kind, path } }
+            p.clear_tx()
+        }
+    }
+}
+
+priv fn Session.finish(mut s: Session, status: pty.ExitStatus, now_ns: u64) {
+    s.status = Status.of(status)
+    let note = match s.status {
+        .Exited { code } => "[process exited with code ${code}]"
+        .Signaled { signal } => "[process ended by signal ${signal}]"
+        _ => "[process ended]"
+    }
+    let ignored: Vec<ui.terminal.PaneAction> = []
+    s.pane.feed("\r\n${note}\r\n", now_ns, mut ignored)
+}

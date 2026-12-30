@@ -1,0 +1,138 @@
+namespace ide_terminal
+
+const TICK_NS: u64 = 10_000_000u64
+
+fn sh(script: str) -> Profile {
+    Profile { name: "sh", program: "/bin/sh", args: ["-c", script.clone()] }
+}
+
+fn screen(s: Session) -> str {
+    let out = ""
+    for row in 0u64..24u64 {
+        out.push(s.pane.term.row_text(row))
+        out.push("\n")
+    }
+    out
+}
+
+/// Pumps on a simulated clock until `want` is on screen or the shell ends; true if it showed up.
+fn pump_until(mut s: Session, mut now: u64, want: str) -> bool
+    needs { pty.PtySys, std.os.Libc, std.sys.SleepSys } fails { std.sys.IoError }
+{
+    let out: Vec<ui.terminal.PaneAction> = []
+    for _ in 0u64..500u64 {
+        now += TICK_NS
+        let more = s.pump(now, mut out)?
+        if screen(s).contains(want) { return true }
+        if !s.is_running() { return false }
+        if !more { let _ = std.sys.SleepSys.usleep(10_000i32) }
+    }
+    false
+}
+
+test "a shell echoes input, and its screen and exit code outlive it" {
+    if std.os.target() is .Windows { return () }
+    provide { pty.PtySys, std.os.Libc, std.sys.SleepSys } {
+        let script = r#"echo "READY $TERM_PROGRAM"; IFS= read -r line; echo "GOT:$line"; exit 7"#
+        let s = Session.start([sh(script)], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
+        errdefer { let _ = Session.close(move s) }
+        let now = 0u64
+        let ready = pump_until(mut s, mut now, "READY BloodyCode")?
+        s.write(b"ping\n")?
+        let ended = pump_until(mut s, mut now, "exited with code 7")?
+        let text = screen(s)
+        let status = Session.close(move s)
+        assert ready
+        assert ended
+        assert text.contains("GOT:ping")
+        assert status == .Exited { code: 7 }
+    }
+}
+
+test "a missing shell falls through to the next one, and none at all is an error" {
+    if std.os.target() is .Windows { return () }
+    provide { pty.PtySys, std.os.Libc, std.sys.SleepSys } {
+        let missing = Profile { name: "gone", program: "/nonexistent/shell", args: [] }
+        let s = Session.start([missing.clone(), sh("exit 0")], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
+        let name = s.profile.name.clone()
+        let _ = Session.close(move s)
+        assert name == "sh"
+        let kind: Option<std.sys.IoKind> = try {
+            let s = Session.start([missing], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
+            let _ = Session.close(move s)
+            .None
+        } catch {
+            e => .Some(e.kind)
+        }
+        assert kind is .Some(.NotFound)
+    }
+}
+
+test "resizing the pane resizes the shell's terminal" {
+    if std.os.target() is .Windows { return () }
+    provide { pty.PtySys, std.os.Libc, std.sys.SleepSys } {
+        let script = r#"echo READY; read -r _; stty size; read -r _"#
+        let s = Session.start([sh(script)], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
+        errdefer { let _ = Session.close(move s) }
+        let now = 0u64
+        let _ = pump_until(mut s, mut now, "READY")?
+        let out: Vec<ui.terminal.PaneAction> = []
+        s.input(.Resize { width_pt: 500.0, height_pt: 600.0 }, now, mut out)?
+        // The pane settles a resize for 50 ms before applying it.
+        for _ in 0u64..10u64 {
+            now += TICK_NS
+            let _ = s.pump(now, mut out)?
+        }
+        let (rows, cols) = (s.pane.term.rows(), s.pane.term.cols())
+        s.write(b"\n")?
+        let seen = pump_until(mut s, mut now, "${rows} ${cols}")?
+        let _ = Session.close(move s)
+        assert (rows, cols) != (24, 80)
+        assert seen
+    }
+}
+
+/// Starts a shell with a background child, closes it, and returns the child's pid.
+fn close_with_child() -> (str, Status)
+    needs { pty.PtySys, std.os.Libc, std.sys.SleepSys } fails { std.sys.IoError, NotFound }
+{
+    let s = Session.start([sh(r#"sleep 300 & echo "PID=$!="; wait"#)], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
+    errdefer { let _ = Session.close(move s) }
+    let now = 0u64
+    let _ = pump_until(mut s, mut now, "PID=")?
+    let pid = std.text.split(screen(s), "=").get(1)?
+    (pid, Session.close(move s))
+}
+
+test "closing a terminal also kills what it started" {
+    if std.os.target() is .Windows { return () }
+    provide { pty.PtySys, std.os.Libc, std.sys.SleepSys } {
+        let (pid, status) = close_with_child()?
+        // Killed children can stay behind as zombies when nothing reaps them, so read the state.
+        let probe = "for i in 1 2 3 4 5 6 7 8 9 10; do case $$(ps -o stat= -p ${pid}) in ''|Z*) echo DEAD; exit;; esac; sleep 0.1; done; echo ALIVE"
+        let s = Session.start([sh(probe)], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
+        errdefer { let _ = Session.close(move s) }
+        let now = 0u64
+        let dead = pump_until(mut s, mut now, "DEAD")?
+        let _ = Session.close(move s)
+        assert dead
+        assert status == .Signaled { signal: 9 }
+    }
+}
+
+test "the Windows default shell starts, answers and exits" {
+    if !(std.os.target() is .Windows) { return () }
+    provide { pty.PtySys, std.os.Libc, std.sys.SleepSys } {
+        let cmd = Profile { name: "Command Prompt", program: "cmd.exe", args: [] }
+        let s = Session.start([cmd], "", vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
+        errdefer { let _ = Session.close(move s) }
+        let now = 0u64
+        s.write(b"echo A%TERM_PROGRAM%Z\r")?
+        let answered = pump_until(mut s, mut now, "ABloodyCodeZ")?
+        s.write(b"exit 7\r")?
+        let ended = pump_until(mut s, mut now, "exited with code 7")?
+        let _ = Session.close(move s)
+        assert answered
+        assert ended
+    }
+}
