@@ -193,7 +193,7 @@ fn measure_kills(root: str) -> bool needs { std.sys.Process, std.sys.Stdio, std.
 /// Digits, because after a letter the app works on suggestions and looks more often at what is due.
 fn endless_key(i: u64) -> u8 { '0' + (i % 10u64).to_u8() }
 
-/// Every other app gets its keys just as fast as an idle app looks around, so that no turn is without one.
+/// Every other app gets its keys about as fast as an idle app looks around.
 fn endless_interval(folder: str) -> u64 { if folder.ends_with("1") || folder.ends_with("3") || folder.ends_with("5") || folder.ends_with("7") || folder.ends_with("9") { 97u64 * MS } else { KEY_INTERVAL_NS } }
 
 /// Removes what was made for measuring, and says when some of it stays.

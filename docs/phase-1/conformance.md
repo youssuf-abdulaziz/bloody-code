@@ -67,7 +67,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Cold start 1.5 s, warm start 0.8 s | Partly | 237 ms at most, warm. A first start after switching the computer on is open |
 | Folder with 10,000 files: 1 s | Partly | 25 ms |
 | Memory: 250 MB, 500 MB with terminal and server | Partly | 207 MB, 331 MB |
-| At most 2 s of typing lost, 20 of 20 | Partly | 942 ms at most, 20 of 20 |
+| At most 2 s of typing lost, 20 of 20 | Partly | 1,263 ms at most, 20 of 20, on Linux |
 | No wait over 50 ms | Partly | 26 ms at most |
 
 ### Tests ([plan](../mvp.md#quality-bar-and-test-plan))
@@ -79,7 +79,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Views without a window | Met | |
 | Whole script against the packaged app | Partly | Parts are tried by hand on Windows for each change |
 | By hand: two weeks of use, 100 tabs, full disk, no permission | Open | |
-| All budgets on every change | Partly | `--measure-budgets` and `--measure-typing` measure them all with one command each, but nobody runs them for every change by itself |
+| All budgets on every change | Partly | `--measure-budgets` and `--measure-typing` measure all but the cold start and the memory with a terminal, with one command each, but nobody runs them for every change by itself |
 
 ## 2. The roadmap
 
@@ -90,7 +90,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Live measurements on Windows | Partly | Typing passes. A real input method, clipboard and resizing at several scalings are open |
 | Acceptance script on a clean machine | Open | See above |
 | Budgets pass on every change | Partly | See above |
-| No known loss of data, 20 of 20 kills | Met | [20 of 20](measurements.md) |
+| No known loss of data, 20 of 20 kills | Met | [20 of 20](measurements.md), nothing older than 1.3 s was lost |
 | 10 people use it for two weeks | Open | Needs Youssef |
 | A new contributor can build, test and package with the README alone | Missing | The README describes Phase 0 |
 | Release `0.1.0` | Missing | |
@@ -124,5 +124,5 @@ What to do about the rows that differ:
 
 - **Packages, and conditions for commands,** matter as soon as people can change shortcuts, which is Phase 2, and extensions, which is Phase 4. Moving code out of `apps/ide` should be the first work of Phase 2.
 - **The list of lines** can stay until a budget fails. The change would be inside `ide_text`.
-- **Files on the window's thread:** the longest wait is 26 ms with 10 MB, so they can stay there in Phase 1. A slow disk or a network drive can still hold the window up; Phase 2 moves them to a thread.
+- **Files on the window's thread:** the longest wait is 26 ms with 10 MB, so they can stay there in Phase 1. A larger file (20 MB open without a question), a slow disk or a network drive can still hold the window up; Phase 2 moves them to a thread.
 - **Looking once a second** can stay for one folder. Large projects in Phase 2 need the system's own messages.

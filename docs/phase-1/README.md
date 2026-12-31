@@ -42,7 +42,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 In the order in which it is planned. Every single gap is in [conformance.md](conformance.md).
 
 1. **Small gaps in the app:** a test for renaming only capitals.
-2. **Measurements on a slower computer** like the one the MVP names. On the fast laptop [all budgets are measured](measurements.md).
+2. **Measurements on a slower computer** like the one the MVP names. On the fast laptop [all budgets but the cold start are measured](measurements.md).
 3. **Pictures to compare with** (golden frames) for the main views.
 4. **Log files,** with times for each step and a line for settings that are not known, and notifications.
 5. **Window size and position.** Blood's window library does not tell where the window is or whether it is maximized. The size alone may be possible; the rest needs a change in Blood or our own Windows code.

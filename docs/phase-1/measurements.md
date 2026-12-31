@@ -1,6 +1,6 @@
 # Phase 1: measurements
 
-How fast the app is, against the [budgets of the MVP](../mvp.md#performance-budgets). How to run them yourself is in the [README of the app](../../apps/ide/README.md#measuring).
+How fast the app is, against the [budgets of the MVP](../mvp.md#performance-budgets). Two are not measured: the first start after the computer was switched on, and files over 10 MB. How to run them yourself is in the [README of the app](../../apps/ide/README.md#measuring).
 
 **Computer:** a Windows 11 laptop with an Intel Core Ultra 9 275HX (24 cores), 31 GB of memory, on mains power, at a scale of 125 %. The app most likely drew on the Intel graphics. This laptop is much faster than the one the MVP names (4 cores, from 2022), so passing here does not prove passing there.
 
@@ -14,7 +14,7 @@ How fast the app is, against the [budgets of the MVP](../mvp.md#performance-budg
 |---|---|---|
 | Start with nothing open, 20 times | 168 ms p90, 198 ms at most | 800 ms |
 | Start with 10 tabs, 20 times | 228 ms p90, 237 ms at most | 1,500 ms |
-| Typing lost when the app is killed, 20 times | 942 ms at most, nothing else lost | 2,000 ms |
+| Typing lost when the app is killed, 20 times | 1,263 ms at most, nothing else lost (on Linux; the keys come faster and slower since the last run on Windows) | 2,000 ms |
 | Folder with 10,000 files, all in one folder | 25 ms | 1,000 ms |
 | Unfold a folder with 100 files | 12 ms | 50 ms |
 | Quick open among 50,000 files | 10 ms p95 | 100 ms |
