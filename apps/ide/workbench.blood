@@ -20,6 +20,8 @@ enum Msg {
     EditorHover { x: f32, y: f32 }
     /// It left the text.
     EditorLeave
+    /// It went to the line numbers, or away from them.
+    EditorGutter { on: bool }
     /// `Ctrl+click`.
     EditorJump { x: f32, y: f32 }
     GoToDefinition
@@ -280,6 +282,8 @@ struct App {
     terminal_mouse: bool = false
     /// The left button went down in the editor and is still held.
     dragging: bool = false
+    /// The mouse is over the line numbers.
+    over_gutter: bool = false
     /// The press was on the selected text.
     carry: Option<Carry> = .None
     /// The keyboard must move to `focus_id` after the next frame.
@@ -377,6 +381,9 @@ fn pane_id(pane: Pane) -> ui.Id {
     }
 }
 
+/// The field for the name of a file in the tree.
+fn name_field_id() -> ui.Id { pane_id(.Tree).child("edit").child(NAME_KEY) }
+
 /// The document behind the welcome screen.
 fn blank_document() -> Document {
     let d = Document.new("", "")
@@ -402,7 +409,7 @@ fn App.focus_id(s: App) -> ui.Id {
     if s.tree.menu is .Some(_) { return ui.key("window").child(MENU_KEY).child("panel") }
     if s.focus == .Find && s.find.in_with { return find_field_id(true) }
     let id = pane_id(s.focus)
-    if s.focus == .Tree && s.tree.edit is .Some(_) { return id.child("edit").child(NAME_KEY) }
+    if s.focus == .Tree && s.tree.edit is .Some(_) { return name_field_id() }
     if s.focus == .Terminal && s.terminal_asks { id.child(ANSWER_KEY) } else { id }
 }
 
@@ -695,6 +702,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg is .EditorBlur { s.blink.keys = false } else if msg is .TookFocus { pane: .Editor } || msg is .EditorKey { .. } || msg is .EditorText { .. } { s.blink.keys = true }
     // The mouse only passes over an edge, which ends nothing.
     if msg is .Edge { edge, act } { if act is .Over { .. } { s.edge_act(edge, act); return } }
+    if msg is .EditorGutter { on } { s.over_gutter = on; return }
     if msg is .Rail { over } { s.rail_over = over; s.hint = true; return }
     // The next button can hear of the mouse before the last one hears that it left.
     if msg is .Tip { tip, over } { if over { s.tip = .Some(tip); s.hint = true } else if s.tip == .Some(tip) { s.tip = .None }; return }
