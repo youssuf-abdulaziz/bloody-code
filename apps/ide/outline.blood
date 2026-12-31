@@ -97,12 +97,13 @@ fn Symbols.follow(mut l: Symbols, edits: ide_text.TouchedLines, lines: u64) {
     }
 }
 
-const WORDS: Vec<str> = ["fn", "test", "const", "struct", "enum", "trait", "service", "op", "type", "refined"]
+const MODIFIERS: Vec<str> = ["pub", "priv", "linear", "extern"]
+const WORDS: Vec<str> = ["fn", "test", "const", "struct", "enum", "trait", "service", "op", "type", "refined", "layer", "impl"]
 
 /// The word for what a symbol is. Blood's own is in front of the detail, and other servers only send a number.
 fn symbol_word(m: ide_lsp.Symbol) -> str {
     for word in m.detail.split(" ") {
-        if word == "pub" || word == "priv" { continue }
+        if MODIFIERS.contains(word) { continue }
         if WORDS.contains(word) { return word.clone() }
         break
     }
@@ -139,38 +140,59 @@ fn signature(text: str) -> str {
     out
 }
 
+/// The first byte after an attribute such as `@derive(Eq)` and the spaces behind it.
+fn after_attribute(text: str, from: u64) -> u64 {
+    let at = until(text, from, " (")
+    if at < text.len() && text.byte(at) == '(' {
+        let open = 0u64
+        while at < text.len() {
+            if text.byte(at) == '(' { open += 1u64 }
+            if text.byte(at) == ')' { open -= 1u64 }
+            at += 1u64
+            if open == 0u64 { break }
+        }
+    }
+    while at < text.len() && text.byte(at) == ' ' { at += 1u64 }
+    at
+}
+
 /// What a line of Blood at the left edge declares.
 fn declaration(text: str, line: u64) -> Option<Symbol> {
     let at = 0u64
     let word = ""
     loop {
+        while at < text.len() && text.byte(at) == '@' { at = after_attribute(text, at) }
         let end = until(text, at, " ")
         if end >= text.len() { return .None }
         word = text[at..end].clone()
         at = end + 1u64
-        if word != "pub" && word != "priv" { break }
+        if !MODIFIERS.contains(word) { break }
     }
     if !WORDS.contains(word) { return .None }
     if word == "test" {
         if at >= text.len() || text.byte(at) != '"' { return .None }
-        let end = until(text, at + 1u64, "\"")
+        let end = at + 1u64
+        while end < text.len() && text.byte(end) != '"' { end += if text.byte(end) == '\\' { 2u64 } else { 1u64 } }
+        end = std.num.min<u64>(end, text.len())
         return .Some(Symbol { name: text[at + 1u64..end].clone(), word, tail: "", depth: 0, top: line, at: pos(line, at + 1u64) })
     }
-    let end = until(text, at, " (<:{=,")
+    let end = until(text, at, if word == "impl" { "{" } else { " (<:{=," })
+    while end > at && text.byte(end - 1u64) == ' ' { end -= 1u64 }
     if end == at { return .None }
     let tail = if word == "fn" { signature(text[end..until(text, end, "{")]) } else if word == "const" { text[end..until(text, end, "=")].trim_end().clone() } else { "" }
     .Some(Symbol { name: text[at..end].clone(), word, tail, depth: 0, top: line, at: pos(line, at) })
 }
 
 /// Finds declarations in the text itself. The server only knows them from the last time that nothing in the
-/// project had a mistake.
+/// project had a mistake. What is inside of something is indented, and left out.
 fn read_declarations(d: Document) -> Vec<Symbol> {
     let out: Vec<Symbol> = []
+    let top = 0u64
     for line in 0u64..d.buffer.line_count() {
         let text = d.buffer.line(line)
-        // What is inside of something is indented.
-        if text.len() == 0u64 || text.byte(0u64) < 'a' || text.byte(0u64) > 'z' { continue }
-        if declaration(text, line) is .Some(m) { out.push(m) }
+        if declaration(text, line) is .Some(m) { m.top = top; out.push(m) }
+        // Comments and attributes above it belong to it.
+        if !(text.starts_with("///") || text.starts_with("@")) { top = line + 1u64 }
     }
     out
 }
@@ -241,11 +263,12 @@ fn App.choose_symbol(mut s: App, to: i64) {
     s.clamp_outline()
 }
 
+/// What the symbol in a row is, and its name.
 fn App.outline_name(s: App, row: u64) -> str {
     if row >= s.outline.rows.len() { return "" }
     let i = s.outline.rows[row]
     let list = s.docs[s.active].symbols.list
-    if i < list.len() { list[i].name.clone() } else { "" }
+    if i < list.len() { "${list[i].word} ${list[i].name}" } else { "" }
 }
 
 /// Keeps the list at its end when more of it fits.
@@ -262,7 +285,7 @@ fn App.fill_outline(mut s: App) {
     let words = pick_words(key.text.lower())
     let row = s.symbol_here()
     let list = s.docs[s.active].symbols.list
-    let here = if row < list.len() { list[row].name.clone() } else { "" }
+    let here = if row < list.len() { "${list[row].word} ${list[row].name}" } else { "" }
     let first = s.outline.made_for.doc != key.doc || s.outline.made_for.text != key.text || s.outline.made_for.id == 0u64
     let follow = words.len() == 0u64 && s.focus != .Outline && s.outline.here != .Some(here.clone())
     if s.outline.made_for != key {
@@ -280,9 +303,11 @@ fn App.fill_outline(mut s: App) {
             s.choose_symbol(if words.len() == 0u64 { row.to_i64() } else { 0i64 })
         } else {
             // A new answer about the same file leaves the list and the choice where they were.
-            let at = std.num.min<u64>(s.outline.at, if s.outline.rows.len() > 0u64 { s.outline.rows.len() - 1u64 } else { 0u64 })
-            for r in 0u64..s.outline.rows.len() { if s.outline_name(r) == s.outline.chosen { at = r; break } }
-            if s.focus == .Outline { s.choose_symbol(at.to_i64()) } else { s.outline.at = at; s.clamp_outline() }
+            let old = s.outline.at
+            let seen = old >= s.outline.first && old < s.outline.first + s.outline_rows()
+            let at = std.num.min<u64>(old, if s.outline.rows.len() > 0u64 { s.outline.rows.len() - 1u64 } else { 0u64 })
+            for r in 0u64..s.outline.rows.len() { if s.outline_name(r) == s.outline.chosen { at = r; if r >= old { break } } }
+            if s.focus == .Outline && seen { s.choose_symbol(at.to_i64()) } else { s.outline.at = at; s.clamp_outline() }
         }
     }
     if follow { s.choose_symbol(row.to_i64()) }

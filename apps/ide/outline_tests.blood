@@ -76,6 +76,35 @@ test "declarations are read from the text" {
     assert out == "2:7 fn A.b(x: u64 = 1) -> str|5:6 const MAX: u64|7:12 struct S|8:6 test it {works}|10:5 enum E|13:5 type T|"
 }
 
+test "attributes and escapes do not hide a declaration" {
+    let text = "/// Doc.\n@derive(Eq, Json(a: 1)) @x pub linear struct S {}\n\npub extern service D {\nlayer L for D {\nimpl A for B {\ntest \"a \\\"b\\\" c\" {}\n@"
+    let out = ""
+    for m in read_declarations(Document.new("a.blood", text)) { out.push("${m.top} ${m.at.line}:${m.at.col} ${m.word} ${m.name}|") }
+    assert out == "0 1:45 struct S|3 3:19 service D|4 4:6 layer L|5 5:5 impl A for B|6 6:6 test a \\\"b\\\" c|"
+}
+
+test "a function and a test with one name are two, and closing a file looks again" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.s.set_outline(true)
+        b.declares([declared("one", "fn m.one()", 12, 0, 0, 3), declared("one", "test m.one", 12, 2, 5, 3)])
+        b.s.go_to_symbol(pos(3, 0))
+        b.s.settle()
+        assert b.s.outline.at == 1u64
+        b.s.outline_act(.Show)
+        b.s.language.ended_at += 1u64
+        b.declares([declared("one", "fn m.one()", 12, 0, 0, 3), declared("one", "test m.one", 12, 2, 5, 3)])
+        assert b.s.outline.at == 1u64
+        b.s.open_path("/w/app/n.blood")
+        b.s.tell_files()
+        b.s.remove_document(b.s.docs[b.s.active].id)
+        let _ = b.sent()
+        b.s.tell_files()
+        let said = b.sent()
+        assert said.contains("didClose") && said.contains("didSave")
+    }
+}
+
 fn many(n: u64) -> Vec<ide_lsp.Symbol> {
     let out: Vec<ide_lsp.Symbol> = []
     for i in 0u64..n { out.push(declared("f${i}", "fn m.f${i}()", 12, i, i, 0)) }
@@ -110,14 +139,18 @@ test "a new answer leaves the outline and the box where they were" {
         // With the keyboard there the choice stays on its symbol, and the caret counts again after.
         b.s.outline_act(.Show)
         b.act()
+        b.s.outline.first = 0u64
+        b.s.language.ended_at += 1u64
+        b.declares(many(60u64))
+        assert b.s.outline.first == 0u64 && b.s.outline.at == 50u64
         b.tap(.Up)
         b.s.language.ended_at += 1u64
         let more: Vec<ide_lsp.Symbol> = [declared("new", "fn m.new()", 12, 0, 0, 0)]
         for m in move many(60u64) { more.push(m) }
         b.declares(more)
-        assert b.s.outline_name(b.s.outline.at) == "f49"
+        assert b.s.outline_name(b.s.outline.at) == "fn f49"
         b.tap(.Escape)
-        assert b.s.focus == .Editor && b.s.outline_name(b.s.outline.at) == "f50"
+        assert b.s.focus == .Editor && b.s.outline_name(b.s.outline.at) == "fn f50"
         b.s.outline.first = 45u64
         let _ = b.s.resize(800.0, 1200.0)
         assert b.s.outline.first + b.s.outline_rows() == 61u64

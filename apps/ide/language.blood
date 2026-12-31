@@ -368,8 +368,8 @@ fn App.tell_files(mut s: App) {
         s.drop_marks(.Some(gone))
         closed = true
     }
-    // Closing makes it look again.
-    if closed { if s.language.told.len() > 0u64 { s.await_check(0u64) } else { s.language.forget_checks() } }
+    // Closing makes it look again, and forget what is wrong in the closed file. Another look finds that again.
+    if closed { if s.language.told.len() > 0u64 { s.look_again(0u64) } else { s.language.forget_checks() } }
     let due: Option<(u64, u64)> = .None
     for i in 0u64..s.docs.len() {
         if !s.docs[i].is_blood() { continue }
