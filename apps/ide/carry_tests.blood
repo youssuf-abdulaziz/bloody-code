@@ -141,3 +141,21 @@ test "undo and redo of a move leave the same block folded" {
     b.s.docs[0].history(true)
     assert b.text() == "${f}${c}${a}" && b.folded() == [0u64] && b.selected() == a
 }
+
+test "undo of a move keeps the right one of two alike blocks folded" {
+    let b = bench("[\n    {\n        1\n    }\n    {\n        2\n    }\n]\n")
+    b.s.docs[0].close_folds([ide_editor.Fold { line: 4, last: 5 }])
+    b.s.docs[0].select(pos(4, 0), pos(1, 0))
+    assert b.s.docs[0].drop_selection(pos(7, 0), false) && b.folded() == [1u64]
+    b.s.docs[0].history(false)
+    assert b.folded() == [4u64]
+    b.s.docs[0].history(true)
+    assert b.folded() == [1u64]
+    b.s.docs[0].history(false)
+    // Up instead of down.
+    b.s.docs[0].select(pos(4, 0), pos(7, 0))
+    assert b.s.docs[0].drop_selection(pos(1, 0), false)
+    b.s.docs[0].close_folds([ide_editor.Fold { line: 1, last: 2 }])
+    b.s.docs[0].history(false)
+    assert b.folded() == [4u64]
+}
