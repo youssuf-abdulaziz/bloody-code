@@ -1,0 +1,42 @@
+namespace ide
+
+/// The middle of an icon.
+fn icon_at(s: App, i: RailItem) -> (f32, f32) { (RAIL_W / 2.0, s.rail_top(i) + RAIL_ITEM_H / 2.0) }
+
+test "the icons at the left open the explorer, what Blood can run, and the settings" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.s.resize(1000.0, 700.0)
+        b.frame()
+        let (x, y) = icon_at(b.s, .Explorer)
+        b.point(x, y, true)
+        b.serve()
+        assert b.s.sidebar_open && b.s.focus == .Tree && b.s.main_left() == RAIL_W + SIDEBAR_W
+        b.point(x, y, true)
+        b.serve()
+        assert !b.s.sidebar_open && b.s.focus == .Editor && b.s.main_left() == RAIL_W
+        let (rx, ry) = icon_at(b.s, .Run)
+        b.point(rx, ry, true)
+        b.serve()
+        assert b.s.bar is .Some(o) && o.side && MENUS[o.menu].name == "Run"
+        // The keys work there, and it stays where it is.
+        b.key(.Down, ui.Mods {})
+        assert b.s.bar is .Some(o) && o.side && o.at == 1u64
+        // The name in the bar at the top opens it there.
+        b.point(menu_left(RUN_MENU) + 5.0, 10.0, true)
+        assert b.s.bar is .Some(o) && !o.side
+        b.key(.Escape, ui.Mods {})
+        b.serve()
+        let (sx, sy) = icon_at(b.s, .Settings)
+        b.point(sx, sy, true)
+        assert b.s.prefs is .Some(_) && b.text() == "one"
+    }
+}
+
+test "a very narrow window has no bar with icons" {
+    let b = typing("one|", "")
+    b.s.resize(390.0, 500.0)
+    b.s.set_sidebar(true)
+    b.frame()
+    assert b.s.rail_width() == 0.0 && b.s.main_left() == b.s.sidebar_width() && b.s.main_width() > 0.0
+}

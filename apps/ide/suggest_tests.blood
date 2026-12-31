@@ -74,7 +74,7 @@ test "Ctrl+Space offers every word, and the list goes away with anything else" {
 test "a click takes a word, and the editor keeps the keyboard" {
     let b = typing("apple apply\n|", "ap")
     assert b.pause()
-    let x = b.s.sidebar_width() + b.s.gutter().to_f32() + 40.0
+    let x = b.s.main_left() + b.s.gutter().to_f32() + 40.0
     let y = MAIN_TOP + (b.s.metrics.line_height * 2.0).to_f32() + 2.0 + 4.0 + SUGGEST_ROW_H * 1.5
     b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
     b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
@@ -109,7 +109,7 @@ test "the wheel, other buttons and double clicks on the list" {
     for i in 0u64..40u64 { text.push("word${i} ") }
     let b = typing("${text}\n|\nlast line of it", "wo")
     assert b.pause()
-    let x = b.s.sidebar_width() + b.s.gutter().to_f32() + 40.0
+    let x = b.s.main_left() + b.s.gutter().to_f32() + 40.0
     let y = b.s.suggest_place().0 + 4.0 + SUGGEST_ROW_H * 1.5
     b.w.input_with(mut b.s, .Wheel { x, y, dy: 400.0 }, no_terminal, on)
     b.frame()

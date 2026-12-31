@@ -1,0 +1,99 @@
+namespace ide
+
+// The bar with icons at the left: the explorer, what Blood can run, and the settings.
+
+const RAIL_KEY: str = "activity"
+const RAIL_W: f32 = 48.0
+const RAIL_ITEM_H: f32 = 40.0
+const ICON: f32 = 24.0
+/// A window narrower than this has no room for the bar.
+const RAIL_FROM: f32 = 400.0
+/// The menu of the bar at the top that the second icon opens beside itself.
+const RUN_MENU: u64 = 5
+
+@derive(Copy, Eq, Show)
+enum RailItem { Explorer, Run, Settings }
+
+fn RailItem.label(i: RailItem) -> str { match i { .Explorer => "Explorer", .Run => "Run", .Settings => "Settings" } }
+
+fn RailItem.hint(i: RailItem) -> str {
+    match i { .Explorer => "Explorer (${Command.ShowTree.keys()})", .Run => "Check, Test or Run", .Settings => "Settings (${Command.OpenPrefs.keys()})" }
+}
+
+/// Where an icon's part of the bar starts, from the top of the window.
+fn App.rail_top(s: App, i: RailItem) -> f32 {
+    match i { .Explorer => MENU_BAR_H, .Run => MENU_BAR_H + RAIL_ITEM_H, .Settings => std.f32.max(s.height - STATUS_H - RAIL_ITEM_H, MENU_BAR_H + 2.0 * RAIL_ITEM_H) }
+}
+
+fn App.rail_width(s: App) -> f32 { if s.width >= RAIL_FROM { RAIL_W } else { 0.0 } }
+
+/// Where the tabs, the text and the panel start.
+fn App.main_left(s: App) -> f32 { s.rail_width() + s.sidebar_width() }
+
+fn rail_id(i: RailItem) -> ui.Id { ui.key("window").child("root").child("middle").child(RAIL_KEY).child(i.label()).child("button") }
+
+fn draw_rail(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    v.col(RAIL_KEY, ui.Box { w: .Fixed { pt: RAIL_W }, h: .Fill, style: v.style(ui.Style { bg: .Some(color(t.surface)), clip_children: true }) }) { mut v =>
+        // The second click on the icon of what is open closes it.
+        draw_rail_item(s, .Explorer, s.sidebar_open, if s.sidebar_open { .ToggleSidebar } else { .ShowTree }, t, mut v)
+        draw_rail_item(s, .Run, s.bar is .Some(b) && b.side, .Bar { act: .Side { menu: RUN_MENU } }, t, mut v)
+        v.col("space", ui.Box { w: .Fill, h: .Fill }) { mut _v => }
+        draw_rail_item(s, .Settings, s.prefs is .Some(_), .Prefs { act: .Open }, t, mut v)
+    }
+    v.on_input_masked(ui.InputMask.of(.Down).with(.Up), |move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+}
+
+fn draw_rail_item(s: App, i: RailItem, on: bool, move msg: Msg, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let over = v.is_hovered(rail_id(i))
+    let ink = color(if on || over { t.text_primary } else { t.text_muted })
+    v.stack(i.label(), ui.Box { w: .Fill, h: .Fixed { pt: RAIL_ITEM_H } }) { mut v =>
+        let look = v.style(ui.Style { font: ui.Font.sized(1.0, 0u8), bg: .Some(ui.Color.clear()), focus_for: v.scope_id().child("button") })
+        v.button_box("button", "", .Fill, .Fill, look, move msg)
+        v.describe_label(i.label())
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.canvas_static("icon", ui.Size { w: ICON, h: ICON }, |mut c| { paint_icon(i, ink, mut c) })
+        }
+        v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(if on { color(t.accent_fg) } else { ui.Color.clear() }) }) })
+    }
+}
+
+/// Lines from point to point.
+fn trace(mut c: ui.canvas.Ctx, points: Vec<(f32, f32)>, st: ui.canvas.StrokeStyle) {
+    for i in 1u64..points.len() { c.line(ui.canvas.Pt.new(points[i - 1u64].0, points[i - 1u64].1), ui.canvas.Pt.new(points[i].0, points[i].1), st) }
+}
+
+fn paint_icon(i: RailItem, ink: ui.Color, mut c: ui.canvas.Ctx) {
+    let st = ui.canvas.StrokeStyle { width: 1.5, ink }
+    match i {
+        // Two sheets of paper.
+        .Explorer => {
+            trace(mut c, [(9.0, 3.0), (16.0, 3.0), (20.0, 7.0), (20.0, 17.0), (9.0, 17.0), (9.0, 3.0)], st)
+            trace(mut c, [(9.0, 7.0), (5.0, 7.0), (5.0, 21.0), (15.0, 21.0), (15.0, 17.0)], st)
+        }
+        .Run => trace(mut c, [(7.0, 4.0), (19.0, 12.0), (7.0, 20.0), (7.0, 4.0)], st)
+        // A wheel with eight teeth.
+        .Settings => {
+            let mid = ui.canvas.Pt.new(12.0, 12.0)
+            let turn = 2.0 * std.f32.PI
+            c.arc(mid, 3.0, 0.0, turn, st)
+            c.arc(mid, 6.5, 0.0, turn, st)
+            for k in 0u64..8u64 {
+                let a = turn * k.to_f32() / 8.0
+                c.line(ui.canvas.Pt.new(12.0 + 6.5 * std.f32.cos(a), 12.0 + 6.5 * std.f32.sin(a)), ui.canvas.Pt.new(12.0 + 9.5 * std.f32.cos(a), 12.0 + 9.5 * std.f32.sin(a)), ui.canvas.StrokeStyle { width: 3.0, ink })
+            }
+        }
+    }
+}
+
+/// The name of the icon under the mouse, beside it.
+fn draw_rail_hint(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let items: Vec<RailItem> = [.Explorer, .Run, .Settings]
+    for i in items {
+        if !v.is_hovered(rail_id(i)) { continue }
+        let place = v.style(ui.Style { overlay: true, blocks_input: false })
+        let tip = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 4.0, pad: ui.Insets.xy(8.0, 5.0) })
+        v.col("activity hint", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: RAIL_W + 4.0, top: s.rail_top(i) + 7.0, right: 0.0, bottom: 0.0 }, style: place }) { mut v =>
+            v.row("panel", ui.Box { w: .Hug, h: .Hug, style: tip }) { mut v => v.text("text", i.hint(), v.style(small_text(t.text_primary, 12.0))) }
+        }
+    }
+}

@@ -54,6 +54,9 @@ terminal too; in the boxes to type in, use their keys. Help > Keyboard Shortcuts
 `Ctrl+J` hides the panel at the bottom and shows it again. ``Ctrl+Shift+` `` starts a new terminal in place of one that has
 ended, and "Kill" in the head of the panel ends the one that runs.
 
+The icons at the left show and hide the explorer, open a menu with what Blood can check, test and run, and open the
+settings. In a window narrower than 400 points they are left out.
+
 The edge between the side bar and the text, and the top of the panel, can be dragged; a double click gives them their first
 size again, and dragging one shut closes it. "Maximize" in the head of the panel makes it as high as it can be. "View:
 Increase Current View Size" and "Decrease" do the same from the keyboard. Each folder keeps its sizes.

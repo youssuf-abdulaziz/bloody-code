@@ -350,7 +350,7 @@ fn App.editor_height(s: App) -> f32 {
 }
 
 /// Width of the tabs, the editor and the terminal.
-fn App.main_width(s: App) -> f32 { s.width - s.sidebar_width() }
+fn App.main_width(s: App) -> f32 { std.f32.max(s.width - s.main_left(), 0.0) }
 
 /// Rows of the tree that fit.
 fn App.tree_rows(s: App) -> u64 { (std.f32.max(s.height - TREE_TOP - STATUS_H - s.outline_height(), 0.0) / TREE_ROW_H).to_u64() }

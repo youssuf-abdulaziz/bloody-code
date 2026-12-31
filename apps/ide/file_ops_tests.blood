@@ -407,7 +407,7 @@ test "a click in the terminal uses the name" {
         b.s.tree_act(.NewFile)
         b.act()
         b.write_name("n")
-        let (x, y) = (b.s.sidebar_width() + 50.0, b.s.height - STATUS_H - 50.0)
+        let (x, y) = (b.s.main_left() + 50.0, b.s.height - STATUS_H - 50.0)
         b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
         b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
         b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)

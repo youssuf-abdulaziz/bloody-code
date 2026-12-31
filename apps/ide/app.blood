@@ -246,7 +246,7 @@ fn App.see_cursor(mut s: App, t: ide_terminal.Session) { if t.pane.snap.cursor i
 /// Where the caret is in the window, for the input method's own windows.
 fn ime_cursor(mut s: App, term: Terminals) -> ui.ImeCursor {
     if s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown || s.focus == .Tree || s.focus == .Outline || s.focus == .Find || s.focus == .Problems || s.focus == .Output { return ui.ImeCursor.inactive() }
-    let left = s.sidebar_width()
+    let left = s.main_left()
     if s.focus == .Editor {
         let d = s.docs[s.active]
         let cell = ide_editor.cell_at(d.buffer.line(d.caret.line), d.caret.col, d.tab_size)
