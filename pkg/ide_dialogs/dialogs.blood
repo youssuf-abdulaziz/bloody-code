@@ -25,10 +25,11 @@ pub service Dialogs {
     /// Puts the window there. False while there is no window yet.
     fn put_window(place: Place) -> bool
     /// Whether a new file in the place of this one would lose something: rules of its own about who may use
-    /// it, or that it is hidden. False when the system does not say, and where replacing keeps them.
+    /// it, or that it is hidden. True as well when the system does not say.
     fn has_own_rules(path: str) -> bool
-    /// Gives the file `to` the rules of `from`, and hides it if that one is hidden. False when it could not.
-    fn copy_rules(from: str, to: str) -> bool
+    /// Makes the empty file `to` with the rules of `from`, hidden if that one is hidden. False when it could
+    /// not, and then there is no such file.
+    fn make_alike(from: str, to: str) -> bool
 }
 
 /// Where a window is when it is not maximized, in pixels of the whole desktop. Screens to the left of the
@@ -63,7 +64,7 @@ pub extern service DialogSys {
     fn place(mut out: [u8]) -> i64 = "ide_dialog_place"
     fn put(left: i64, top: i64, right: i64, bottom: i64, maximized: i64) -> i64 = "ide_dialog_put"
     fn own_rules(path: [u8]) -> i64 = "ide_dialog_own_rules"
-    fn copy_rules(from: [u8], to: [u8]) -> i64 = "ide_dialog_copy_rules"
+    fn make_alike(from: [u8], to: [u8]) -> i64 = "ide_dialog_make_alike"
 }
 
 /// Room for thousands of files at once. Every path carries its whole folder.
@@ -134,6 +135,6 @@ pub layer Dialogs.Live: Dialogs needs { DialogSys } {
         .Some(Place { left: number_at(out, 0u64), top: number_at(out, 4u64), right: number_at(out, 8u64), bottom: number_at(out, 12u64), maximized: number_at(out, 16u64) != 0i64 })
     }
     fn put_window(place: Place) -> bool { DialogSys.put(place.left, place.top, place.right, place.bottom, if place.maximized { 1i64 } else { 0i64 }) != 0i64 }
-    fn has_own_rules(path: str) -> bool { DialogSys.own_rules(path) == 1i64 }
-    fn copy_rules(from: str, to: str) -> bool { DialogSys.copy_rules(from, to) == 0i64 }
+    fn has_own_rules(path: str) -> bool { DialogSys.own_rules(path) != 0i64 }
+    fn make_alike(from: str, to: str) -> bool { DialogSys.make_alike(from, to) == 0i64 }
 }

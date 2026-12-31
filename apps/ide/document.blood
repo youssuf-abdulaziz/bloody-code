@@ -55,6 +55,8 @@ struct Document {
     unreadable: bool = false
     /// Some of the file is not UTF-8, and is shown as replacement characters.
     lossy: bool = false
+    /// The user was told that saving loses the rules about who may use the file, and the next save does it.
+    plain: bool = false
     /// Opened without what takes long in a large text.
     large: bool = false
     /// Undo history taken up by reloads, in bytes.

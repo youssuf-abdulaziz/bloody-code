@@ -49,7 +49,7 @@ int64_t ide_dialog_own_rules(const uint8_t *path, uint64_t path_len) {
     return 0;
 }
 
-int64_t ide_dialog_copy_rules(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len) {
+int64_t ide_dialog_make_alike(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len) {
     (void)from; (void)from_len; (void)to; (void)to_len;
     return -1;
 }

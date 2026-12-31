@@ -430,13 +430,20 @@ test "saving keeps the rules of a file that has its own, or says that they are l
         assert on_disk("/own") == "1one\n" && on_disk("/plain") == "1one\n" && b.s.status == ""
         // Only the first one was made beside the old file, and nothing is left there.
         let copies = ide_dialogs.DialogScript.handled()
-        assert copies.len() == 1u64 && copies[0].starts_with("/own.") && !std.sys.Fs.exists(copies[0])?
+        assert copies.len() == 1u64 && copies[0].starts_with("/~") && !std.sys.Fs.exists(copies[0])?
+        // When they can't be kept, the first save only says so.
         ide_dialogs.DialogScript.guard(["/own"], false)
         b.s.select_tab(0u64)
-        b.w.input_with(mut b.s, .Commit { text: "2" }, no_terminal, on)
+        b.s.type_text("2")
         b.press('s')
-        assert on_disk("/own").contains("2") && b.s.notices.any(|n| n.text.contains("lost its hidden flag"))
-        assert !std.sys.Fs.exists(ide_dialogs.DialogScript.handled()[1])?
+        assert on_disk("/own") == "1one\n" && b.s.docs[0].buffer.is_modified() && b.s.notices.any(|n| n.text.contains("Save again"))
+        b.press('s')
+        assert on_disk("/own").contains("2") && !b.s.docs[0].buffer.is_modified() && b.s.notices.any(|n| n.text.contains("without its own"))
+        // The settings page has no second time.
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{}"))?
+        ide_dialogs.DialogScript.guard(["/set.json"], false)
+        b.s.yours.path = "/set.json"
+        assert b.s.try_setting("editor.tabSize", "2", .None).contains("access rules") && on_disk("/set.json") == "{}"
     }
 }
 
@@ -454,20 +461,34 @@ test "Windows still has its own rules and the hidden flag of a file after saving
     if std.os.target() is .Windows {} else { return }
     provide { std.sys.Host, ide_dialogs.DialogSys, ide_dialogs.Dialogs.Live } {
         let temp = std.sys.Fs.resolve(std.sys.temp_dir_for(std.path.host_flavor()))?
-        let path = join_path(temp, "bloody_code_rules_${std.sys.Process.pid()}_${now()}.txt")
-        std.sys.Fs.write(path, std.bytes.of_str("old"))?
-        let plain = ide_dialogs.Dialogs.has_own_rules(path)
-        // Everyone, and nothing from the folder.
-        let set = windows_says("icacls", [path.clone(), "/inheritance:r", "/grant:r", "*S-1-1-0:(F)"], path)
-        let ruled = ide_dialogs.Dialogs.has_own_rules(path)
-        let hid = windows_says("attrib", ["+h", path.clone()], path)
-        let before = (windows_says("icacls", [path.clone()], path), windows_says("attrib", [path.clone()], path))
-        let _ = write_file(path, true, "new")?
-        let after = (windows_says("icacls", [path.clone()], path), windows_says("attrib", [path.clone()], path))
-        let text = std.sys.Fs.read_text(path)?
-        std.sys.Fs.remove(path) ?? ()
-        assert !plain && ruled && text == "new"
-        assert !set.contains("failed:") && !hid.contains("failed:") && before.1.contains("H")
-        assert before.0 == after.0 && before.1 == after.1
+        let folder = join_path(temp, "bloody_code_rules_${std.sys.Process.pid()}_${now()}")
+        std.sys.Fs.make_dir_all(folder)?
+        let wrong = ""
+        // Everyone alone; everyone and what comes from the folder; and without the right to delete.
+        let ways: Vec<Vec<str>> = [["/inheritance:r", "/grant:r", "*S-1-1-0:(F)"], ["/grant", "*S-1-1-0:(R)"], ["/inheritance:r", "/grant:r", "*S-1-1-0:(R,W)"], []]
+        for i in 0u64..ways.len() {
+            let path = join_path(folder, "${i}.txt")
+            std.sys.Fs.write(path, std.bytes.of_str("old"))?
+            if ide_dialogs.Dialogs.has_own_rules(path) { wrong.push("${i}: a plain file has rules. ") }
+            let args: Vec<str> = [path.clone()]
+            for a in ways[i] { args.push(a.clone()) }
+            if args.len() > 1u64 { wrong.push(failure_in(windows_says("icacls", args, path))) }
+            // The last one is only hidden.
+            if i != 1u64 { wrong.push(failure_in(windows_says("attrib", ["+h", path.clone()], path))) }
+            if !ide_dialogs.Dialogs.has_own_rules(path) { wrong.push("${i}: no rules seen. ") }
+            let before = (windows_says("icacls", [path.clone()], path), windows_says("attrib", [path.clone()], path))
+            let ended = try { let _ = write_file(path, "new", .Alike)?; "new" } catch { std.sys.IoError { kind, .. } => kind.message(), RulesLost { .. } => "rules lost" }
+            let after = (windows_says("icacls", [path.clone()], path), windows_says("attrib", [path.clone()], path))
+            if before.0 != after.0 || before.1 != after.1 { wrong.push("${i}: ${before.0}${before.1} became ${after.0}${after.1}") }
+            let text = std.sys.Fs.read_text(path) ?? "unreadable"
+            // Without the right to delete, it depends on the folder whether the new one can take its place.
+            if text != (if ended == "new" { "new" } else { "old" }) || (ended != "new" && i != 2u64) { wrong.push("${i}: ${ended}, ${text}. ") }
+        }
+        let left = std.sys.Fs.list(folder)?.len()
+        std.sys.Fs.remove_tree(folder) ?? ()
+        all_same(if wrong.len() == 0u64 { [] } else { [wrong] })
+        assert left == 4u64
     }
 }
+
+fn failure_in(said: str) -> str { if said.starts_with("failed:") { said.clone() } else { "" } }
