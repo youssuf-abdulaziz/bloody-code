@@ -97,6 +97,9 @@ struct Language {
     process: u64 = 0
     utf8: bool = true
     started: u64 = 0
+    /// Why the server could not check the project the last time, and what it complained of since the last check.
+    trouble: str = ""
+    complaint: str = ""
     /// The user was told that there is no server.
     warned: bool = false
     told: Vec<Told> = []
@@ -274,6 +277,8 @@ fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
 fn App.restart_language(mut s: App) {
     let root = s.language.root.clone()
     s.language.phase = .Off
+    s.language.trouble = ""
+    s.language.complaint = ""
     // What the old one still says does not count.
     s.language.run += 1u64
     s.language.told.clear()
@@ -491,6 +496,8 @@ fn App.end_check(mut s: App, id: u64) {
         if s.language.told[k].fence != id { continue }
         s.language.told[k].fence = 0u64
         s.language.told[k].sent_at = 0u64
+        if s.language.complaint.len() == 0u64 { s.language.trouble = "" }
+        s.language.complaint = ""
         // Problems shown so far stay. The server says when they are gone, and nothing when it could not look.
         return
     }
@@ -538,6 +545,11 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             if s.language.jump is .Some(q) && q.id == id { s.language.jump = .None; s.status = "No definition found" }
         }
         .Asks { id, .. } => s.language.say(ide_lsp.refuse(id))
+        .Complains { text } => {
+            let why = (text.strip_prefix("blood lsp: ") ?? text).clone()
+            s.language.complaint = why.clone()
+            s.language.trouble = move why
+        }
         .Other => {}
         .Stopped { why } => {
             let steady = now() - s.language.started > STEADY_NS
@@ -545,6 +557,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             s.language.phase = .Failed
             // It may only have refused to work here.
             s.language.out.push(.Stop)
+            s.language.trouble = ""
             s.language.told.clear()
             s.language.help = .None
             s.language.jump = .None

@@ -66,7 +66,8 @@ In a Blood project (a folder with `workspace.blood` or `package.blood`) the app 
 `blood.lsp.path` in your own settings, which must be a name or a full path. Errors and warnings are underlined and counted in the status bar, about three to four
 seconds after a change in a project of this size. `Ctrl+Shift+M` lists them, and `Enter` or a click goes to one. Rest the
 mouse on a name for help. `F12` or `Ctrl` and a click goes to where the name is defined, `Alt+Left` goes back and `Alt+Right`
-forward (`Ctrl+-` and `Ctrl+Shift+-` on macOS). The server gives no help inside a function that has an error, and does not
+forward (`Ctrl+-` and `Ctrl+Shift+-` on macOS). When Blood cannot check the project at all,
+the status bar says "Not checked", and the list says why. The server gives no help inside a function that has an error, and does not
 say where names of the standard library are defined. A file is sent to it when its tab is first shown. It is started again when it stops after running for a while, and
 "Blood: Restart Language Server" in the list of commands does it at any time.
 

@@ -178,8 +178,7 @@ fn draw_status(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         v.text("format", "${if f.bom { "UTF-8 with BOM" } else { "UTF-8" }}   ${if f.crlf { "CRLF" } else { "LF" }}", text)
         v.button_styled("files", "Files", button, .ToggleSidebar)
         v.button_styled("terminal", "Terminal", button, .ToggleTerminal)
-        let (errors, warnings) = s.language.counts()
-        if s.language.phase != .Off { v.button_styled("problems", "Errors: ${errors}   Warnings: ${warnings}", button, .ToggleProblems) }
+        if s.language.phase != .Off { v.button_styled("problems", problems_label(s.language), button, .ToggleProblems) }
         v.text("message", s.status_text(), text)
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })

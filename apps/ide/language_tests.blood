@@ -360,3 +360,19 @@ test "F12 works from the find bar" {
         assert b.caret() == (0u64, 3u64)
     }
 }
+
+test "a project that could not be checked is not shown as free of errors" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.hear(.Complains { text: "blood lsp: discover failed: no receipt" })
+        b.hear(.Nothing { id: b.fence() })
+        assert b.s.language.trouble == "discover failed: no receipt" && problems_label(b.s.language) == "Not checked"
+        b.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
+        b.frame()
+        // The next check goes well.
+        b.s.await_check(0u64)
+        assert problems_label(b.s.language) == "Not checked"
+        b.hear(.Nothing { id: b.fence() })
+        assert problems_label(b.s.language) == "Errors: 0   Warnings: 0"
+    }
+}

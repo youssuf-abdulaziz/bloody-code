@@ -20,6 +20,8 @@ const LISTEN_NS: u64 = 10_000_000u64
 const FAREWELL_NS: u64 = 500_000_000u64
 /// How long until one that does not even take the farewell is ended.
 const PATIENCE_NS: u64 = 1_000_000_000u64
+/// Longer lines beside the messages are cut into pieces.
+const MAX_COMPLAINT: u64 = 4_000u64
 
 /// Runs one server at a time until `asks` closes. Made for a thread of its own.
 pub fn serve(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>) needs { std.sys.Process, std.tasks.Tasks } {
@@ -57,17 +59,36 @@ priv fn attend(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, r
 
 priv fn tell(answers: std.sync.Channel<Answer>, run: u64, move event: Event) { let _ = answers.send(Answer { run, event }) }
 
+/// Passes on the lines that the server wrote beside its messages. `rest` keeps a line that is not whole yet.
+/// False once there will be no more.
+priv fn read_complaints(mut child: std.sys.IoChild, answers: std.sync.Channel<Answer>, run: u64, mut rest: std.bytes.Bytes) -> bool {
+    let n = try { child.read_stderr_within(mut rest, 0u64)? } catch { std.sys.IoError { kind, .. } => return kind is .TimedOut }
+    let from = 0u64
+    let whole = std.text.from_utf8_lossy(rest.view_of())
+    for line in whole.split("\n") {
+        let end = from + line.len()
+        if end >= whole.len() && line.len() < MAX_COMPLAINT { break }
+        if line.trim().len() > 0u64 { tell(answers, run, .Complains { text: line.trim().clone() }) }
+        from = end + 1u64
+    }
+    let left = std.bytes.Bytes.new()
+    if from < whole.len() { left.push_bytes(std.bytes.of_str(whole[from..])) }
+    rest = move left
+    n > 0u64
+}
+
 /// Runs one server until it ends or `words` closes.
 priv fn run_server(words: std.sync.Channel<str>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str) needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
     cmd.cwd = folder.clone()
     let options = std.sys.SpawnOptions.piped()
-    options.stderr = .Null
     let child = try { std.sys.spawn_io(cmd, options)? } catch {
         std.sys.IoError { kind, .. } => { tell(answers, run, .Stopped { why: "it could not start: ${kind.message()}" }); return }
     }
     let frames = Frames {}
+    let rest = std.bytes.Bytes.new()
+    let talks = true
     let failed = ""
     loop {
         match words.try_recv() {
@@ -78,7 +99,10 @@ priv fn run_server(words: std.sync.Channel<str>, answers: std.sync.Channel<Answe
             .Err(why) => if why is .Closed { break }
         }
         let got = std.bytes.Bytes.new()
-        let n = try { child.read_stdout_within(mut got, LISTEN_NS)? } catch {
+        let read: std.Result<u64, std.sys.IoError> = try { .Ok(child.read_stdout_within(mut got, LISTEN_NS)?) } catch { e => .Err(e) }
+        // Before the answers, because what went wrong was written first.
+        if talks { talks = read_complaints(mut child, answers, run, mut rest) }
+        let n = try { read? } catch {
             std.sys.IoError { kind, .. } => { if kind is .TimedOut { continue }; failed = "it closed the connection"; break }
         }
         if n == 0u64 { failed = "it closed the connection"; break }
