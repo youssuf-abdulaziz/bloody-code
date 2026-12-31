@@ -280,7 +280,10 @@ fn App.prefs_act(mut s: App, act: PrefAct) {
             // A notch is three lines of text, and a row is about as high.
             let want = p.first.to_i64() + if precise { by } else { std.num.max<i64>(-1i64, std.num.min<i64>(by, 1i64)) }
             p.first = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), if n > rows { n - rows } else { 0u64 }) }
+            // Enter changes a row that is on screen, and the button with the keyboard may be gone.
+            if n > 0u64 { p.at = std.num.min<u64>(std.num.max<u64>(p.at, p.first), std.num.min<u64>(p.first + rows, n) - 1u64) }
             s.prefs = .Some(move p)
+            s.refocus = true
         }
         .Enter { back } => {
             let .Some(p) = s.prefs else { return }
@@ -303,6 +306,7 @@ fn Prefs.move_to(mut p: Prefs, to: i64, n: u64, rows: u64) {
     p.at = if to < 0i64 { 0u64 } else { std.num.min<u64>(to.to_u64(), n - 1u64) }
     if p.at < p.first { p.first = p.at }
     if p.at >= p.first + rows { p.first = p.at + 1u64 - rows }
+    p.first = std.num.min<u64>(p.first, if n > rows { n - rows } else { 0u64 })
 }
 
 fn App.prefs_height(s: App) -> f32 { std.f32.max(s.height - 64.0, 0.0) }
@@ -341,6 +345,8 @@ fn App.try_setting(mut s: App, key: str, value: str) -> str needs { std.sys.Fs }
     if s.tab_of(path) is .Some(i) { if s.docs[i].holds_unsaved() { return "${SETTINGS_NAME} is open with changes, or its file is gone. Save that tab first." } }
     try {
         let (real, now) = look_up(path)?
+        // Some programs delete a file before they write it.
+        if now is .None && s.yours.stamp is .Some(_) { return "${SETTINGS_NAME} is just being written. Try again." }
         let old = if now is .Some(_) { read_file(real)? } else { STARTER.clone() }
         // Emptied by a program that is about to write it.
         if is_nothing(plain_json(old)) && !is_nothing(plain_json(s.yours.good)) { return "${SETTINGS_NAME} is just being written. Try again." }
@@ -417,6 +423,10 @@ fn draw_prefs(s: App, p: Prefs, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                 let ctrl = ui.Mods { cmd: true }
                 v.key(.Escape, ui.Mods {}, .Prefs { act: .Close })
                 v.key(.Char { ch: 'w' }, ctrl, .Prefs { act: .Close })
+                v.key(.Up, ui.Mods {}, .Prefs { act: .Move { by: -1i64 } })
+                v.key(.Down, ui.Mods {}, .Prefs { act: .Move { by: 1i64 } })
+                v.key(.PageUp, ui.Mods {}, .Prefs { act: .Move { by: -page } })
+                v.key(.PageDown, ui.Mods {}, .Prefs { act: .Move { by: page } })
                 v.key(.Char { ch: 'p' }, ctrl, .Pick { act: .Open { text: "" } })
                 v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .Pick { act: .Open { text: ">" } })
                 v.key(.F { n: 1u8 }, ui.Mods {}, .Pick { act: .Open { text: ">" } })
@@ -425,10 +435,6 @@ fn draw_prefs(s: App, p: Prefs, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                 let wide = w >= 520.0
                 if wide { v.text("title", "Settings", title); v.describe_heading() }
                 v.text_field("field", "Search settings", p.field, ui.FieldSpec { h: .Fixed { pt: 30.0 }, style: field }, send_pref)
-                v.on_key(.Up, ui.Mods {}, .Prefs { act: .Move { by: -1i64 } })
-                v.on_key(.Down, ui.Mods {}, .Prefs { act: .Move { by: 1i64 } })
-                v.on_key(.PageUp, ui.Mods {}, .Prefs { act: .Move { by: -page } })
-                v.on_key(.PageDown, ui.Mods {}, .Prefs { act: .Move { by: page } })
                 v.on_key(.Enter, ui.Mods {}, .Prefs { act: .Enter { back: false } })
                 v.on_key(.Enter, ui.Mods { shift: true }, .Prefs { act: .Enter { back: true } })
                 pref_button(mut v, t, "file", if wide { "Open ${SETTINGS_NAME}" } else { "File" }, false, .OpenSettings { project: false })
