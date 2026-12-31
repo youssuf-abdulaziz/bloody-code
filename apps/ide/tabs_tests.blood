@@ -61,3 +61,57 @@ test "the button beside the tabs lists the open files, and choosing one shows it
     b.key(.Enter, ui.Mods {})
     assert b.s.pick is .None && b.s.active == 4u64 && b.sees(4u64) && b.s.focus == .Editor
 }
+
+test "closing tabs with the mouse leaves the strip where it is" {
+    let b = many_tabs(12u64)
+    for i in 0u64..13u64 { b.s.tabs.list[i].measured = true }
+    b.s.tabs.first = 0u64
+    b.frame()
+    let want = b.s.docs[2].id
+    b.click_id(strip().index(1u64).child("close"))
+    assert b.s.docs.len() == 12u64 && b.s.tabs.first == 0u64 && b.s.docs[1].id == want
+    // The names that moved up are not measured again.
+    for t in b.s.tabs.list { assert t.measured }
+    b.s.docs[5].gone = true
+    b.s.settle()
+    assert b.s.tabs.first == 0u64 && !b.s.tabs.list[5].measured
+}
+
+test "a tab that is cut off comes into view after a second click had its chance" {
+    let b = many_tabs(12u64)
+    b.s.select_tab(0u64)
+    b.s.settle()
+    b.frame()
+    let cut = 0u64
+    while b.sees(cut) { cut += 1u64 }
+    let r = b.w.rect_of(strip().index(cut)) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    for _ in 0u64..2u64 {
+        b.w.input_with(mut b.s, .Move { x: r.x + 4.0, y: r.y + 4.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x: r.x + 4.0, y: r.y + 4.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x: r.x + 4.0, y: r.y + 4.0 }, no_terminal, on)
+        b.frame()
+        assert b.s.active == cut && b.s.tabs.first == 0u64
+    }
+    b.s.tabs.still_until = 1u64
+    assert b.s.tabs_are_due()
+    b.s.lay_tabs()
+    b.frame()
+    assert b.sees(cut) && b.s.tabs.first > 0u64 && !b.s.tabs_are_due()
+}
+
+test "a long name stays on one line, and nothing moves before there is a window" {
+    let b = bench("one")
+    b.s.add_document(Document.new("/w/${"long_name_".repeat(9u64)}.blood", ""))
+    b.s.settle()
+    b.frame()
+    let r = b.w.rect_of(strip().index(1u64).child("name")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert r.w == TAB_MOST && r.h == TAB_LINE
+    let s = App.new([])
+    for i in 0u64..20u64 { s.add_document(Document.new("/w/file${i}.blood", "")) }
+    s.select_tab(3u64)
+    s.settle()
+    assert s.tabs.first == 0u64
+    let _ = s.resize(1100.0, 600.0)
+    s.settle()
+    assert s.tabs.first == 0u64 && s.tabs.crowded
+}

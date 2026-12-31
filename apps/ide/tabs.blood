@@ -7,11 +7,15 @@ const TAB_TEXT: f32 = 12.0
 /// What a tab has around its name: the space at both sides, and the button that closes it.
 const TAB_REST: f32 = 48.0
 const TAB_MOST: f32 = 300.0
+/// Fixed, so that a cut name stays on one line.
+const TAB_LINE: f32 = 16.0
+const SECOND_CLICK_NS: u64 = 500_000_000u64
 const TABS_BUTTON: f32 = 34.0
 /// What a quick open text about the open files starts with, as in VS Code.
 const OPEN_FILES: str = "edt "
 
 struct Tab {
+    id: u64
     label: str
     width: f32
     /// The width is from the font, and not a guess.
@@ -20,7 +24,7 @@ struct Tab {
 
 /// The tab that was brought into view last. Nothing moves until this changes.
 @derive(Copy, Eq)
-struct TabSeen { id: u64, at: u64, width: f32, room: f32 }
+struct TabSeen { id: u64, width: f32, room: f32 }
 
 struct Tabs {
     list: Vec<Tab> = []
@@ -29,6 +33,8 @@ struct Tabs {
     seen: Option<TabSeen> = .None
     /// They don't all fit.
     crowded: bool = false
+    /// A second click may follow, which must not find another tab in its place. 0 when none is awaited.
+    still_until: u64 = 0
 }
 
 fn App.tab_label(s: App, i: u64) -> str {
@@ -48,15 +54,28 @@ fn Tabs.span(t: Tabs, from: u64, to: u64) -> f32 {
     sum
 }
 
+/// Whether the list is about the files that are open, under the names they have now.
+fn App.tabs_are_known(s: App) -> bool {
+    if s.tabs.list.len() != s.docs.len() { return false }
+    for i in 0u64..s.docs.len() { if s.tabs.list[i].id != s.docs[i].id || s.tabs.list[i].label != s.tab_label(i) { return false } }
+    true
+}
+
+/// Whether the strip has waited long enough for a second click.
+fn App.tabs_are_due(s: App) -> bool { s.tabs.still_until > 0u64 && now() >= s.tabs.still_until }
+
 /// Follows the open files, and decides which tab is the first in view.
 fn App.lay_tabs(mut s: App) {
     let n = s.docs.len()
-    s.tabs.list.truncate(n)
-    for i in 0u64..n {
-        let label = s.tab_label(i)
-        if i < s.tabs.list.len() && s.tabs.list[i].label == label { continue }
-        let tab = Tab { width: tab_width(label.len().to_f32() * 7.0), label: move label }
-        if i < s.tabs.list.len() { s.tabs.list[i] = move tab } else { s.tabs.list.push(move tab) }
+    if !s.tabs_are_known() {
+        let old = std.mem.take(mut s.tabs.list)
+        for i in 0u64..n {
+            let label = s.tab_label(i)
+            let tab = Tab { id: s.docs[i].id, width: tab_width(label.len().to_f32() * 7.0), label: move label }
+            // What the font said about a name still holds.
+            for o in old { if o.id == tab.id && o.label == tab.label { tab = o.clone(); break } }
+            s.tabs.list.push(move tab)
+        }
     }
     s.tabs.crowded = s.tabs.span(0u64, n) > s.main_width()
     let room = s.tabs_room()
@@ -65,7 +84,10 @@ fn App.lay_tabs(mut s: App) {
     while last > 0u64 && s.tabs.span(last - 1u64, n) <= room { last -= 1u64 }
     s.tabs.first = std.num.min<u64>(s.tabs.first, last)
     let at = s.active
-    let seen = TabSeen { id: s.docs[at].id, at, width: s.tabs.list[at].width, room }
+    // Without a window there is no room to judge by.
+    if s.width == 0.0 || now() < s.tabs.still_until { return }
+    s.tabs.still_until = 0u64
+    let seen = TabSeen { id: s.docs[at].id, width: s.tabs.list[at].width, room }
     if s.tabs.seen == .Some(seen) { return }
     s.tabs.seen = .Some(seen)
     if at < s.tabs.first { s.tabs.first = at }
@@ -86,7 +108,7 @@ fn measure_tabs(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App) needs { ui.W
         s.tabs.list[i].measured = true
         changed = true
     }
-    if changed { s.tabs.seen = .None; s.lay_tabs() }
+    if changed { s.lay_tabs() }
 }
 
 fn App.wheel_tabs(mut s: App, by: f32, precise: bool) {
@@ -99,9 +121,11 @@ fn App.found_open(s: App, text: str) -> Vec<PickRow> {
     let out: Vec<PickRow> = []
     let words = pick_words(text.replace("\\", "/"))
     let names: Vec<str> = []
-    for d in s.docs { names.push(if d.path.len() > 0u64 { s.short_path(d.path).replace("\\", "/") } else { d.name() }) }
+    for d in s.docs { names.push(if d.path.len() > 0u64 { s.short_path(d.path)} else { d.name() }) }
     if words.len() == 0u64 { for i in 0u64..names.len() { out.push(s.open_row(i, names[i])) }; return out }
-    for hit in rank(words, names, true) { out.push(s.open_row(hit.index, names[hit.index])) }
+    let plain: Vec<str> = []
+    for x in names { plain.push(x.replace("\\", "/")) }
+    for hit in rank(words, plain, true) { out.push(s.open_row(hit.index, names[hit.index])) }
     out
 }
 
@@ -151,7 +175,7 @@ fn draw_tab(s: App, i: u64, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let width = s.tabs.list[i].width
     v.row_ix(i, ui.Box { w: .Fixed { pt: width }, h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: tab }) { mut v =>
         v.on_click(.SelectTab { index: i })
-        v.text_box("name", s.tabs.list[i].label, .Fixed { pt: width - TAB_REST }, .Hug, text)
+        v.text_box("name", s.tabs.list[i].label, .Fixed { pt: width - TAB_REST }, .Fixed { pt: TAB_LINE }, text)
         let dirty = s.docs[i].buffer.is_modified()
         let close = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(if dirty { t.dirty_dot } else { t.text_muted })), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), radius: 3.0, pad: ui.Insets.xy(0.0, 3.0) })
         v.button_box("close", if dirty { "●" } else { "×" }, .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, close, .CloseTab { id: .Some(s.docs[i].id) })
