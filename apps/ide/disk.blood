@@ -64,6 +64,7 @@ fn Document.show_text(mut d: Document, new: str) {
         d.unfold_to(d.anchor.line)
         d.reloaded += old_end - head + new_end - head
         d.closers.clear()
+        d.filling = .None
         d.indent = guess_indent(d.buffer, d.plain_indent)
         d.goal_cell = .None
         d.decorations.brackets = .None

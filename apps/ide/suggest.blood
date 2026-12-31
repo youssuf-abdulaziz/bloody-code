@@ -150,7 +150,8 @@ fn App.follow_suggest(mut s: App, typed: bool) {
     let r = s.docs[i].typed_word()
     let word = s.docs[i].buffer.line(r.start.line)[r.start.col..r.end.col].clone()
     let known = s.suggest.doc == s.docs[i].id && s.suggest.start == r.start
-    if s.suggest.open && known && (word.len() > 0u64 || s.suggest.asked) {
+    let snippet = !s.suggest.asked && s.docs[i].typed_snippet() is .Some(_)
+    if s.suggest.open && known && !snippet && (word.len() > 0u64 || s.suggest.asked) {
         s.suggest.end = r.end
         s.suggest.revision = s.docs[i].buffer.revision()
         s.fill_suggest(word)
@@ -162,7 +163,8 @@ fn App.follow_suggest(mut s: App, typed: bool) {
     for k in 0u64..word.len() { if !is_inside_char(word.byte(k)) { letters += 1u64 } }
     if !(typed || waited) || letters < SUGGEST_LETTERS || is_digit(word.byte(0u64)) || s.docs[i].anchor != s.docs[i].caret { return }
     s.docs[i].know_place()
-    if s.docs[i].in_text() { return }
+    // `Tab` makes a snippet of its word.
+    if s.docs[i].in_text() || s.docs[i].typed_snippet() is .Some(_) { return }
     s.suggest = Suggest { since: .Some(now()), doc: s.docs[i].id, revision: s.docs[i].buffer.revision(), start: r.start, end: r.end }
 }
 

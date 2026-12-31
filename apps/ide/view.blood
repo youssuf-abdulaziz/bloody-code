@@ -361,7 +361,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     }
     v.key(.F { n: 3u8 }, ui.Mods {}, .Find { act: .Next })
     v.key(.F { n: 3u8 }, ui.Mods { shift: true }, .Find { act: .Previous })
-    if s.suggest.open || (s.suggest.since is .Some(_) && !s.find.open && s.help.shown is .None) { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
+    if s.suggest.open || (s.suggest.since is .Some(_) && !s.find.open && s.help.shown is .None) { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.focus == .Editor && s.docs[s.active].filling is .Some(_) { v.key(.Escape, ui.Mods {}, .EndSnippet) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
     let root = v.style(ui.Style { bg: .Some(color(t.canvas)) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>

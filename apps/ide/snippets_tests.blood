@@ -1,0 +1,81 @@
+namespace ide
+
+test "a snippet's text and its places" {
+    let (text, stops) = expand("a $${1:one} é $$3($$2)\n\t$$0;", "  ", "\t")
+    assert text == "a one é ()\n\t  ;"
+    assert stops == [Blank { order: 1, at: 2, len: 3 }, Blank { order: 2, at: 10, len: 0 }, Blank { order: 3, at: 9, len: 0 }, Blank { order: 0, at: 15, len: 0 }]
+    let (plain, end) = expand("cost $$", "", "")
+    assert plain == "cost $$" && end == [Blank { order: 0, at: 6, len: 0 }]
+    for s in SNIPPETS { assert expand(s.body, "    ", "").1.len() > 1u64 }
+}
+
+test "Tab after a word makes a snippet, and goes through its places" {
+    let b = typing("    |\nend", "fn\t")
+    assert b.text() == "    fn name() {\n        \n    }\nend" && b.s.docs[0].selected_text() == "name"
+    b.keys("area\tx: (u8, u8)\t")
+    assert b.seen() == "    fn area(x: (u8, u8)) {\n        |\n    }\nend" && b.s.docs[0].filling is .None
+    b.keys("\t")
+    assert b.seen() == "    fn area(x: (u8, u8)) {\n            |\n    }\nend"
+}
+
+test "Shift+Tab goes back, and Escape or going elsewhere ends it" {
+    let b = typing("pub |", "struct\tPoint\t")
+    assert b.s.docs[0].selected_text() == "field"
+    b.key(.Tab, SHIFT)
+    assert b.s.docs[0].selected_text() == "Point"
+    b.key(.Tab, SHIFT)
+    b.keys("P\tx\t")
+    assert b.s.docs[0].selected_text() == "u64" && b.text() == "pub struct P {\n    x: u64\n}"
+    b.key(.Escape, ui.Mods {})
+    assert b.s.docs[0].filling is .None && b.s.docs[0].selected_text() == "u64"
+    let away = typing("one\n|", "if\t")
+    assert away.s.docs[0].filling is .Some(_)
+    away.key(.Up, ui.Mods {})
+    assert away.s.docs[0].filling is .None
+    // One step to undo.
+    let u = typing("|", "while\t")
+    u.key(.Char { ch: 122u32 }, CTRL)
+    assert u.seen() == "while|" && u.s.docs[0].filling is .None
+}
+
+test "words that are not a snippet's keep Tab as it is" {
+    for (path, text, keys, want) in [
+        ("a.blood", "|", "fnx\t", "fnx "), ("a.txt", "|", "fn\t", "fn  "), ("a.blood", "// |", "for\t", "// for  "),
+        ("a.blood", "x.|", "if\t", "x.if    "), ("a.blood", "let fn |", "for\t", "let fn for  "),
+    ] {
+        let b = typing_in(path, text, keys)
+        assert b.s.docs[0].filling is .None && b.text().trim_end() == want.trim_end()
+    }
+    let b = typing("let x = |", "match\t")
+    assert b.text() == "let x = match value {\n    pattern => \n}"
+}
+
+test "a snippet from the list of commands takes the place of the selection" {
+    let b = typing("    old|", "")
+    b.s.docs[0].select(pos(0, 4), pos(0, 7))
+    b.w.input_with(mut b.s, .Focus { id: b.s.focus_id() }, no_terminal, on)
+    editor_input(mut b.s, .Snippet { index: 4 })
+    assert b.text() == "    test \"what it shows\" {\n        \n    }" && b.s.docs[0].selected_text() == "what it shows"
+    assert b.s.can_run(.Snippet { index: 0 })
+    assert !typing_in("a.txt", "|", "").s.can_run(.Snippet { index: 0 })
+}
+
+test "the list of words leaves Tab to a snippet" {
+    let b = typing("format\n|", "fo")
+    assert b.pause()
+    b.keys("r")
+    assert !b.s.suggest.open && !b.pause()
+    b.keys("\t")
+    assert b.s.docs[0].selected_text() == "item"
+    // In a place of a snippet it takes the word, and Tab goes on after that.
+    b.keys("form")
+    assert b.pause()
+    b.keys("\t\t")
+    assert b.text() == "format\nfor format in list {\n    \n}" && b.s.docs[0].selected_text() == "list"
+}
+
+test "a snippet at the bottom of the window is all in view" {
+    let b = typing("${"a\n".repeat(100u64)}|", "test\t")
+    let d = b.s.docs[0]
+    assert d.vp.first_line + d.vp.rows > 102u64 && d.caret.line == 100u64 && d.vp.first_line <= 100u64
+}

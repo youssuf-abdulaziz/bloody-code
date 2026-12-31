@@ -1,0 +1,164 @@
+namespace ide
+
+// Small pieces of code with places to fill in. `$1` is a place, `${1:name}` one with a word in it, and
+// `$0` is where the caret ends up.
+
+struct Snippet {
+    /// What is typed before `Tab`.
+    word: str
+    name: str
+    body: str
+    /// Whether it only makes sense at the start of a line, or after `pub`.
+    first: bool = true
+}
+
+const SNIPPETS: Vec<Snippet> = [
+    Snippet { word: "fn", name: "Function", body: "fn $${1:name}($$2) {\n\t$$0\n}" },
+    Snippet { word: "struct", name: "Struct", body: "struct $${1:Name} {\n\t$${2:field}: $${3:u64}$$0\n}" },
+    Snippet { word: "enum", name: "Enum", body: "enum $${1:Name} {\n\t$${2:First}$$0\n}" },
+    Snippet { word: "match", name: "Match", body: "match $${1:value} {\n\t$${2:pattern} => $$0\n}", first: false },
+    Snippet { word: "test", name: "Test", body: "test \"$${1:what it shows}\" {\n\t$$0\n}" },
+    Snippet { word: "for", name: "For Loop", body: "for $${1:item} in $${2:list} {\n\t$$0\n}" },
+    Snippet { word: "while", name: "While Loop", body: "while $${1:condition} {\n\t$$0\n}" },
+    Snippet { word: "if", name: "If", body: "if $${1:condition} {\n\t$$0\n}", first: false },
+]
+
+/// A place to fill in, in bytes from the start of the text.
+@derive(Copy, Eq, Show)
+struct Blank {
+    order: u64
+    at: u64
+    len: u64
+}
+
+/// The places of a snippet that is being filled in, in the order they are visited. `$0` is the last.
+@derive(Eq, Show)
+struct Filling {
+    stops: Vec<Blank>
+    /// The place the caret is in.
+    on: u64 = 0
+    /// Of the text, when the places were last right.
+    bytes: u64 = 0
+    revision: u64 = 0
+}
+
+/// The text of a snippet and its places. `indent` is one level, and `start` goes before each further line.
+fn expand(body: str, indent: str, start: str) -> (str, Vec<Blank>) {
+    let out = ""
+    let stops: Vec<Blank> = []
+    let i = 0u64
+    while i < body.len() {
+        let b = body.byte(i)
+        if b == '\t' { out.push(indent); i += 1u64; continue }
+        if b == '\n' { out.push("\n"); out.push(start); i += 1u64; continue }
+        let open = i + 1u64 < body.len() && body.byte(i + 1u64) == '{'
+        let k = if open { i + 2u64 } else { i + 1u64 }
+        if b != '$' || k >= body.len() || !is_digit(body.byte(k)) {
+            let end = after_char(body, i)
+            out.push(body[i..end])
+            i = end
+            continue
+        }
+        let order = 0u64
+        while k < body.len() && k < i + 6u64 && is_digit(body.byte(k)) { order = order * 10u64 + (body.byte(k) - '0').to_u64(); k += 1u64 }
+        let at = out.len()
+        if open {
+            if k < body.len() && body.byte(k) == ':' { k += 1u64 }
+            let from = k
+            while k < body.len() && body.byte(k) != '}' { k += 1u64 }
+            out.push(body[from..k])
+            if k < body.len() { k += 1u64 }
+        }
+        stops.push(Blank { order, at, len: out.len() - at })
+        i = k
+    }
+    if !stops.any(|s| s.order == 0u64) { stops.push(Blank { order: 0, at: out.len(), len: 0 }) }
+    stops.sort_by(|a, b| {
+        let x = if a.order == 0u64 { std.u64.MAX } else { a.order }
+        let y = if b.order == 0u64 { std.u64.MAX } else { b.order }
+        if x < y { .Less } else if x > y { .Greater } else { .Equal }
+    })
+    (out, stops)
+}
+
+/// The snippet whose word was just typed.
+fn Document.typed_snippet(mut d: Document) -> Option<u64> {
+    if !d.is_blood() || d.caret != d.anchor { return .None }
+    let r = d.word_at(d.caret)
+    if r.end != d.caret || r.start == r.end { return .None }
+    let text = d.buffer.line(d.caret.line)
+    let head = text[..r.start.col].trim().clone()
+    let glued = r.start.col > 0u64 && !is_blank(text.byte(r.start.col - 1u64))
+    let word = text[r.start.col..r.end.col].clone()
+    if glued { return .None }
+    for i in 0u64..SNIPPETS.len() {
+        if SNIPPETS[i].word != word || (SNIPPETS[i].first && head != "" && head != "pub") { continue }
+        d.know_place()
+        return if d.in_text() { .None } else { .Some(i) }
+    }
+    .None
+}
+
+/// Puts a snippet in place of `r`, and selects the first place to fill in.
+fn Document.insert_snippet(mut d: Document, r: ide_editor.Range, index: u64) {
+    let was = (d.caret, d.anchor)
+    let start = indent_of(d.buffer.line(r.start.line)[..r.start.col]).clone()
+    let (text, stops) = expand(SNIPPETS[index].body, d.indent, start)
+    let from = d.buffer.offset_of(r.start.line, r.start.col)
+    d.buffer.end_typing()
+    if !d.buffer.replace(r.start.line, r.start.col, d.count_bytes(r), text) { return }
+    for i in 0u64..stops.len() { stops[i].at += from }
+    let to = d.buffer.position_of(stops[0u64].at + stops[0u64].len)
+    d.buffer.set_carets(was.0, to)
+    d.buffer.set_selected(was.0, was.1)
+    d.edited(to)
+    // All of it is in view when it fits.
+    d.scroll_to(d.buffer.position_of(from + text.len()).line)
+    d.filling = .Some(Filling { stops, bytes: d.buffer.byte_len(), revision: d.buffer.revision() })
+    d.visit(0u64)
+}
+
+/// Goes to a place, with what is in it selected. The last one ends the filling in.
+fn Document.visit(mut d: Document, on: u64) {
+    let .Some(f) = std.mem.take(mut d.filling) else { return }
+    let s = f.stops[on]
+    d.select(d.buffer.position_of(s.at), d.buffer.position_of(s.at + s.len))
+    d.scroll_to(d.caret.line)
+    f.on = on
+    if on + 1u64 < f.stops.len() { d.filling = .Some(move f) }
+}
+
+/// Moves the places along with what was typed. Ends the filling in once the caret or an edit is elsewhere.
+fn Document.follow_filling(mut d: Document) {
+    let .Some(f) = std.mem.take(mut d.filling) else { return }
+    let bytes = d.buffer.byte_len()
+    let s = f.stops[f.on]
+    if s.len + bytes < f.bytes { return }
+    let len = s.len + bytes - f.bytes
+    let caret = d.buffer.offset_of(d.caret.line, d.caret.col)
+    if caret < s.at || caret > s.at + len { return }
+    if d.buffer.revision() != f.revision {
+        for i in 0u64..f.stops.len() { if i != f.on && f.stops[i].at >= s.at + s.len { f.stops[i].at = f.stops[i].at + bytes - f.bytes } }
+        f.stops[f.on].len = len
+        f.bytes = bytes
+        f.revision = d.buffer.revision()
+    }
+    d.filling = .Some(move f)
+}
+
+/// `Tab` and `Shift+Tab` in a snippet, and `Tab` after the word of one. Returns false when they mean
+/// something else.
+fn Document.snippet_tab(mut d: Document, back: bool) -> bool {
+    d.follow_filling()
+    if d.filling is .Some(f) {
+        let on = f.on
+        if back && on == 0u64 { return true }
+        d.visit(if back { on - 1u64 } else { on + 1u64 })
+        return true
+    }
+    if back { return false }
+    let .Some(index) = d.typed_snippet() else { return false }
+    let r = d.word_at(d.caret)
+    d.insert_snippet(r, index)
+    true
+}
