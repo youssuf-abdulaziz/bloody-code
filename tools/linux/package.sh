@@ -81,6 +81,7 @@ deb=$work/deb
 install -d "$deb/DEBIAN" "$deb/usr/bin" "$deb/usr/lib/bloody-code" "$deb/usr/share/applications" "$deb/usr/share/doc/bloody-code" "$deb/usr/share/icons/hicolor/scalable/apps"
 cp -r "$app/bloody-code" "$app/bin" "$app/lib" "$app/version.txt" "$deb/usr/lib/bloody-code/"
 ln -s ../lib/bloody-code/bin/bloody-code "$deb/usr/bin/bloody-code"
+ln -s ../lib/bloody-code/bin/bloody-code "$deb/usr/bin/bcode"
 sed 's|@PROGRAM@|/usr/lib/bloody-code/bloody-code|' "$app/share/bloody-code.desktop" > "$deb/usr/share/applications/bloody-code.desktop"
 cp "$app/share/bloody-code.svg" "$deb/usr/share/icons/hicolor/scalable/apps/"
 for size in 48 128 256; do install -D -m 644 "$app/share/bloody-code-$size.png" "$deb/usr/share/icons/hicolor/${size}x$size/apps/bloody-code.png"; done
