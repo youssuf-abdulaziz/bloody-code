@@ -1,5 +1,8 @@
 ; The setup program: unpacks everything into a temporary folder and runs install.ps1 there, which does the work.
-; Made by package.ps1. /S installs without a window.
+; Made by package.ps1. /S installs without a window. For a test, /DARGS="..." gives install.ps1 other places.
+!ifndef ARGS
+    !define ARGS ""
+!endif
 Unicode true
 !include MUI2.nsh
 !include x64.nsh
@@ -40,7 +43,7 @@ Section
     ; This program is a 32-bit one, and Sysnative is where it finds the 64-bit PowerShell.
     ; Started from PowerShell 7, it would look for its modules in the wrong place.
     System::Call 'kernel32::SetEnvironmentVariable(t "PSModulePath", p 0)'
-    nsExec::ExecToLog '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\app\install.ps1"'
+    nsExec::ExecToLog '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\app\install.ps1" ${ARGS}'
     Pop $0
     StrCmp $0 "0" done
     SetErrorLevel 1

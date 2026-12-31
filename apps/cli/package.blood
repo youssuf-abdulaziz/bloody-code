@@ -3,4 +3,8 @@ Package {
     version: "0.1.0"
     entry: "cli.main"
     caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    ffi: Ffi {
+        // Puts Microsoft's C++ runtime into the program. VCRUNTIME140.dll is not on every Windows computer.
+        windows: Link { libs: ["libvcruntime"] }
+    }
 }

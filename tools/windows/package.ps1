@@ -2,7 +2,7 @@
 #   bloody-code-<version>-windows-x64-portable.zip   unpack and run; keeps everything in its own folder
 #   bloody-code-<version>-windows-x64-setup.exe      installs for one user, without administrator rights
 # Needs Blood and LLVM, see the README, and NSIS 3 for the setup program (winget install NSIS.NSIS). With -NoSetup
-# only the first is made. Works in Windows PowerShell 5.1 and PowerShell 7.
+# only the first is made, and the folder for setup.nsi stays; makensis can do the rest on another system. Works in Windows PowerShell 5.1 and PowerShell 7.
 param([string]$Out = '', [switch]$NoSetup)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
