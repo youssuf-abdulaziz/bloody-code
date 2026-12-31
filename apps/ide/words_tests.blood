@@ -1,0 +1,58 @@
+namespace ide
+
+fn Bench.words(b: Bench) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for r in b.s.docs[b.s.active].decorations.words { out.push((r.start.line, r.start.col)) }
+    out
+}
+
+test "the word at the caret is marked where it stands alone, until something is typed" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a.txt", std.bytes.of_str("let naïve = one\nnaïve + naïves\n\n  one(naïve)"))?
+        let b = opened(["/a.txt"])
+        b.s.docs[0].move_to(pos(0, 6), false)
+        b.s.settle()
+        assert b.words() == [(0, 4), (1, 0), (3, 6)]
+        b.s.docs[0].select(pos(0, 4), pos(0, 10))
+        b.s.settle()
+        assert b.words().len() == 3u64
+        b.s.docs[0].select(pos(0, 4), pos(0, 9))
+        b.s.settle()
+        assert b.words().len() == 0u64
+        b.s.docs[0].move_to(pos(3, 5), false)
+        b.s.settle()
+        assert b.words() == [(0, 13), (3, 2)]
+        b.s.type_text("s")
+        b.s.settle()
+        assert b.words().len() == 0u64
+        b.s.docs[0].move_to(pos(2, 0), false)
+        b.s.settle()
+        assert b.words().len() == 0u64
+    }
+}
+
+test "the status bar switches how lines end, and saving writes them that way" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a.blood", std.bytes.of_str("one\ntwo\n"))?
+        let b = opened(["/a.blood"])
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .SwitchEol, mut cmds)
+        assert b.s.docs[0].format.crlf && b.s.docs[0].buffer.is_modified()
+        b.frame()
+        b.press('s')
+        assert on_disk("/a.blood") == "one\r\ntwo\r\n" && !b.s.docs[0].buffer.is_modified()
+        assert language_title(b.s.docs[0].language) == "Blood"
+    }
+}
+
+test "a file of one line keeps the line ending that was chosen" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        let b = opened(["/a"])
+        let windows = b.s.docs[0].format.crlf
+        b.s.switch_eol()
+        b.s.type_text("\n")
+        b.s.settle()
+        assert b.s.docs[0].format.crlf != windows
+    }
+}

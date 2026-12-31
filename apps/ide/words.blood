@@ -1,0 +1,72 @@
+namespace ide
+
+// The other places of the word at the caret, and what the status bar says about the file.
+
+/// Longer lines are not searched, because all of them would be read for every frame.
+const MAX_WORD_LINE: u64 = 10_000u64
+
+/// The word at the caret, or the selected one. Empty for anything else.
+fn Document.word_shown(d: Document) -> str {
+    if d.typing || d.caret.line != d.anchor.line { return "" }
+    let text = d.buffer.line(d.caret.line)
+    if text.len() > MAX_WORD_LINE { return "" }
+    let r = d.word_at(d.caret)
+    if d.selection() is .Some(chosen) { if chosen != r { return "" } }
+    text[r.start.col..r.end.col].clone()
+}
+
+/// Finds the word in the rows up to `end`.
+fn Document.mark_words(mut d: Document, end: u64) {
+    d.decorations.words = []
+    let word = d.word_shown()
+    if word.len() == 0u64 { return }
+    let line = d.line_in(std.num.min<u64>(d.vp.first_line, d.rows() - 1u64))
+    for _ in d.vp.first_line..end {
+        let text = d.buffer.line(line)
+        if text.len() <= MAX_WORD_LINE {
+            let i = 0u64
+            while i + word.len() <= text.len() {
+                if !is_word_byte(text.byte(i)) { i += 1u64; continue }
+                let from = i
+                while i < text.len() && is_word_byte(text.byte(i)) { i += 1u64 }
+                if i - from == word.len() && text[from..i] == word { d.decorations.words.push(ide_editor.Range { start: pos(line, from), end: pos(line, i) }) }
+            }
+        }
+        line = d.decorations.folds.next_line(line + 1u64)
+    }
+}
+
+/// Saving writes the other kind of line ending from now on.
+fn App.switch_eol(mut s: App) {
+    s.refocus = true
+    if s.welcome() { return }
+    let i = s.active
+    s.docs[i].format.crlf = !s.docs[i].format.crlf
+    // What the user chose counts more than the settings.
+    s.docs[i].one_line = false
+    if s.docs[i].path.len() == 0u64 { return }
+    s.docs[i].buffer.mark_unsaved()
+    s.docs[i].backed_up = .None
+}
+
+fn language_title(name: str) -> str {
+    match name {
+        "" | "txt" => "Plain Text"
+        "blood" => "Blood"
+        "md" => "Markdown"
+        "py" => "Python"
+        "js" => "JavaScript"
+        "ts" => "TypeScript"
+        "rs" => "Rust"
+        "go" => "Go"
+        "sh" => "Shell"
+        "rb" => "Ruby"
+        "cpp" | "cc" | "hpp" => "C++"
+        "cs" => "C#"
+        "h" => "C"
+        "yml" => "YAML"
+        "java" => "Java"
+        "log" => "Log"
+        _ => name.upper()
+    }
+}
