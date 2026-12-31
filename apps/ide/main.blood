@@ -154,11 +154,12 @@ pub fn main() -> u8 {
         }
         if plan == .Budgets { return measure_budgets() }
         // Measurements keep their hands off what the user has.
-        let place: Option<str> = if plan == .Use { .None } else { .Some(if plan == .Typing || paths.len() == 0u64 { scratch_folder() } else { paths[0].clone() }) }
+        let own = plan == .Typing || (plan != .Use && paths.len() == 0u64)
+        let place: Option<str> = if plan == .Use { .None } else { .Some(if own { scratch_folder() } else { paths[0].clone() }) }
         let shot = if plan == .Typing && paths.len() > 0u64 { paths[0].clone() } else { "" }
         if plan != .Use { paths = [] }
         let code = start(paths, place, plan, shot)
-        if plan == .Typing && place is .Some(dir) { std.sys.Fs.remove_tree(dir) ?? () }
+        if own && place is .Some(dir) { clean_up(dir) }
         code
     }
 }

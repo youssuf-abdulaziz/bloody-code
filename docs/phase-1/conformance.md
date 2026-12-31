@@ -26,10 +26,10 @@ This is a check of the code and its tests against the documents, not yet the ful
 | 5. Go to line, back and forward | Met | |
 | 6. Blood | Partly | A stopped server is started again or reported in the status bar, and the Problems and Output panels have a button to restart it. There is no notification |
 | 7. Terminal | Partly | Pasting into PowerShell is open. After a clean `exit` the panel closes, as in VS Code, instead of keeping the last screen as the MVP says |
-| 8. Command palette, quick open | Partly | Works and is tested, but not that it stays within 100 ms with 50,000 files |
+| 8. Command palette, quick open | Met | |
 | 9. Settings, themes, keys | Partly | Unknown settings are kept, but not mentioned in a log. Five settings, among them the font, can only be changed in the file, not on the settings page. `files.autoSave` is not on the page, and only `"off"` is accepted, as the MVP says |
 | 10. Saved state, recovery, changes on disk | Partly | The window's size and position are not kept. Saving does not keep hard links or, on Windows, the hidden flag and the file's own access rules |
-| 11. Nothing blocks the window | Partly | Opening and saving files run on the window's thread, see [the architecture](#3-the-architecture). That no wait is longer than 50 ms is not measured |
+| 11. Nothing blocks the window | Partly | Opening and saving files run on the window's thread, see [the architecture](#3-the-architecture). With 10 MB that takes 26 ms at most on a fast laptop, within the 50 ms |
 | 12. Keyboard, screen readers, platform | Partly | Names and roles are tested without a window. A real screen reader and less motion are open |
 | [Shortcuts](../mvp.md#commands-and-default-shortcuts-mvp) | Partly | All are bound as listed on Windows. `commands_tests` compares every shortcut that is shown with what it does. Three differ on macOS (Replace, Back, Forward) |
 
@@ -47,26 +47,28 @@ This is a check of the code and its tests against the documents, not yet the ful
 | 8. Terminal, `blood test`, kill | Partly | `session_tests` in `pkg/ide_terminal`, `acceptance_tests`; `blood test` typed into the terminal is open |
 | 9. Check and run | Met | `acceptance_tests`, `tools_tests`, with the real `blood` |
 | 10. Changes on disk | Met | `disk_tests` |
-| 11. Killed while typing | Partly | `recovery_tests`; tried on Windows, but not 20 times |
+| 11. Killed while typing | Met | `recovery_tests`; `--measure-budgets` kills the app 20 times |
 | 12. Cancel, discard, start again | Met | `files_tests`, `session_tests`, `folding_tests` |
 
 Steps 1 to 9 with only the keyboard, in one go on a clean Windows, are open.
 
 ### Speed ([budgets](../mvp.md#performance-budgets))
 
+Measured on a fast laptop with Windows; the numbers and what they leave out are in [measurements.md](measurements.md). The slower computer that the MVP names is open for all of them, so none is more than partly met.
+
 | Budget | State | Measured |
 |---|---|---|
-| Key to picture, 10,000 lines: 16 ms p95 | Partly | 4.8 ms at most on the Windows laptop ([log](../phase-0/evidence/s2_live_typing.txt)). Measured once, before most of the app was built, and without selection, matches and errors on screen; to be repeated |
-| Key to picture, a million lines: 33 ms p95 | Partly | The same run |
-| Open 1 MB / 10 MB: 200 / 800 ms | Partly | `spikes/s2_editor` without a window |
-| Find: 100 ms / 50 ms p95 | Partly | `spikes/s2_editor` without a window |
-| Quick open, 50,000 files: 100 ms | Partly | The test allows 1,000 ms |
-| Word completion: 50 ms p95 | Open | |
-| Cold start 1.5 s, warm start 0.8 s | Open | |
-| Folder with 10,000 files: 1 s | Open | |
-| Memory: 250 MB, 500 MB with terminal and server | Open | |
-| At most 2 s of typing lost, 20 of 20 | Partly | Text is copied about every second, less often when a copy takes long; the drill is open |
-| No wait over 50 ms | Open | |
+| Key to picture, 10,000 lines: 16 ms p95 | Partly | 5.3 ms |
+| Key to picture, a million lines: 33 ms p95 | Partly | 5.7 ms |
+| Open 1 MB / 10 MB: 200 / 800 ms | Partly | 10 / 45 ms |
+| Find: 100 ms / 50 ms p95 | Partly | 13 / 12 ms |
+| Quick open, 50,000 files: 100 ms | Partly | 10 ms p95 |
+| Word completion: 50 ms p95 | Partly | 13 ms |
+| Cold start 1.5 s, warm start 0.8 s | Partly | 237 ms at most, warm. A first start after switching the computer on is open |
+| Folder with 10,000 files: 1 s | Partly | 25 ms |
+| Memory: 250 MB, 500 MB with terminal and server | Partly | 207 MB, 331 MB |
+| At most 2 s of typing lost, 20 of 20 | Partly | 942 ms at most, 20 of 20 |
+| No wait over 50 ms | Partly | 26 ms at most |
 
 ### Tests ([plan](../mvp.md#quality-bar-and-test-plan))
 
@@ -77,7 +79,7 @@ Steps 1 to 9 with only the keyboard, in one go on a clean Windows, are open.
 | Views without a window | Met | |
 | Whole script against the packaged app | Partly | Parts are tried by hand on Windows for each change |
 | By hand: two weeks of use, 100 tabs, full disk, no permission | Open | |
-| All budgets on every change | Missing | Typing, opening and finding were measured by GitHub's checks, which are not used now |
+| All budgets on every change | Partly | `--measure-budgets` and `--measure-typing` measure them all with one command each, but nobody runs them for every change by itself |
 
 ## 2. The roadmap
 
@@ -85,10 +87,10 @@ Steps 1 to 9 with only the keyboard, in one go on a clean Windows, are open.
 
 | Demand | State | |
 |---|---|---|
-| Live measurements on Windows | Partly | Typing passed once, early on, and is to be repeated. A real input method, clipboard and resizing at several scalings are open |
+| Live measurements on Windows | Partly | Typing passes. A real input method, clipboard and resizing at several scalings are open |
 | Acceptance script on a clean machine | Open | See above |
-| Budgets pass on every change | Missing | See above |
-| No known loss of data, 20 of 20 kills | Partly | No loss is known; the drill is open |
+| Budgets pass on every change | Partly | See above |
+| No known loss of data, 20 of 20 kills | Met | [20 of 20](measurements.md) |
 | 10 people use it for two weeks | Open | Needs Youssef |
 | A new contributor can build, test and package with the README alone | Missing | The README describes Phase 0 |
 | Release `0.1.0` | Missing | |
@@ -102,7 +104,7 @@ Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel,
 | Rule | State | How it is |
 |---|---|---|
 | First-party code is Blood | Met | C only as a thin layer to Windows, in `pkg/ide_dialogs` |
-| Slow work never on the window's thread | **Differs** | Folders, the list of names, the server, the commands and the recovery copies have their own threads. Opening, saving, looking at open files, ranking in quick open, Replace All and ending a terminal run on the window's thread |
+| Slow work never on the window's thread | **Differs** | Folders, the list of names, the server, the commands and the recovery copies have their own threads. Opening, saving, looking at open files, copying the text for recovery, ranking in quick open, Replace All and ending a terminal run on the window's thread |
 | Queues have a limit ([§3.3](../architecture.md#33-backpressure)) | **Differs** | Only the one for recovery copies |
 | Atomic saves, own copies after a crash, changes on disk | Partly | [§8.2](../architecture.md#82-atomic-writes-and-self-write-suppression), [§11.3](../architecture.md#113-recovery-journal). The checksum and damage at every byte are tested. Hard links and, on Windows, the hidden flag and own access rules are lost on saving |
 | A project can't choose which programs run | Met | `blood.lsp.path` and the shell only count from the user's own settings |
@@ -110,7 +112,7 @@ Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel,
 | Text knows nothing of windows; the editor builds on it | Met | `ide_text`, `ide_editor` |
 | Packages of [§4](../architecture.md#4-repository-and-module-boundaries), `apps/ide` only puts them together | **Differs** | Packages are in `pkg/`. Commands, settings, files, explorer, language, tools and saved state are in `apps/ide` |
 | Commands have the IDs of VS Code, and conditions ([§5.2](../architecture.md#52-commands), [§5.3](../architecture.md#53-context-keys-and-when-clauses)) | **Differs** | Commands have the IDs of VS Code, or one that begins with `bloodIde.`, and the palette finds them by it. The IDs are in the code and not in `tools/compat/command_map.json`. Menus and palette share one list; the shortcuts are bound separately, and `commands_tests` compares them with the keys shown. No `when` |
-| Text as a tree of pieces, columns in UTF-16 ([§6.1](../architecture.md#61-representation)) | **Differs** | A list of lines, columns in bytes; converted for the language server. A million lines stayed within the budget when typing was measured |
+| Text as a tree of pieces, columns in UTF-16 ([§6.1](../architecture.md#61-representation)) | **Differs** | A list of lines, columns in bytes; converted for the language server. A million lines stay within the budget for typing |
 | Files are watched by the system | **Differs** | The app looks at open files about once a second and at folders every two |
 | Saved state has a version and is never overwritten when it can't be read ([§11.2](../architecture.md#112-state-files)) | Met | `session_tests`. A file that is damaged or from a newer app is set aside as `.bak` with a message, and a window that is open leaves the file of a newer app alone |
 | Places of settings and state ([§11.1](../architecture.md#111-data-locations)) | **Differs** | The folder is `Bloody Code` and not `BloodIDE`, with one `session.json` for all projects |
@@ -122,5 +124,5 @@ What to do about the rows that differ:
 
 - **Packages, and conditions for commands,** matter as soon as people can change shortcuts, which is Phase 2, and extensions, which is Phase 4. Moving code out of `apps/ide` should be the first work of Phase 2.
 - **The list of lines** can stay until a budget fails. The change would be inside `ide_text`.
-- **Files on the window's thread:** measure the longest wait first. What is over 50 ms moves to a thread before Phase 1 ends.
+- **Files on the window's thread:** the longest wait is 26 ms with 10 MB, so they can stay there in Phase 1. A slow disk or a network drive can still hold the window up; Phase 2 moves them to a thread.
 - **Looking once a second** can stay for one folder. Large projects in Phase 2 need the system's own messages.

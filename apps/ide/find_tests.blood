@@ -406,3 +406,20 @@ test "a search that is still going follows edits" {
         assert b.has_all_matches()
     }
 }
+
+test "matches stay right with another file, and with a text that was loaded again" {
+    let b = finding("ab\nx\nab", "ab")
+    assert b.has_all_matches() && b.s.docs[0].decorations.matches.len() == 2u64
+    b.s.add_document(Document.new("", "ab ab ab\nab"))
+    let _ = b.s.docs[0].buffer.insert(0u64, 0u64, "ab\n")
+    while b.s.find_due() { b.s.settle() }
+    assert b.s.docs[b.s.active].decorations.matches.len() == 4u64 && b.s.docs[0].decorations.matches.len() == 0u64
+    b.s.active = 0u64
+    let _ = b.s.docs[0].buffer.insert(0u64, 0u64, "ab ")
+    while b.s.find_due() { b.s.settle() }
+    assert b.has_all_matches() && b.s.docs[0].decorations.matches.len() == 4u64
+    b.s.docs[0].show_text("x\nab\n")
+    let _ = b.s.docs[0].buffer.insert(0u64, 0u64, "ab")
+    while b.s.find_due() { b.s.settle() }
+    assert b.has_all_matches() && b.s.docs[0].decorations.matches.len() == 2u64
+}

@@ -36,6 +36,8 @@ const MAX_WAIT_NS: u64 = 50_000_000u64
 const NEVER: u64 = 1_000_000_000_000_000u64
 const STARTS: u64 = 20u64
 const KILLS: u64 = 20u64
+/// For the app alone, with three files.
+const MAX_MEMORY: u64 = 250_000_000u64
 const MAX_LOST_NS: u64 = 2_000_000_000u64
 const PATIENCE_NS: u64 = 30_000_000_000u64
 
@@ -130,20 +132,35 @@ fn listen(flag: str, place: str, stop: |Vec<str>| -> bool) -> (Vec<str>, u64, u6
     let ended = now()
     // On Windows this ends it at once, elsewhere it is a kill that cannot be refused.
     if (child.wait_within(0u64) ?? .None) is .None && !stop(lines) { let _ = child.wait_within(2_000u64 * MS) ?? .None }
+    if (child.wait_within(0u64) ?? .None) is .Some(.Code { code: 0 }) { lines.push("ended well") }
     child.abort()
     (lines, began, ended)
 }
 
-fn measure_starts(name: str, place: str, limit: u64) -> bool needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+/// What is wrong with a start that said `lines`, or nothing.
+fn start_problem(lines: Vec<str>, tabs: u64, most_memory: u64) -> str {
+    if said_number(lines, "tabs") != .Some(tabs) { return "the tabs were not there" }
+    let .Some(memory) = said_number(lines, "memory") else { return "it did not say its memory" }
+    if memory > most_memory { return "it used too much memory" }
+    if !lines.contains("ended well") { return "it did not end well" }
+    ""
+}
+
+fn measure_starts(name: str, place: str, tabs: u64, limit: u64) -> bool needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let times: Vec<u64> = []
     let memory = 0u64
+    let ok = true
+    // The budget is for three files.
+    let most = if tabs <= 3u64 { MAX_MEMORY } else { NEVER }
     for _ in 0u64..STARTS {
         let (lines, began, _) = listen("--measure-start", place, |_lines| false)?
         times.push(if said_number(lines, "ready") is .Some(at) && at > began { at - began } else { NEVER })
-        memory = std.num.max<u64>(memory, said_number(lines, "memory") ?? NEVER)
+        memory = std.num.max<u64>(memory, said_number(lines, "memory") ?? 0u64)
+        let problem = start_problem(lines, tabs, most)
+        if problem.len() > 0u64 { say("${name}: ${problem}, FAIL"); ok = false }
     }
-    say("${name}: the first took ${ms(times[0])} ms, memory at most ${memory / 1_048_576u64} MB")
-    report(name, times, 90u64, limit)
+    say("${name}: the first took ${ms(times[0])} ms, memory at most ${memory / 1_000_000u64} MB${if most == NEVER { "" } else { ", limit ${most / 1_000_000u64} MB" }}")
+    report(name, times, 90u64, limit) && ok
 }
 
 /// Kills the app while it types and looks at what can be recovered.
@@ -153,8 +170,8 @@ fn measure_kills(root: str) -> bool needs { std.sys.Process, std.sys.Stdio, std.
     for i in 0u64..KILLS {
         let place = join_path(root, "kill_${i}")
         std.sys.Fs.make_dir_all(place)?
-        // Spread over the second between two copies.
-        let typed = 60u64 + i * 7u64
+        // Spread over the second between two copies. The slower half needs fewer keys for that.
+        let typed = if i % 2u64 == 0u64 { 60u64 + i * 7u64 } else { 25u64 + i * 3u64 }
         let (lines, _, ended) = listen("--measure-endless", place, |lines| lines.len() >= typed)?
         let kept = ""
         let after = App.new([])
@@ -173,12 +190,21 @@ fn measure_kills(root: str) -> bool needs { std.sys.Process, std.sys.Stdio, std.
     fine && whole
 }
 
-fn endless_key(i: u64) -> u8 { 'a' + (i % 26u64).to_u8() }
+/// Digits, because after a letter the app works on suggestions and looks more often at what is due.
+fn endless_key(i: u64) -> u8 { '0' + (i % 10u64).to_u8() }
+
+/// Every other app gets its keys just as fast as an idle app looks around, so that no turn is without one.
+fn endless_interval(folder: str) -> u64 { if folder.ends_with("1") || folder.ends_with("3") || folder.ends_with("5") || folder.ends_with("7") || folder.ends_with("9") { 97u64 * MS } else { KEY_INTERVAL_NS } }
+
+/// Removes what was made for measuring, and says when some of it stays.
+fn clean_up(dir: str) needs { std.sys.Fs, std.sys.Stdio } {
+    try { std.sys.Fs.remove_tree(dir)? } catch { std.sys.IoError { kind, .. } => say("Could not remove ${dir}: ${kind.message()}") }
+}
 
 fn measure_budgets() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let root = scratch_folder()
     let ok = try { measure_all(root)? } catch { std.sys.IoError { kind, .. } => { say("Could not measure: ${kind.message()}"); false } }
-    std.sys.Fs.remove_tree(root) ?? ()
+    clean_up(root)
     if ok { 0u8 } else { 1u8 }
 }
 
@@ -188,7 +214,7 @@ fn measure_all(root: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Pro
         let place = join_path(root, "start_${count}")
         std.sys.Fs.make_dir_all(place)?
         if count > 0u64 { write_space(join_path(place, SESSION_NAME), sample_space(join_path(place, "files"), count, 1_000u64)?)? }
-        if !measure_starts(name, place, limit)? { ok = false }
+        if !measure_starts(name, place, count, limit)? { ok = false }
     }
     if !measure_kills(root)? { ok = false }
     make_files(join_path(root, "small"), 100u64, 100u64)?

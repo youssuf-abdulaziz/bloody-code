@@ -13,8 +13,11 @@ fn carry_out(plan: Plan, shot: str, mut r: ui.app.Runner<ui.app.Main, Msg>, mut 
         .Window => ok = measure_window(mut r, mut s, mut term, mut b, l)
         .Start => {
             let w = Waits {}
-            let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| s.docs[s.active].colored && s.tree.waiting == 0u64)
-            say("ready ${now()}")
+            let took = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| s.docs[s.active].colored && s.tree.waiting == 0u64)
+            if took != NEVER { say("ready ${now()}") }
+            let tabs = 0u64
+            for d in s.docs { if d.path.len() > 0u64 && d.buffer.line_count() > 1u64 { tabs += 1u64 } }
+            say("tabs ${tabs}")
             let rested = now() + 1_500u64 * MS
             while now() < rested && step(mut r, mut s, mut term, mut b, l, IDLE_WAIT_MS) {}
             say("memory ${std.perf.rss_bytes() ?? NEVER}")
@@ -24,8 +27,9 @@ fn carry_out(plan: Plan, shot: str, mut r: ui.app.Runner<ui.app.Main, Msg>, mut 
             let seen = 0u64
             let posted = 0u64
             let next = now()
+            let every = endless_interval(folder_of(s.yours.path))
             while step(mut r, mut s, mut term, mut b, l, 1u64) {
-                if posted == seen && now() >= next { let _ = post_char(handle, endless_key(posted)); posted += 1u64; next = now() + KEY_INTERVAL_NS }
+                if posted == seen && now() >= next { let _ = post_char(handle, endless_key(posted)); posted += 1u64; next = now() + every }
                 if s.docs[s.active].caret.col > seen { seen += 1u64; say("key ${now()}") }
             }
         }
@@ -46,12 +50,22 @@ fn until_drawn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Ter
         if !step(mut r, mut s, mut term, mut b, l, 0u64) { return NEVER }
         w.note(now() - began)
         if was && !frame_pending(mut r) {
+            if !frame_drawn(mut r) { r.invalidate(ui.app.MAIN); continue }
             while ui.WindowHost.gpu_fence(r.window_handle(ui.app.MAIN), 0u64) != 0u64 {}
             return now() - from
         }
     }
     NEVER
 }
+
+/// Says when something did not happen, because then its time means nothing.
+fn happened(what: str, ok: bool) -> bool needs { std.sys.Stdio } {
+    if !ok { say("${what} did not happen, FAIL") }
+    ok
+}
+
+/// Whether the file is shown, all colored.
+fn App.shows(s: App, path: str) -> bool { let d = s.docs[s.active]; d.path == path && d.colored && d.buffer.line_count() > 1u64 }
 
 /// Lets the app do what `msg` asks for, as after a key or a click.
 fn act(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut w: Waits, move msg: Msg) needs { ui.WindowHost } {
@@ -117,9 +131,10 @@ fn measure_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: 
     for (name, file, limit) in [("open 1 MB", "1mb.blood", 200u64), ("open 10 MB", "10mb.blood", 800u64)] {
         let w = Waits {}
         let from = now()
-        s.open_path(join_path(root, file))
+        let path = join_path(root, file)
+        s.open_path(path)
         w.note(now() - from)
-        let took = until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.docs[s.active].colored)
+        let took = until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.shows(path))
         if !report(name, [took], 100u64, limit * MS) { ok = false }
         if !w.report(name) { ok = false }
         w = Waits {}
@@ -133,17 +148,20 @@ fn measure_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: 
         // Long enough for a copy of the unsaved text.
         let until = now() + 3_000u64 * MS
         while now() < until { let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |_s| true) }
-        if !w.report("copying it for recovery") { ok = false }
+        let copied = s.docs[s.active].backed_up == .Some(s.docs[s.active].buffer.revision())
+        if !happened("a copy for recovery", copied) || !w.report("copying it for recovery") { ok = false }
         w = Waits {}
         act(mut r, mut s, mut w, .Save { rename: false })
-        let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| !s.docs[s.active].buffer.is_modified())
-        if !w.report("saving it") { ok = false }
+        let took = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| !s.docs[s.active].buffer.is_modified())
+        if !happened("saving", took != NEVER) || !w.report("saving it") { ok = false }
     }
 
     let w = Waits {}
-    s.open_path(join_path(root, "1mb.blood"))
+    let path = join_path(root, "1mb.blood")
+    s.open_path(path)
+    if !happened("going back to 1 MB", until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| s.shows(path)) != NEVER) { ok = false }
     act(mut r, mut s, mut w, .Find { act: .Open { replace: false } })
-    for (name, regex, terms) in [("find", false, ["value", "total", "note", "adjust", "fn compute_39999", "u64"]), ("find with an expression", true, ["va\\w+", "tot[a-z]l", "compute_\\d+9", "\\d+u64", "let \\w+ =", "ad.ust"])] {
+    for (name, regex, terms) in [("find", false, ["value", "total", "if total", "adjust", "fn compute_39996", "u64"]), ("find with an expression", true, ["va\\w+", "tot[a-z]l", "compute_\\d+9", "\\d+u64", "let \\w+ =", "ad.ust"])] {
         let firsts: Vec<u64> = []
         let updates: Vec<u64> = []
         for wanted in terms {
@@ -154,6 +172,7 @@ fn measure_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: 
             s.jump_here()
             firsts.push(until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.docs[s.active].decorations.current_match is .Some(_) || !s.find_due()))
             let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| !s.find_due())
+            if !happened("finding ${wanted}", s.docs[s.active].decorations.matches.len() > 0u64) { ok = false }
             let from = now()
             s.type_text("x")
             updates.push(until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| !s.find_due()))
@@ -168,10 +187,11 @@ fn measure_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: 
     if !w.report("finding") { ok = false }
     w = Waits {}
     let from = now()
+    let before = s.docs[s.active].buffer.revision()
     s.replace_every()
     w.note(now() - from)
     let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| !s.find_due())
-    if !w.report("Replace All in 1 MB") { ok = false }
+    if !happened("Replace All", s.docs[s.active].buffer.revision() != before && s.find.error.len() == 0u64) || !w.report("Replace All in 1 MB") { ok = false }
     s.close_find()
 
     w = Waits {}
@@ -202,8 +222,10 @@ fn measure_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: 
     let times: Vec<u64> = []
     for i in 0u64..40u64 {
         let from = now()
-        act(mut r, mut s, mut w, .SelectTab { index: i % s.docs.len() })
-        times.push(until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.docs[s.active].colored))
+        let path = join_path(join_path(root, "tabs"), "tab_${i % 10u64}.blood")
+        let at = s.tab_of(path) ?? 0u64
+        act(mut r, mut s, mut w, .SelectTab { index: at })
+        times.push(until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.shows(path)))
     }
     if !report("another tab", times, 95u64, 50u64 * MS) { ok = false }
     if !w.report("tabs") { ok = false }
