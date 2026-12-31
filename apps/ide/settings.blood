@@ -429,9 +429,13 @@ fn App.follow_system(mut s: App) -> bool needs { ide_dialogs.Dialogs } {
     s.system_light = ide_dialogs.Dialogs.prefers_light() ?? false
     if s.is_light() == before { return false }
     // The window and the terminal get the colors when the font is measured.
+    if s.scale != 0.0 { s.recolored = true }
     s.scale = 0.0
     true
 }
+
+/// The theme of what the window library draws itself, such as the title bar.
+fn App.ui_theme(s: App) -> ui.tokens.Theme { if s.is_light() { .Light } else { .Dark } }
 
 fn App.font_points(s: App) -> f32 { s.settings.font_size.to_f32() }
 

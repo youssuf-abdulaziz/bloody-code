@@ -245,6 +245,8 @@ struct App {
     /// The system shows light windows.
     system_light: bool = false
     next_light_look: u64 = 0
+    /// The font is only measured again for new colors.
+    recolored: bool = false
     /// The path that `Question.Delete` asks about.
     deleting: str = ""
     terminal_name: str = ""

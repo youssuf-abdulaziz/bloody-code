@@ -240,7 +240,8 @@ test "the colors follow the system until a theme is chosen" {
         // Not asked for every frame.
         assert !b.s.follow_system()
         b.s.next_light_look = 0u64
-        assert b.s.follow_system() && b.s.is_light() && b.s.scale == 0.0
+        b.s.scale = 1.0
+        assert b.s.follow_system() && b.s.is_light() && b.s.scale == 0.0 && b.s.recolored
         b.s.settings = read_all("{\"workbench.colorTheme\": \"Blood Dark\"}")?.0
         assert !b.s.is_light()
         b.s.settings = read_all("{\"workbench.colorTheme\": \"auto\"}")?.0

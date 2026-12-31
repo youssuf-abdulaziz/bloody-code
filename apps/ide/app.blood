@@ -19,7 +19,7 @@ fn window_title(s: App) -> str {
 fn measure_cells(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, scale: f32) needs { ui.WindowHost } {
     if scale == s.scale { return }
     let points = s.font_points()
-    let theme = if s.is_light() { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+    let theme = s.ui_theme()
     let width: f32 = 0.0
     let line: Option<ui.FontMetrics> = .None
     let _ = r.with_window(ui.app.MAIN) { mut sh =>
@@ -44,7 +44,8 @@ fn measure_cells(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: T
     for t in mut term.shell { t.pane.set_metrics(s.cells, points); t.set_theme(s.theme()) }
     for t in mut term.program { t.pane.set_metrics(s.cells, points); t.set_theme(s.theme()) }
     s.relayout()
-    if s.width > 0.0 { s.reveal_caret() }
+    // New colors alone move nothing.
+    if !std.mem.replace(mut s.recolored, false) && s.width > 0.0 { s.reveal_caret() }
 }
 
 fn terminal_failed(mut s: App, what: str, e: std.sys.IoError) { s.status = "${what}: ${e}" }
@@ -332,7 +333,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     let open = r.next(
         mut s,
         |s, mut sh| {
-            sh.window(ui.app.MAIN, window_title(s), START_W, START_H)
+            sh.window_with(ui.app.MAIN, window_title(s), ui.app.WindowSpec { theme: s.ui_theme(), ..ui.app.WindowSpec.standard(START_W, START_H) })
             sh.on_close(.CloseWindow)
             sh.on_quit(.CloseWindow)
         },
