@@ -298,7 +298,8 @@ static BOOL parts_of(PSECURITY_DESCRIPTOR held, PACL *rules, SECURITY_DESCRIPTOR
     return GetSecurityDescriptorControl(held, control, &revision) && GetSecurityDescriptorDacl(held, &there, rules, &usual);
 }
 
-static BOOL same_rules(PSECURITY_DESCRIPTOR a, PSECURITY_DESCRIPTOR b) {
+/* `but` are flags of a rule that may differ. */
+static BOOL same_rules(PSECURITY_DESCRIPTOR a, PSECURITY_DESCRIPTOR b, BYTE but) {
     PACL x, y;
     SECURITY_DESCRIPTOR_CONTROL p, q;
     if (!parts_of(a, &x, &p) || !parts_of(b, &y, &q) || ((p ^ q) & SE_DACL_PROTECTED) != 0) return FALSE;
@@ -308,12 +309,36 @@ static BOOL same_rules(PSECURITY_DESCRIPTOR a, PSECURITY_DESCRIPTOR b) {
     for (DWORD i = 0; i < x->AceCount; i++) {
         void *r, *s;
         if (!GetAce(x, i, &r) || !GetAce(y, i, &s)) return FALSE;
-        if (((ACE_HEADER *)r)->AceSize != ((ACE_HEADER *)s)->AceSize || memcmp(r, s, ((ACE_HEADER *)r)->AceSize) != 0) return FALSE;
+        ACE_HEADER *g = r, *h = s;
+        if (g->AceType != h->AceType || g->AceSize != h->AceSize || ((g->AceFlags ^ h->AceFlags) & ~but) != 0) return FALSE;
+        if (memcmp(g + 1, h + 1, g->AceSize - sizeof *g) != 0) return FALSE;
     }
     return TRUE;
 }
 
-/* 1 when the file is hidden, or when a rule about who may use it was not inherited from a folder. */
+/* Whether `held`, the rules of `path`, are what any new file in its folder gets. Not every rule from a folder is
+ * marked as inherited: in a folder that was never marked itself, as on many second disks, none is. */
+static BOOL rules_of_folder(const wchar_t *path, PSECURITY_DESCRIPTOR held) {
+    const wchar_t *cut = wcsrchr(path, L'\\');
+    wchar_t *folder = cut == NULL ? NULL : calloc((size_t)(cut - path) + 2u, sizeof *folder);
+    if (folder == NULL) return FALSE;
+    /* With the backslash, which the root of a disk needs. */
+    memcpy(folder, path, ((size_t)(cut - path) + 1u) * sizeof *folder);
+    PSECURITY_DESCRIPTOR above = read_rules(folder);
+    PSECURITY_DESCRIPTOR fresh = NULL;
+    HANDLE me = NULL;
+    GENERIC_MAPPING rights = { FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS };
+    BOOL same = above != NULL && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &me)
+             && CreatePrivateObjectSecurityEx(above, NULL, &fresh, NULL, FALSE, SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_CHECK, me, &rights)
+             && same_rules(held, fresh, INHERITED_ACE);
+    if (fresh != NULL) DestroyPrivateObjectSecurity(&fresh);
+    if (me != NULL) CloseHandle(me);
+    free(above);
+    free(folder);
+    return same;
+}
+
+/* 1 when the file is hidden, or when it has other rules about who may use it than its folder gives. */
 int64_t ide_dialog_own_rules(const uint8_t *path, uint64_t path_len) {
     wchar_t *file = long_path(path, path_len);
     int64_t own = FAILED_CODE;
@@ -331,6 +356,7 @@ int64_t ide_dialog_own_rules(const uint8_t *path, uint64_t path_len) {
                 void *rule;
                 if (!GetAce(rules, i, &rule) || (((ACE_HEADER *)rule)->AceFlags & INHERITED_ACE) == 0) own = 1;
             }
+            if (own == 1 && rules != NULL && (control & SE_DACL_PROTECTED) == 0 && rules_of_folder(file, held)) own = 0;
         }
         free(held);
     }
@@ -377,7 +403,7 @@ int64_t ide_dialog_make_alike(const uint8_t *from, uint64_t from_len, const uint
                 if (parts_of(held, &rules, &control) && (control & SE_DACL_AUTO_INHERITED) != 0) SetSecurityDescriptorControl(held, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ);
                 SetFileSecurityW(file, DACL_SECURITY_INFORMATION, held);
                 PSECURITY_DESCRIPTOR now = read_rules(file);
-                ok = now != NULL && same_rules(held, now);
+                ok = now != NULL && same_rules(held, now, 0);
                 free(now);
             }
             if (ok) ok = (GetFileAttributesW(file) & HIDDEN_BITS) == (bits & HIDDEN_BITS);
