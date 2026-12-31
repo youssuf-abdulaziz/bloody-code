@@ -1,0 +1,23 @@
+# Changelog
+
+## Not released yet
+
+- **Safety:** on Windows a saved file keeps its own access rules and its hidden flag. When that is not possible, the app asks before it saves.
+
+## 0.1.0 (2026-12-31)
+
+The first release, for Windows and Linux on x64.
+
+- **Editor:** tabs, syntax colors for Blood, automatic indentation and closing pairs, comments, folding, word completion, snippets, find and replace with regular expressions, undo by word, dragging text, files of up to a million lines.
+- **Workbench:** file tree with new, rename and delete, quick open, list of commands, menus, integrated terminal, settings page, light and dark colors, session and window size remembered for each folder.
+- **Blood:** errors while you type, help, go to definition, outline and symbols, check, test and run with a list of problems.
+- **Safety:** files are saved in one step, changes by other programs are noticed, and unsaved text comes back after a crash.
+- **Command:** `bloody-code` opens folders and files from a terminal, with `--goto` and `--wait`.
+- **Packages:** setup program and portable zip for Windows; `.deb`, installer and portable archive for Linux.
+
+Known limits:
+
+- No extensions, search across files, debugger, Git view or changeable shortcuts yet.
+- The Windows programs are not signed, so Windows may warn about them.
+- On Linux there are no dialogs for choosing files, so a tab made with `Ctrl+N` cannot be saved: make new files in the file tree. There is also no deleting from the tree and no screen reader support yet, and no input methods under Wayland.
+- No package for macOS.

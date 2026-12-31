@@ -489,6 +489,8 @@ fn App.relayout_around_caret(mut s: App, end: u64) {
 fn App.visible_end(s: App) -> u64 { let d = s.docs[s.active]; ide_editor.visible_range(d.rows(), d.vp).1 }
 
 fn App.reveal_caret(mut s: App) {
+    // Without a window yet every column would be too far to the right. Its first size brings this again.
+    if s.width == 0.0 { return }
     let gutter = s.gutter()
     let view_w = s.main_width().to_f64()
     let m = s.metrics

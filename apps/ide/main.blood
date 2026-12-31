@@ -145,30 +145,59 @@ fn run_app(move s: App, backups: Option<str>, plan: Plan, shot: str) -> u8 needs
     code
 }
 
+/// A place that `--goto` asks for.
+struct Landing { path: str, line: u64, column: u64 }
+
+/// Reads the `12:5` after `--goto`, both counted from 1.
+fn landing(place: str, path: str) -> Option<Landing> {
+    let parts = place.split(":")
+    if parts.len() != 2u64 { return .None }
+    let line = std.text.parse_u64(parts[0]) ?? return .None
+    let column = std.text.parse_u64(parts[1]) ?? return .None
+    .Some(Landing { path: path.clone(), line: if line > 0u64 { line - 1u64 } else { 0u64 }, column: if column > 0u64 { column - 1u64 } else { 0u64 } })
+}
+
+/// The folder `data` beside the program, when there is one. A portable copy keeps everything there, as VS Code does.
+fn portable_folder() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let own = std.sys.Process.self_path() ?? return .None
+    let data = join_path(folder_of(own), "data")
+    if is_folder(data) { .Some(data) } else { .None }
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, ide_dialogs.DialogSys, ide_dialogs.Dialogs.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
         let paths: Vec<str> = []
+        let landings: Vec<Landing> = []
         let plan = Plan.Use
         let i = 0u64
         loop {
             let arg = std.sys.Env.arg(i) ?? break
-            if Plan.named(arg) is .Some(p) { plan = p } else { paths.push(whole_path(arg)) }
             i += 1u64
+            // The command bloody-code writes it this way: --goto 12:5 FILE.
+            if arg == "--goto" {
+                let place = std.sys.Env.arg(i) ?? break
+                let path = whole_path(std.sys.Env.arg(i + 1u64) ?? break)
+                i += 2u64
+                if landing(place, path) is .Some(l) { landings.push(l) }
+                paths.push(path)
+                continue
+            }
+            if Plan.named(arg) is .Some(p) { plan = p } else { paths.push(whole_path(arg)) }
         }
         if plan == .Budgets { return measure_budgets() }
         // Measurements keep their hands off what the user has.
         let own = plan == .Typing || (plan != .Use && paths.len() == 0u64)
-        let place: Option<str> = if plan == .Use { .None } else { .Some(if own { scratch_folder() } else { paths[0].clone() }) }
+        let place: Option<str> = if plan == .Use { portable_folder() } else { .Some(if own { scratch_folder() } else { paths[0].clone() }) }
         let shot = if plan == .Typing && paths.len() > 0u64 { paths[0].clone() } else { "" }
         if plan != .Use { paths = [] }
-        let code = start(paths, place, plan, shot)
+        let code = start(paths, landings, place, plan, shot)
         if own && place is .Some(dir) { clean_up(dir) }
         code
     }
 }
 
 /// Runs the app until its window closes. In `place` it keeps what it would keep in the user's own folders.
-fn start(paths: Vec<str>, place: Option<str>, plan: Plan, shot: str) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
+fn start(paths: Vec<str>, landings: Vec<Landing>, place: Option<str>, plan: Plan, shot: str) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
     let began = now()
     let s = App.new([])
     let backups: Option<str> = if place is .Some(dir) { .Some(join_path(dir, "Backups")) } else { backup_root() }
@@ -176,6 +205,7 @@ fn start(paths: Vec<str>, place: Option<str>, plan: Plan, shot: str) -> u8 needs
     s.diary = Diary { path: diary_path(backups), process: s.language.process }
     s.note(.Info, "app", "Bloody Code ${APP_VERSION} started on ${match std.os.target() { .Windows => "Windows", .MacOs => "macOS", _ => "Linux" }}")
     s.open_all(paths)
+    for l in landings { s.go_to_column(l.path, l.line, l.column, true) }
     s.yours.path = if place is .Some(dir) { join_path(dir, SETTINGS_NAME) } else { settings_path() ?? "" }
     s.for_files = s.docs[0].path.len() > 0u64 || s.docs.len() > 1u64 || s.waiting.len() > 0u64
     s.session_file = session_path(backups)

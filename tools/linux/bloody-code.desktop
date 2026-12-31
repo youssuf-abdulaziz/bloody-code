@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Bloody Code
+GenericName=Text Editor
+Comment=Fast code editor written in Blood
+Exec="@PROGRAM@" %F
+Icon=bloody-code
+Terminal=false
+Categories=Development;TextEditor;IDE;
+MimeType=text/plain;
+StartupWMClass=bloody-code
+Keywords=code;editor;blood;

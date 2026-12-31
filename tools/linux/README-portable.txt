@@ -1,0 +1,14 @@
+Bloody Code for Linux x86-64, portable
+
+To start it:  ./bloody-code, or in a terminal ./bin/bloody-code FOLDER,
+              which gives the terminal back at once. --help lists the rest.
+What it keeps: settings, open files, logs and copies of unsaved text, all in
+              the folder data here. Take the whole folder along to take them
+              with you. Without the folder data it uses your home folder.
+To update:    unpack the new version, delete its folder data, and move the
+              folder data from here into it.
+To remove it: delete this folder.
+
+It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36), a processor
+with AVX2, and a Vulkan driver. When no window opens, bin/bloody-code --wait
+says why.
