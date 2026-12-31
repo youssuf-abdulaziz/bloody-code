@@ -63,6 +63,9 @@ fn is_tool(key: ui.KeyIn, mods: ui.Mods) -> bool {
 /// `Ctrl+Tab` changes the tab, also from the terminal.
 fn is_cycle(key: ui.KeyIn, mods: ui.Mods) -> bool { key is .Tab && !mods.opt && (if std.os.target() is .MacOs { mods.ctrl } else { mods.cmd }) }
 
+/// `F6` goes on to the next part of the window, or there would be no way out of the terminal.
+fn is_region(key: ui.KeyIn, mods: ui.Mods) -> bool { key == .F { n: 6u8 } && !mods.cmd && !mods.ctrl && !mods.opt }
+
 fn terminal_takes(kind: ui.InputKind) -> bool {
     match kind {
         .Key { key, .. } => !(key is .Hotkey { .. })

@@ -334,3 +334,63 @@ test "opening another folder drops the questions about the first" {
         std.sync.Channel.release(move answers)
     }
 }
+
+test "typing in the tree goes to the row with that name" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/w") ?? ()
+        for name in ["apple", "Banana", "berry", "beta", "my apple", "my file", "__init", "__main", "_one", "lib", "llm", "log"] { put("/w/${name}", "") }
+        let b = opened(["/w"])
+        b.read_tree()
+        b.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true })
+        b.type_tree("b")
+        assert b.s.tree.selected == "/w/Banana"
+        b.type_tree("b")
+        assert b.s.tree.selected == "/w/berry"
+        b.type_tree("e")
+        b.type_tree("t")
+        assert b.s.tree.selected == "/w/beta"
+        b.s.tree.typed_at = 0u64
+        for c in ["m", "y"] { b.type_tree(c) }
+        assert b.s.tree.selected == "/w/my apple"
+        b.key(.Space, ui.Mods {})
+        b.type_tree("f")
+        assert b.s.tree.selected == "/w/my file" && b.s.requests.len() == 0u64
+        // Another key ends the name, and Space opens the file then.
+        b.key(.Up, ui.Mods {})
+        b.type_tree("_")
+        b.type_tree("_")
+        b.type_tree("i")
+        assert b.s.tree.selected == "/w/__init"
+        b.key(.Down, ui.Mods {})
+        b.key(.Space, ui.Mods {})
+        assert b.s.requests.len() == 1u64
+        b.serve()
+        b.type_tree("b")
+        b.key(.Space, ui.Mods {})
+        assert b.s.requests.len() == 1u64
+        b.serve()
+        // A name that begins with the letter twice is only one of those it goes through.
+        let seen: Vec<str> = []
+        for _ in 0u64..5u64 { b.type_tree("l"); seen.push(b.s.tree.rows[b.s.tree.row_of(b.s.tree.selected) ?? 0u64].name.clone()) }
+        assert seen == ["lib", "llm", "log", "lib", "llm"]
+    }
+}
+
+fn Bench.type_tree(mut b: Bench, text: str) { b.w.input_with(mut b.s, .Commit { text: text.clone() }, no_terminal, on) }
+
+test "F6 goes round the parts of the window that are open" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/w") ?? ()
+        put("/w/a", "")
+        let b = opened(["/w", "/w/a"])
+        b.read_tree()
+        b.s.focus = .Editor
+        b.s.toggle_panel(.Problems)
+        let seen: Vec<Pane> = []
+        b.s.focus = .Editor
+        for _ in 0u64..3u64 { b.key(.F { n: 6u8 }, ui.Mods {}); seen.push(b.s.focus) }
+        assert seen == [.Problems, .Tree, .Editor]
+        b.key(.F { n: 6u8 }, ui.Mods { shift: true })
+        assert b.s.focus == .Tree
+    }
+}

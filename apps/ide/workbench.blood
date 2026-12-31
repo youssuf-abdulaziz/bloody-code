@@ -86,6 +86,10 @@ enum Msg {
     /// The bar about a mistake in the settings was answered.
     SettingsProblem { open: bool }
     TreeKey { key: ui.KeyIn }
+    /// Letters typed in the tree, which go to a row by its name.
+    TreeType { text: str }
+    /// Moves the keyboard between the tree, the outline, the editor and the panel.
+    NextRegion { back: bool }
     TreeDown { y: f32, clicks: u32 }
     TreeWheel { dy: f32, precise: bool }
     CollapseTree
@@ -694,7 +698,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .OpenKey || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .Prefs { .. } || msg is .Bar { .. } || msg is .ShowKeys { .. } || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .Snippet { .. } || msg is .EndSnippet || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .OpenKey || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .Prefs { .. } || msg is .Bar { .. } || msg is .ShowKeys { .. } || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeType { .. } || msg is .NextRegion { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .Snippet { .. } || msg is .EndSnippet || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -767,6 +771,8 @@ fn editor_input(mut s: App, msg: Msg) {
             s.refocus = true
         }
         .TreeKey { key } => s.tree_key(key)
+        .TreeType { text } => s.tree_type(text)
+        .NextRegion { back } => s.next_region(back)
         .TreeWheel { dy, precise } => s.tree_wheel(dy, precise)
         .CollapseTree => { s.end_edit(false); s.tree.collapse(); s.tree.clamp(s.tree_rows()); s.refocus = true }
         .TreeAct { act } => s.tree_act(act)

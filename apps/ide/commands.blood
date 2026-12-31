@@ -41,6 +41,8 @@ enum Command {
     ToggleOutput
     NextProblem
     LastProblem
+    NextPart
+    LastPart
     Suggest
     Fold
     Unfold
@@ -64,7 +66,7 @@ enum Command {
     Snippet { index: u64 }
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .AllFeatures, .SwitchEol, .TogglePanel, .NewTerminal, .KillTerminal, .EnlargePanel, .Grow, .Shrink, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .NextPart, .LastPart, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .AllFeatures, .SwitchEol, .TogglePanel, .NewTerminal, .KillTerminal, .EnlargePanel, .Grow, .Shrink, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -97,6 +99,8 @@ fn Command.title(c: Command) -> str {
         .ToggleOutput => "View: Toggle Output"
         .NextProblem => "Go: Next Problem"
         .LastProblem => "Go: Previous Problem"
+        .NextPart => "View: Focus Next Part"
+        .LastPart => "View: Focus Previous Part"
         .Suggest => "Trigger Suggest"
         .Fold => "Fold"
         .Unfold => "Unfold"
@@ -157,6 +161,8 @@ fn Command.keys(c: Command) -> str {
         .ToggleOutput => "Ctrl+Shift+U"
         .NextProblem => "F8"
         .LastProblem => "Shift+F8"
+        .NextPart => "F6"
+        .LastPart => "Shift+F6"
         .Suggest => return "Ctrl+Space"
         .Fold => "Ctrl+Shift+["
         .Unfold => "Ctrl+Shift+]"
@@ -237,6 +243,8 @@ fn Command.message(c: Command) -> Msg {
         .ToggleOutput => .ToggleOutput
         .NextProblem => .NextProblem { back: false }
         .LastProblem => .NextProblem { back: true }
+        .NextPart => .NextRegion { back: false }
+        .LastPart => .NextRegion { back: true }
         .Suggest => .Suggest { act: .Show }
         .Fold => .Fold { act: .Fold }
         .Unfold => .Fold { act: .Unfold }
