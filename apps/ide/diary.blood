@@ -73,9 +73,9 @@ fn App.note_unknown(mut s: App, path: str, keys: Vec<str>) {
 fn DiaryLine.line(e: DiaryLine, process: u64, wall: std.time.Timestamp, mono: u64) -> str {
     let ago = if mono > e.at { mono - e.at } else { 0u64 }
     let t = std.time.Timestamp { ns: wall.ns - ago.to_i64() }
-    let part = (t.ns.rem_euclid(1_000_000_000i64) / 1_000_000i64).to_u64()
+    let part = (t.ns % 1_000_000_000i64 / 1_000_000i64).to_u64()
     let zeros = if part < 10u64 { "00" } else if part < 100u64 { "0" } else { "" }
-    let second = std.time.format_rfc3339(std.time.Timestamp { ns: t.ns - t.ns.rem_euclid(1_000_000_000i64) }).replace("Z", ".${zeros}${part}Z")
+    let second = std.time.format_rfc3339(std.time.Timestamp { ns: t.ns - t.ns % 1_000_000_000i64 }).replace("Z", ".${zeros}${part}Z")
     let level = match e.level { .Info => "info", .Warning => "warning", .Error => "error" }
     // A name of a file can have a line break in it.
     let text = e.text.replace("\r", " ").replace("\n", " ")
