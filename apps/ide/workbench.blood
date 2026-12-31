@@ -629,6 +629,7 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
     s.docs[i].vp.first_line = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), top) }
     let step = if precise { dx.to_f64() } else { (dx / wheel_points()).to_f64() * s.metrics.char_width }
     s.docs[i].vp.scroll_x = std.f64.max(s.docs[i].vp.scroll_x + step, 0.0)
+    s.carry_on()
 }
 
 /// Handles one message, and leaves the document ready to draw: the window may draw right after this.
@@ -835,8 +836,8 @@ fn editor_input(mut s: App, msg: Msg) {
             }
             let at = s.position_at(x, y)
             let i = s.active
-            if clicks == 1u32 && !extend && s.docs[i].is_selected(at) {
-                s.carry = .Some(Carry { doc: s.docs[i].id, revision: s.docs[i].buffer.revision(), x, y })
+            if clicks == 1u32 && !extend && s.on_selection(x, y) {
+                s.carry = .Some(Carry { doc: s.docs[i].id, revision: s.docs[i].buffer.revision(), from: at, x, y })
                 s.focus = .Editor
                 s.dragging = true
                 return

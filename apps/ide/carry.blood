@@ -12,10 +12,28 @@ struct Carry {
     /// It only counts for the text it was taken from.
     doc: u64
     revision: u64
+    /// Where the press was.
+    from: ide_text.Position
+    /// Where the mouse is in the pane, from the press on.
     x: f32
     y: f32
     /// Where it would be dropped. `.None` until the mouse has moved.
     to: Option<ide_text.Position> = .None
+}
+
+/// Whether the mouse is on a selected character. The line numbers and the space after a line are not.
+fn App.on_selection(s: App, x: f32, y: f32) -> bool {
+    let d = s.docs[s.active]
+    let row = ide_editor.line_at_y(d.vp, std.f64.max(y.to_f64(), 0.0), s.metrics)
+    if y < 0.0 || row >= d.rows() || x.to_f64() < s.gutter() + s.metrics.text_left { return false }
+    let .Some(r) = d.selection() else { return false }
+    let line = d.line_in(row)
+    if line < r.start.line || line > r.end.line { return false }
+    let text = d.buffer.line(line)
+    let left = if line == r.start.line { ide_editor.cell_at(text, r.start.col, d.tab_size) } else { 0u64 }
+    let right = ide_editor.cell_at(text, if line == r.end.line { r.end.col } else { text.len() }, d.tab_size)
+    let cell = (x.to_f64() - s.gutter() - s.metrics.text_left + d.vp.scroll_x) / s.metrics.char_width
+    cell >= left.to_f64() && cell < right.to_f64()
 }
 
 /// Whether a place is in the selected text.
@@ -37,13 +55,23 @@ fn App.drawn_caret(s: App) -> ide_text.Position {
 }
 
 fn App.carry_to(mut s: App, x: f32, y: f32) {
-    let .Some(c) = s.carried() else { s.carry = .None; return }
+    let .Some(c) = s.carried() else { s.carry = .None; s.dragging = false; return }
     if c.to is .None && std.f32.abs(x - c.x) < CARRY_FROM && std.f32.abs(y - c.y) < CARRY_FROM { return }
+    c.x = x
+    c.y = y
     let at = s.drag_position(x, y)
     c.to = .Some(at)
     s.carry = .Some(c)
     let i = s.active
     s.docs[i].scroll_to(at.line)
+}
+
+/// The wheel put other text under the mouse.
+fn App.carry_on(mut s: App) {
+    let .Some(c) = s.carried() else { return }
+    if c.to is .None { return }
+    c.to = .Some(s.position_at(c.x, c.y))
+    s.carry = .Some(c)
 }
 
 /// The mouse was let go. Without a move it was a click, which puts the caret there.
@@ -53,12 +81,17 @@ fn App.drop_carried(mut s: App, copy: bool) {
     s.dragging = false
     let .Some(c) = held else { return }
     let i = s.active
-    let .Some(to) = c.to else { let at = s.position_at(c.x, c.y); s.docs[i].move_to(at, false); return }
+    let .Some(to) = c.to else { s.docs[i].move_to(c.from, false); return }
     if s.docs[i].drop_selection(to, copy) {
         s.find.jump = .None
         s.docs[i].colored = false
         s.reveal_caret()
     }
+}
+
+/// Where a place is when the text around it went from `old` to `new`.
+fn moved_with(at: ide_text.Position, old: ide_text.Position, new: ide_text.Position) -> ide_text.Position {
+    if at.line == old.line { pos(new.line, new.col + at.col - old.col) } else { pos(new.line + at.line - old.line, at.col) }
 }
 
 /// Moves or copies the selected text to a place, as one undo entry, and leaves it selected.
@@ -70,6 +103,9 @@ fn Document.drop_selection(mut d: Document, to: ide_text.Position, copy: bool) -
     let was = (d.caret, d.anchor)
     let start = to
     let done = false
+    // The folded lines, and the first of their characters that is not a space.
+    let heads: Vec<ide_text.Position> = []
+    if !copy { for f in d.decorations.folds.list() { heads.push(pos(f.line, indent_of(d.buffer.line(f.line)).len())) } }
     if copy { done = d.buffer.replace(to.line, to.col, 0u64, text) } else if before(to, r.start) {
         let between = d.text_in(ide_editor.Range { start: to, end: r.start })
         done = d.buffer.replace(to.line, to.col, between.len() + text.len(), "${text}${between}")
@@ -82,6 +118,16 @@ fn Document.drop_selection(mut d: Document, to: ide_text.Position, copy: bool) -
     let end = end_of(start, text)
     d.buffer.set_selected(was.0, was.1)
     d.edited(end)
+    // Folds go with their text.
+    if heads.len() > 0u64 {
+        let list: Vec<ide_editor.Fold> = []
+        for h in heads {
+            let at = h
+            if !before(h, r.start) && before(h, r.end) { at = moved_with(h, r.start, start) } else if before(to, r.start) && !before(h, to) && before(h, r.start) { at = moved_with(h, to, end) } else if before(r.end, to) && !before(h, r.end) && before(h, to) { at = moved_with(h, r.end, r.start) }
+            if ide_editor.fold_end(d.buffer, at.line, d.tab_size) is .Some(last) { list.push(ide_editor.Fold { line: at.line, last }) }
+        }
+        d.set_folds(move list)
+    }
     d.anchor = start
     d.buffer.set_selects(end, start)
     true
