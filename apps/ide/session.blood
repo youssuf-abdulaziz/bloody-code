@@ -148,6 +148,7 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
     let first = s.docs[s.active].id
     for f in space.files {
         if s.tab_of(f.path) is .Some(_) { continue }
+        let began = now()
         let d = try {
             let now = look_up(f.path)?.1
             if now is .None && (is_folder(folder_of(f.path)) || (space.folder.len() > 0u64 && is_under(f.path, space.folder))) { continue }
@@ -161,6 +162,7 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
             std.sys.IoError { .. } => { s.absent.push(f.clone()); continue }
             std.Malformed { .. } => { s.status = "${file_name(f.path)} is not UTF-8 text, so it was not opened again"; continue }
         }
+        s.note_opened(d, began)
         d.caret = d.clamped(pos(f.line, f.col))
         d.anchor = d.clamped(pos(f.anchor_line, f.anchor_col))
         let folds: Vec<ide_editor.Fold> = []

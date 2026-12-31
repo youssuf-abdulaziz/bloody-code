@@ -25,6 +25,8 @@ test "lines are added to the file, and a large file makes room for a new one" {
         std.sys.Fs.write("/logs/a.log", std.bytes.of_str("x".repeat(DIARY_LIMIT + 1u64)))?
         append_to_diary("/logs/a.log", "three\n")?
         assert std.sys.Fs.read_text("/logs/a.log")? == "three\n" && std.sys.Fs.stat("/logs/a.log.old")?.len == DIARY_LIMIT + 1u64
+        append_to_diary("/logs/a.log", "four\n")?
+        assert std.sys.Fs.stat("/logs/a.log.old")?.len == DIARY_LIMIT + 1u64
     }
 }
 
@@ -58,4 +60,38 @@ test "typed text is not in the log, but files and failures are" {
         for part in ["info files: opened /a.txt, 1 lines", "info files: saved /a.txt, 9 bytes", "error app: Could not do it", "warning window: did not look at input for 80 ms"] { assert text.contains(part) }
         assert !text.contains("secret") && !text.contains("100 ms")
     }
+}
+
+test "what the server wrote last is shown but not in the log" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = with_diary("text")
+        b.s.language.phase = .Ready
+        b.s.language.started = now()
+        b.hear(.Complains { text: "panic at m.blood:3: let password = 1" })
+        b.hear(.Stopped { why: "it was killed" })
+        assert b.s.notices[0].text.contains("password")
+        for e in b.s.diary.entries { assert !e.text.contains("password") }
+        assert b.s.diary.entries.len() == 1u64
+    }
+}
+
+test "a wrong value is in the log, and a shell for another system is no mistake" {
+    provide { std.sys.MemFs } {
+        let b = with_diary("text")
+        b.s.yours.path = "/user/settings.json"
+        std.sys.Fs.make_dir_all("/user")?
+        std.sys.Fs.write(b.s.yours.path, std.bytes.of_str("{ \"editor.fontSize\": \"big\", \"terminal.integrated.defaultProfile.windows\": \"x\", \"terminal.integrated.defaultProfile.linux\": \"x\", \"terminal.integrated.defaultProfile.osx\": \"x\" }"))?
+        assert b.s.check_settings(b.s.yours.path.clone())
+        assert b.s.diary.entries.len() == 1u64 && b.s.diary.entries[0].text == "/user/settings.json has a wrong value: editor.fontSize must be a number."
+    }
+}
+
+test "the time in a dialog of the system is not the app's" {
+    let b = with_diary("text")
+    b.s.dialog_closed()
+    assert b.s.diary.aside == 0u64
+    b.s.dialog_opens()
+    b.s.diary.asked -= 5_000_000_000u64
+    b.s.dialog_closed()
+    assert b.s.diary.aside >= 5_000_000_000u64 && b.s.diary.asked == 0u64
 }
