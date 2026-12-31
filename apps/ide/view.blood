@@ -106,6 +106,7 @@ fn draw_sidebar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             for i in s.tree.first..end { draw_tree_row(s, i, t, mut v) }
         }
         v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { tree_reply(s, e) })
+        draw_outline(s, t, mut v)
     }
 }
 
@@ -333,6 +334,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .Pick { act: .Open { text: ">" } })
     v.key(.F { n: 1u8 }, ui.Mods {}, .Pick { act: .Open { text: ">" } })
     v.key(.Char { ch: ',' }, ctrl, .OpenSettings { project: false })
+    v.key(.Char { ch: 'o' }, ui.Mods { cmd: true, shift: true }, .Pick { act: .Open { text: "@" } })
     v.key(.Char { ch: 'g' }, ctrl, .Pick { act: .Open { text: ":" } })
     v.key(.Char { ch: 'f' }, ctrl, .Find { act: .Open { replace: false } })
     // Cmd+H hides the app on macOS.

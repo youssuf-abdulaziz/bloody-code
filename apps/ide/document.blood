@@ -68,6 +68,7 @@ struct Document {
     /// The file was deleted.
     gone: bool = false
     path: str
+    symbols: Symbols = Symbols {}
     buffer: ide_text.TextBuffer
     cache: ide_editor.HighlightCache
     vp: ide_editor.Viewport = ide_editor.Viewport {}

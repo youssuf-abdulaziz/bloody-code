@@ -63,6 +63,17 @@ test "answers are told apart by what is in them" {
     assert version == .Some(2u64) && problems == [Problem { start: Spot { line: 3, character: 4 }, end: Spot { line: 3, character: 9 }, severity: 1, message: "m", code: "5" }]
 }
 
+test "symbols come with those inside of them" {
+    let range = "{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":4,\"character\":1}}"
+    let inner = "{\"name\":\"b\",\"detail\":\"fn b()\",\"kind\":6,\"range\":${range},\"selectionRange\":${range},\"children\":[]}"
+    let .Symbols { id, symbols } = Event.read("{\"id\":9,\"result\":[{\"name\":\"A\",\"kind\":23,\"range\":${range},\"selectionRange\":${range},\"children\":[${inner}]},${inner}]}")? else { assert false; return }
+    assert id == 9u64 && symbols.len() == 3u64
+    assert symbols[0].name == "A" && symbols[0].detail == "" && symbols[0].depth == 0u64 && symbols[0].end.line == 4u64
+    assert symbols[1] == Symbol { name: "b", detail: "fn b()", kind: 6, depth: 1, start: Spot { line: 1, character: 0 }, end: Spot { line: 4, character: 1 }, at: Spot { line: 1, character: 0 } }
+    assert symbols[2].depth == 0u64
+    assert Event.read("{\"id\":9,\"result\":[]}")? is .Places { .. }
+}
+
 test "text in a message is written as JSON" {
     let c = std.json.Cursor.new(std.bytes.of_str(did_open("u", "blood", 1u64, "a\"\n\té")))
     assert c.field("params")?.field("textDocument")?.field("text")?.as_str()? == "a\"\n\té"

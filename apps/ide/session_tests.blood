@@ -50,9 +50,10 @@ test "the last folder opens again with its files, carets and panels" {
         b.s.select_tab(1u64)
         b.s.docs[1].select(pos(0, 1), pos(1, 6))
         b.s.set_sidebar(false)
+        b.s.outline.open = true
         std.sys.Fs.remove("/p/c")?
         let again = reopened(mut b, [])
-        assert again.names() == "a *b " && again.s.tree.root == "/p" && !again.s.sidebar_open
+        assert again.names() == "a *b " && again.s.tree.root == "/p" && !again.s.sidebar_open && again.s.outline.open
         assert again.s.docs[1].caret == b.s.docs[1].caret && again.s.docs[1].anchor == pos(0, 1)
         // The file is shorter now.
         std.sys.Fs.write("/p/b", std.bytes.of_str("é"))?
@@ -264,4 +265,9 @@ test "going back to a folder uses what this window left there" {
 
 test "Ctrl+Tab passes the terminal by" {
     assert is_cycle(.Tab, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL }) && !is_cycle(.Tab, ui.Mods {}) && !is_cycle(.Tab, ui.Mods { shift: true })
+}
+
+test "a session from before the outline still opens" {
+    let old: Spaces = std.json.decode<Spaces>("{\"spaces\":[{\"folder\":\"/p\",\"files\":[],\"shown\":\"\",\"sidebar\":true,\"terminal\":false}]}")?
+    assert old.spaces.len() == 1u64 && !old.spaces[0].outline
 }

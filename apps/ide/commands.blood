@@ -18,6 +18,7 @@ enum Command {
     Replace
     GoToFile
     GoToLine
+    GoToSymbol
     GoToDefinition
     ShowHelp
     GoBack
@@ -26,6 +27,7 @@ enum Command {
     ToggleProblems
     ToggleSidebar
     ShowTree
+    ShowOutline
     TreeNewFile
     TreeNewFolder
     RefreshTree
@@ -40,7 +42,7 @@ enum Command {
     LastProblem
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -59,6 +61,7 @@ fn Command.title(c: Command) -> str {
         .Replace => "Edit: Replace"
         .GoToFile => "Go: Go to File"
         .GoToLine => "Go: Go to Line/Column"
+        .GoToSymbol => "Go: Go to Symbol in Editor"
         .GoToDefinition => "Go: Go to Definition"
         .ShowHelp => "Edit: Show Hover"
         .GoBack => "Go: Back"
@@ -75,6 +78,7 @@ fn Command.title(c: Command) -> str {
         .ToggleTerminal => "View: Toggle Terminal"
         .ToggleSidebar => "View: Toggle Side Bar"
         .ShowTree => "View: Show Explorer"
+        .ShowOutline => "View: Show Outline"
         .TreeNewFile => "Explorer: New File"
         .TreeNewFolder => "Explorer: New Folder"
         .RefreshTree => "Explorer: Refresh"
@@ -99,6 +103,7 @@ fn Command.keys(c: Command) -> str {
         .Replace => if mac { "Ctrl+Option+F" } else { "Ctrl+H" }
         .GoToFile => "Ctrl+P"
         .GoToLine => "Ctrl+G"
+        .GoToSymbol => "Ctrl+Shift+O"
         .GoToDefinition => "F12"
         .GoBack => return if mac { "Ctrl+-" } else { "Alt+Left" }
         .GoForward => return if mac { "Ctrl+Shift+-" } else { "Alt+Right" }
@@ -111,7 +116,7 @@ fn Command.keys(c: Command) -> str {
         .ToggleTerminal => return "Ctrl+`"
         .ToggleSidebar => "Ctrl+B"
         .ShowTree => "Ctrl+Shift+E"
-        .OpenFolder | .OpenProjectSettings | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
+        .OpenFolder | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
     }
     if mac { keys.replace("Ctrl", "Cmd") } else { keys }
 }
@@ -143,6 +148,7 @@ fn Command.message(c: Command) -> Msg {
         .Replace => .Find { act: .Open { replace: true } }
         .GoToFile => .Pick { act: .Open { text: "" } }
         .GoToLine => .Pick { act: .Open { text: ":" } }
+        .GoToSymbol => .Pick { act: .Open { text: "@" } }
         .GoToDefinition => .GoToDefinition
         .ShowHelp => .ShowHelp
         .GoBack => .Travel { back: true }
@@ -159,6 +165,7 @@ fn Command.message(c: Command) -> Msg {
         .ToggleTerminal => .ToggleTerminal
         .ToggleSidebar => .ToggleSidebar
         .ShowTree => .ShowTree
+        .ShowOutline => .Outline { act: .Show }
         .TreeNewFile => .TreeAct { act: .NewFile }
         .TreeNewFolder => .TreeAct { act: .NewFolder }
         .RefreshTree => .RefreshTree

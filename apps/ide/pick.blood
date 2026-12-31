@@ -1,7 +1,7 @@
 namespace ide
 
 // The box at the top for opening a file by name, running a command and going to a line. The first
-// character says which: `>` for commands, `:` for a line, anything else for files.
+// character says which: `>` for commands, `:` for a line, `@` for a symbol, anything else for files.
 
 const PICK_KEY: str = "pick"
 const PICK_W: f32 = 600.0
@@ -40,6 +40,8 @@ enum PickAct {
 enum PickTarget {
     File { path: str }
     Run { command: Command }
+    /// A place in the shown file.
+    Symbol { at: ide_text.Position }
 }
 
 struct PickRow {
@@ -246,30 +248,50 @@ fn parse_place(text: str) -> Option<(u64, u64)> {
     .Some((nums[0u64], nums[1u64]))
 }
 
+/// What the shown file declares, in its order while nothing is typed.
+fn App.found_symbols(s: App, text: str) -> Vec<PickRow> {
+    let list = s.docs[s.active].symbols.list
+    let out: Vec<PickRow> = []
+    let words = pick_words(text)
+    if words.len() == 0u64 { for m in list { out.push(symbol_row(m)) }; return out }
+    let names: Vec<str> = []
+    for m in list { names.push(m.name.clone()) }
+    for hit in rank(words, names, false) { out.push(symbol_row(list[hit.index])) }
+    out
+}
+
+fn symbol_row(m: Symbol) -> PickRow { PickRow { label: m.name.clone(), detail: "${m.word}${m.tail}", keys: "line ${m.at.line + 1u64}", target: .Symbol { at: m.at } } }
+
 /// Makes the list again for what is typed.
 fn App.fill_pick(mut s: App) {
     let .Some(p) = std.mem.take(mut s.pick) else { return }
     let text = p.field.value.clone()
     p.error = ""
-    p.rows = if text.starts_with(">") { s.found_commands(text[1u64..]) } else if text.starts_with(":") { [] } else { s.found_files(text) }
+    p.rows = if text.starts_with(">") { s.found_commands(text[1u64..]) } else if text.starts_with(":") { [] } else if text.starts_with("@") { s.found_symbols(text[1u64..]) } else { s.found_files(text) }
     p.at = 0u64
     p.first = 0u64
+    // The list starts at the symbol that the caret is in.
+    if text == "@" { p.move_to(s.symbol_here().to_i64(), s.pick_height()) }
     s.pick = .Some(move p)
 }
 
-/// The list of files changed while the box is open.
+/// The list of files or symbols changed while the box is open.
 fn App.refresh_pick(mut s: App) {
     let .Some(p) = s.pick else { return }
-    if !is_for_files(p.field.value) { return }
+    if !is_for_files(p.field.value) && !p.field.value.starts_with("@") { return }
     let chosen: Option<PickTarget> = .None
     // Without a choice of the user the best one is chosen again.
-    if p.at > 0u64 && p.at < p.rows.len() { chosen = .Some(p.rows[p.at].target.clone()) }
+    let symbols = p.field.value.starts_with("@")
+    let filled = p.rows.len() > 0u64
+    if (p.at > 0u64 || symbols) && p.at < p.rows.len() { chosen = .Some(p.rows[p.at].target.clone()) }
     let first = p.first
     s.fill_pick()
     let rows = s.pick_height()
     let .Some(q) = std.mem.take(mut s.pick) else { return }
     // The list stays where it was scrolled to.
-    q.first = std.num.min<u64>(first, if q.rows.len() > rows { q.rows.len() - rows } else { 0u64 })
+    if filled { q.first = std.num.min<u64>(first, if q.rows.len() > rows { q.rows.len() - rows } else { 0u64 }) }
+    // Another symbol can be chosen now, when the one before is gone.
+    if symbols { q.move_to(q.at.to_i64(), rows) }
     if chosen is .Some(want) { for i in 0u64..q.rows.len() { if q.rows[i].target == want { q.move_to(i.to_i64(), rows); break } } }
     s.pick = .Some(move q)
 }
@@ -289,7 +311,7 @@ fn Pick.move_to(mut p: Pick, to: i64, rows: u64) {
 }
 
 /// Whether the box shows files for this text.
-fn is_for_files(text: str) -> bool { !text.starts_with(">") && !text.starts_with(":") }
+fn is_for_files(text: str) -> bool { !text.starts_with(">") && !text.starts_with(":") && !text.starts_with("@") }
 
 fn App.open_pick(mut s: App, text: str) {
     s.finish_composing()
@@ -346,6 +368,7 @@ fn App.use_pick(mut s: App, index: u64, enter: bool) {
             s.focus = .Editor
             s.requests.push(.OpenFromTree { path: path.clone(), keep: enter })
         }
+        .Symbol { at } => s.go_to_symbol(at)
         .Run { command } => {
             let kept: Vec<Command> = [command]
             for c in s.recent_commands { if c != command { kept.push(c) } }
@@ -410,6 +433,7 @@ fn App.pick_message(s: App, p: Pick) -> str {
     }
     if p.rows.len() > 0u64 { return "" }
     if text.starts_with(">") { return "No matching commands" }
+    if text.starts_with("@") { return s.symbols_message() }
     if s.index.root.len() == 0u64 { return "Open a folder to find its files by name" }
     if s.index.waiting && s.index.files.len() == 0u64 { return "Reading the folder…" }
     if text.trim().len() == 0u64 { "Type a part of a file's name" } else if s.index.cut { "No matching files among the first ${MAX_FILES}" } else { "No matching files" }
@@ -425,7 +449,7 @@ fn draw_pick(s: App, p: Pick, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let field = v.style(ui.Style { font: ui.Font.sized(13.0, 0u8), color: .Some(color(if p.field.value.len() == 0u64 { t.text_muted } else { t.text_primary })), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(if p.error.len() > 0u64 { t.error } else { t.border_strong })), radius: 3.0, pad: ui.Insets.xy(8.0, 5.0) })
     v.col(PICK_KEY, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.f32.max((s.width - w) / 2.0, 0.0), top: PICK_TOP, right: 0.0, bottom: 0.0 }, style: behind }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0, style: panel }) { mut v =>
-            v.text_field("field", "Search files by name (> for commands, : for a line)", p.field, ui.FieldSpec { h: .Fixed { pt: PICK_FIELD_H }, style: field }, send_pick)
+            v.text_field("field", "Search files by name (> for commands, : for a line, @ for a symbol)", p.field, ui.FieldSpec { h: .Fixed { pt: PICK_FIELD_H }, style: field }, send_pick)
             pick_keys(mut v)
             let end = std.num.min<u64>(p.first + s.pick_height(), p.rows.len())
             v.col("rows", ui.Box { w: .Fill, h: .Hug }) { mut v => for i in p.first..end { draw_pick_row(p.rows[i], i, i == p.at, t, mut v) } }
@@ -457,6 +481,7 @@ fn pick_keys(mut v: ui.View<Msg>) {
     v.on_key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .Pick { act: .Open { text: ">" } })
     v.on_key(.F { n: 1u8 }, ui.Mods {}, .Pick { act: .Open { text: ">" } })
     v.on_key(.Char { ch: 'g' }, ctrl, .Pick { act: .Open { text: ":" } })
+    v.on_key(.Char { ch: 'o' }, ui.Mods { cmd: true, shift: true }, .Pick { act: .Open { text: "@" } })
 }
 
 fn draw_pick_row(r: PickRow, i: u64, on: bool, t: ide_theme.Theme, mut v: ui.View<Msg>) {
