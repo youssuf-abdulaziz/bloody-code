@@ -31,6 +31,9 @@ enum Msg {
     ToggleSidebar
     ShowTree
     OpenFolder
+    OpenSettings { project: bool }
+    /// The bar about a mistake in the settings was answered.
+    SettingsProblem { open: bool }
     TreeKey { key: ui.KeyIn }
     TreeDown { y: f32, clicks: u32 }
     TreeWheel { dy: f32, precise: bool }
@@ -62,6 +65,7 @@ enum Request {
     ToTerminal { input: ui.terminal.PaneInput }
     Open
     OpenFolder
+    OpenSettings { project: bool }
     /// `keep` opens it for good and moves the keyboard to it. Otherwise it is a preview.
     OpenFromTree { path: str, keep: bool }
     /// Creates or renames what was named in the tree. `enter` as in `App.end_edit`.
@@ -90,6 +94,10 @@ struct App {
     terminal_open: bool = false
     sidebar_open: bool = false
     tree: Tree = Tree {}
+    settings: Settings = Settings {}
+    /// The files they come from: the user's own, and the open folder's.
+    yours: SettingsFile = SettingsFile {}
+    project: SettingsFile = SettingsFile {}
     find: Find = Find {}
     /// The box for files, commands and lines, while it is open.
     pick: Option<Pick> = .None
@@ -121,8 +129,8 @@ struct App {
     /// Unsaved text of apps that died, until the user says what to do with it, and the folders it is in.
     recovered: Vec<Snapshot> = []
     old_backups: Vec<OldBackup> = []
-    /// When the bar about them was answered.
-    recovered_at: u64 = 0
+    /// When a bar above the editor was last answered.
+    bar_answered: u64 = 0
     /// When to look for changed files again.
     next_check: u64 = 0
     requests: Vec<Request> = []
@@ -141,11 +149,10 @@ struct App {
     height: f32 = 0.0
     /// Backing scale the cell sizes below were measured at; 0 before the first measurement.
     scale: f32 = 0.0
-    metrics: ide_editor.Metrics = ide_editor.Metrics {}
+    metrics: ide_editor.Metrics = ide_editor.Metrics { line_height: 21.0 }
     cells: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
 }
 
-const FONT_PT: f32 = 13.0
 const TAB_BAR_H: f32 = 34.0
 const STATUS_H: f32 = 24.0
 const BANNER_H: f32 = 34.0
@@ -197,7 +204,7 @@ fn App.focus_id(s: App) -> ui.Id {
 }
 
 /// Space above the editor for a question that can wait.
-fn App.banner_height(s: App) -> f32 { if s.recovered.len() > 0u64 || s.docs[s.active].conflict is .Some(_) { BANNER_H } else { 0.0 } }
+fn App.banner_height(s: App) -> f32 { if s.recovered.len() > 0u64 || s.docs[s.active].conflict is .Some(_) || s.settings_problem() is .Some(_) { BANNER_H } else { 0.0 } }
 
 /// What the status bar says: a problem, or that the shown file was just saved.
 fn App.status_text(s: App) -> str {
@@ -271,7 +278,7 @@ fn App.reveal_caret(mut s: App) {
     let m = s.metrics
     let i = s.active
     let at = s.docs[i].caret
-    let cell = ide_editor.cell_at(s.docs[i].buffer.line(at.line), at.col, TAB_SIZE)
+    let cell = ide_editor.cell_at(s.docs[i].buffer.line(at.line), at.col, s.docs[i].tab_size)
     s.docs[i].vp.scroll_to_col(gutter, cell, view_w, m)
 }
 
@@ -279,7 +286,7 @@ fn App.reveal_caret(mut s: App) {
 fn App.position_at(s: App, x: f32, y: f32) -> ide_text.Position {
     let d = s.docs[s.active]
     let line = std.num.min<u64>(ide_editor.line_at_y(d.vp, std.f64.max(y.to_f64(), 0.0), s.metrics), d.buffer.line_count() - 1u64)
-    pos(line, ide_editor.column_at_x(d.vp, s.gutter(), x.to_f64(), s.metrics, d.buffer.line(line), TAB_SIZE))
+    pos(line, ide_editor.column_at_x(d.vp, s.gutter(), x.to_f64(), s.metrics, d.buffer.line(line), d.tab_size))
 }
 
 /// Like `position_at`, but above the first visible line it gives the line before it, so dragging there
@@ -288,7 +295,7 @@ fn App.drag_position(s: App, x: f32, y: f32) -> ide_text.Position {
     let first = s.docs[s.active].vp.first_line
     if y >= 0.0 || first == 0u64 { return s.position_at(x, y) }
     let d = s.docs[s.active]
-    pos(first - 1u64, ide_editor.column_at_x(d.vp, s.gutter(), x.to_f64(), s.metrics, d.buffer.line(first - 1u64), TAB_SIZE))
+    pos(first - 1u64, ide_editor.column_at_x(d.vp, s.gutter(), x.to_f64(), s.metrics, d.buffer.line(first - 1u64), d.tab_size))
 }
 
 /// Whether the editor handles this key. The rest go on to window shortcuts.
@@ -485,7 +492,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -500,6 +507,15 @@ fn editor_input(mut s: App, msg: Msg) {
         .NewFile => { s.finish_composing(); s.add_document(Document.new("", "")); s.refocus = true }
         .OpenFile => { s.finish_composing(); s.requests.push(.Open) }
         .OpenFolder => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenFolder) }
+        .OpenSettings { project } => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenSettings { project }) }
+        // Also a second click, on the bar that took the place of another.
+        .SettingsProblem { .. } if now() - s.bar_answered < DOUBLE_CLICK_NS => {}
+        .SettingsProblem { open } => {
+            s.finish_composing()
+            s.bar_answered = now()
+            if s.settings_problem() is .Some((_, project)) { if open { s.requests.push(.OpenSettings { project }) } else { s.hide_settings_problem() } }
+            s.refocus = true
+        }
         .TreeKey { key } => s.tree_key(key)
         .TreeWheel { dy, precise } => s.tree_wheel(dy, precise)
         .CollapseTree => { s.end_edit(false); s.tree.collapse(); s.tree.clamp(s.tree_rows()); s.refocus = true }
@@ -519,8 +535,8 @@ fn editor_input(mut s: App, msg: Msg) {
         .CloseWindow => s.close(.Window)
         .Recover { restore } => { s.finish_composing(); s.requests.push(.Recover { restore }) }
         // The second click of a double click on Restore, on the bar that took its place.
-        .Resolve { .. } if now() - s.recovered_at < DOUBLE_CLICK_NS => {}
-        .Resolve { id, revert } => { s.finish_composing(); s.requests.push(.Resolve { id, revert }) }
+        .Resolve { .. } if now() - s.bar_answered < DOUBLE_CLICK_NS => {}
+        .Resolve { id, revert } => { s.finish_composing(); s.bar_answered = now(); s.requests.push(.Resolve { id, revert }) }
         .EditorKey { key, mods } => editor_key(mut s, key, mods)
         .EditorText { text } => s.type_keys(text)
         .EditorComposing { text } => { let i = s.active; s.docs[i].decorations.preedit = text.clone() }

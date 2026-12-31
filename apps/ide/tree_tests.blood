@@ -123,7 +123,7 @@ test "changes by other programs show up, and open folders stay open" {
         assert names(b.s) == "src -deep -main one two "
         b.look_again()
         b.look_again()
-        assert b.s.tree.folders[0].settled && look(Look { path: b.s.tree.root.clone(), known: b.s.tree.folders[0].modified }).entries is .None
+        assert b.s.tree.folders[0].settled && look(Look { path: b.s.tree.root.clone(), root: b.s.tree.root.clone(), hidden: [], known: b.s.tree.folders[0].modified }).entries is .None
         put("${root}/new", "")
         put("${root}/src/a", "")
         std.sys.Fs.remove("${root}/one") ?? ()

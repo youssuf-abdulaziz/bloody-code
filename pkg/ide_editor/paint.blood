@@ -194,7 +194,7 @@ pub fn draw_document<Msg>(
     v.row(key, ui.Box { w: .Fill, h: .Fill, style: area }) { v =>
         v.col("gutter", ui.Box { w: .Fixed { pt: gutter.to_f32() }, h: .Fill, style: area }) { v =>
             let font = ui.Font { align: .Right, ..look.font }
-            for line in first..end {
+            for line in first..(if m.numbers { end } else { first }) {
                 let color = if line == caret.line { t.text_primary } else { t.text_muted }
                 let _ = v.paint_text(std.text.show(line + 1u64), ui.PaintText {
                     at: ui.Rect.new(0.0, ((line - first).to_f64() * m.line_height).to_f32(), (gutter - m.gutter_pad).to_f32(), m.line_height.to_f32()),

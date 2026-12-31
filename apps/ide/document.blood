@@ -3,8 +3,6 @@ namespace ide
 /// Highlighting time per frame, leaving most of a 16 ms frame for everything else.
 const LEX_BUDGET_NS: u64 = 4_000_000u64
 
-const TAB_SIZE: u64 = 4u64
-
 /// How a file ends its lines and whether it starts with a byte order mark. The buffer holds neither.
 @derive(Copy, Eq, Show)
 struct Format {
@@ -74,6 +72,15 @@ struct Document {
     anchor: ide_text.Position
     /// One level of indentation in this file.
     indent: str = "    "
+    /// The same for a file that does not show its own.
+    plain_indent: str = "    "
+    /// The file has no line break, so `eol` from the settings decides how lines end.
+    one_line: bool = false
+    eol: Option<bool> = .None
+    /// Cells between tab stops.
+    tab_size: u64 = 4
+    /// The name `syntax` knows its language by.
+    language: str = ""
     /// Closing brackets and quotes that were added by themselves, the innermost last.
     closers: Vec<Closer> = []
     /// Cell the caret returns to when it moves up or down past shorter lines.
@@ -128,7 +135,9 @@ fn Document.new(path: str, text: str) -> Document {
     let (format, clean) = decode(text)
     let buffer = ide_text.TextBuffer.from_text(clean)
     Document {
-        indent: guess_indent(buffer),
+        indent: guess_indent(buffer, "    "),
+        language: language_of(path),
+        one_line: !text.contains("\n"),
         format,
         path: path.clone(),
         disk: Digest.of(text),
@@ -142,7 +151,13 @@ fn Document.new(path: str, text: str) -> Document {
 /// Gives the document the file it was saved to, which can change its language.
 fn Document.set_path(mut d: Document, path: str) {
     d.path = path.clone()
-    d.cache = ide_editor.HighlightCache.new(language_of(path))
+    d.set_language(language_of(path))
+}
+
+fn Document.set_language(mut d: Document, name: str) {
+    if name == d.language { return }
+    d.language = name.clone()
+    d.cache = ide_editor.HighlightCache.new(name)
     d.decorations.brackets = .None
     d.stale = true
     d.colored = false
@@ -256,7 +271,7 @@ fn Document.indent(mut d: Document, left: bool) {
     let anchor = d.anchor
     let out = ""
     let old = 0u64
-    let size = if d.indent == "\t" { TAB_SIZE } else { d.indent.len() }
+    let size = if d.indent == "\t" { d.tab_size } else { d.indent.len() }
     for line in r.start.line..last + 1u64 {
         let text = d.buffer.line(line)
         let cut = if left { indent_len(text, size) } else { 0u64 }
@@ -302,9 +317,9 @@ fn Document.move_lines(mut d: Document, delta: i64, extend: bool) {
     let line = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), last) }
     let cell = match d.goal_cell {
         .Some(c) => c
-        .None => ide_editor.cell_at(d.buffer.line(d.caret.line), d.caret.col, TAB_SIZE)
+        .None => ide_editor.cell_at(d.buffer.line(d.caret.line), d.caret.col, d.tab_size)
     }
-    d.move_to(pos(line, ide_editor.column_at_cell(d.buffer.line(line), cell.to_f64(), TAB_SIZE)), extend)
+    d.move_to(pos(line, ide_editor.column_at_cell(d.buffer.line(line), cell.to_f64(), d.tab_size)), extend)
     d.goal_cell = .Some(cell)
 }
 

@@ -1,0 +1,493 @@
+namespace ide
+
+// Settings, under the names VS Code gives them. The user's own `settings.json` comes first, and the one in
+// the open folder's `.vscode` goes over it.
+
+/// A glob, and whether it counts. A later file can switch one off.
+@derive(Eq, Show)
+struct Pattern {
+    glob: str
+    on: bool
+}
+
+fn patterns(globs: Vec<str>) -> Vec<Pattern> {
+    let out: Vec<Pattern> = []
+    for g in globs { out.push(Pattern { glob: g.clone(), on: true }) }
+    out
+}
+
+@derive(Eq, Show)
+struct Settings {
+    font_size: f64 = 14.0
+    /// 0 follows the font size, less than 8 is a multiple of it, and the rest are points.
+    line_height: f64 = 0.0
+    tab_size: u64 = 4
+    spaces: bool = true
+    numbers: bool = true
+    /// How files without a line break end their lines. `.None` leaves that to the system.
+    crlf: Option<bool> = .None
+    /// Whether new files start with a byte order mark.
+    bom: bool = false
+    trim: bool = false
+    final_newline: bool = false
+    /// What the tree leaves out, and what opening by name leaves out as well.
+    hidden: Vec<Pattern> = patterns(["**/.git", "**/.svn", "**/.hg", "**/.DS_Store", "**/Thumbs.db"])
+    skipped: Vec<Pattern> = patterns(["**/node_modules", "**/bower_components", "**/*.code-search"])
+    /// Languages of files, by glob.
+    languages: Vec<(str, str)> = []
+    light: bool = false
+    /// The terminal's shell. Empty takes the first one there is.
+    shell: str = ""
+}
+
+fn hidden_at_first() -> Vec<str> { globs_on(Settings {}.hidden) }
+
+const SETTINGS_NAME: str = "settings.json"
+
+/// What a new settings file holds: every setting, switched off.
+const STARTER: str = """
+{
+    // Remove the two slashes in front of a line to use it, then save.
+    // "editor.fontSize": 14,
+    // "editor.lineHeight": 0,
+    // "editor.tabSize": 4,
+    // "editor.insertSpaces": true,
+    // "editor.lineNumbers": "on",
+    // "workbench.colorTheme": "Blood Light",
+    // "files.eol": "auto",
+    // "files.encoding": "utf8",
+    // "files.trimTrailingWhitespace": true,
+    // "files.insertFinalNewline": true,
+    // "files.exclude": { "**/.git": true },
+    // "search.exclude": { "**/node_modules": true },
+    // "files.associations": { "*.inc": "cpp" },
+    // "terminal.integrated.defaultProfile.windows": "PowerShell",
+}
+
+"""
+
+/// JSON without the comments and the commas before a closing bracket that people may write. Everything
+/// else stays where it was, so a mistake is found on its own line.
+fn plain_json(text: str) -> Vec<u8> {
+    let out = std.bytes.of_str(text)
+    let n = out.len()
+    let i = if text.starts_with(BOM) { for k in 0u64..BOM.len() { out[k] = ' ' }; BOM.len() } else { 0u64 }
+    let comma: Option<u64> = .None
+    while i < n {
+        let b = out[i]
+        if b == '"' {
+            i += 1u64
+            while i < n && out[i] != '"' && out[i] != '\n' { i += if out[i] == '\\' { 2u64 } else { 1u64 } }
+            comma = .None
+        } else if b == '/' && i + 1u64 < n && out[i + 1u64] == '/' {
+            while i < n && out[i] != '\n' { out[i] = ' '; i += 1u64 }
+            continue
+        } else if b == '/' && i + 1u64 < n && out[i + 1u64] == '*' {
+            let ends = false
+            out[i] = ' '
+            out[i + 1u64] = ' '
+            i += 2u64
+            while i < n && !ends {
+                ends = out[i] == '*' && i + 1u64 < n && out[i + 1u64] == '/'
+                if ends { out[i + 1u64] = ' ' }
+                if out[i] != '\n' { out[i] = ' ' }
+                i += if ends { 2u64 } else { 1u64 }
+            }
+            continue
+        } else if b == ',' { comma = .Some(i) } else if b == '}' || b == ']' {
+            if comma is .Some(at) { out[at] = ' ' }
+            comma = .None
+        } else if b != ' ' && b != '\t' && b != '\r' && b != '\n' { comma = .None }
+        i += 1u64
+    }
+    out
+}
+
+fn number_in(v: std.json.Cursor) -> Option<f64> { try { .Some(v.as_f64()?) } catch { std.json.Bad { .. } => .None } }
+
+fn flag_in(v: std.json.Cursor) -> Option<bool> { try { .Some(v.as_bool()?) } catch { std.json.Bad { .. } => .None } }
+
+fn text_in(v: std.json.Cursor) -> Option<str> { try { .Some(v.as_str()?) } catch { std.json.Bad { .. } => .None } }
+
+fn is_object(v: std.json.Cursor) -> bool { try { v.kind()? == .Object } catch { std.json.Bad { .. } => false } }
+
+/// Adds the globs of one file to those before it.
+fn add_patterns(mut to: Vec<Pattern>, move v: std.json.Cursor) fails { std.json.Bad } {
+    while v.next_field()? is .Some(f) {
+        let glob = f.key_str()?
+        // An object says "only next to such a file", which is not supported.
+        let on = flag_in(f.value) ?? false
+        let known = false
+        for p in mut to { if p.glob == glob { p.on = on; known = true } }
+        if !known { to.push(Pattern { glob, on }) }
+    }
+}
+
+/// Takes in one settings file. Returns what is wrong with the values, or an empty string. Names that are
+/// not known are left alone, because most of them belong to VS Code.
+fn Settings.read(mut s: Settings, text: str) -> str fails { std.json.Bad } {
+    let bytes = plain_json(text)
+    let c = std.json.Cursor.new(bytes.view_of())
+    if c.at_end() { return "" }
+    let wrong = ""
+    while c.next_field()? is .Some(f) {
+        let key = f.key_str()?
+        let v = f.value
+        let want = ""
+        match key {
+            "editor.fontSize" => { if number_in(v) is .Some(n) { s.font_size = std.f64.clamp(n, 8.0, 40.0) } else { want = "a number" } }
+            "editor.lineHeight" => { if number_in(v) is .Some(n) { s.line_height = std.f64.clamp(n, 0.0, 150.0) } else { want = "a number" } }
+            "editor.tabSize" => { if number_in(v) is .Some(n) { s.tab_size = std.f64.clamp(n, 1.0, 16.0).to_u64() } else { want = "a number" } }
+            "editor.insertSpaces" => { if flag_in(v) is .Some(on) { s.spaces = on } else { want = "true or false" } }
+            "editor.lineNumbers" => { if text_in(v) is .Some(t) { s.numbers = t != "off" } else { want = "\"on\" or \"off\"" } }
+            "files.trimTrailingWhitespace" => { if flag_in(v) is .Some(on) { s.trim = on } else { want = "true or false" } }
+            "files.insertFinalNewline" => { if flag_in(v) is .Some(on) { s.final_newline = on } else { want = "true or false" } }
+            "files.eol" => {
+                match text_in(v) ?? "" {
+                    "auto" => { s.crlf = .None }
+                    "\n" => { s.crlf = .Some(false) }
+                    "\r\n" => { s.crlf = .Some(true) }
+                    _ => { want = "\"auto\", \"\\n\" or \"\\r\\n\"" }
+                }
+            }
+            "files.encoding" => {
+                match text_in(v) ?? "" {
+                    "utf8" => { s.bom = false }
+                    "utf8bom" => { s.bom = true }
+                    _ => { want = "\"utf8\" or \"utf8bom\"" }
+                }
+            }
+            "files.autoSave" => { if text_in(v) != .Some("off") { want = "\"off\", because saving by itself is not supported yet" } }
+            "files.exclude" => { if is_object(v) { add_patterns(mut s.hidden, v)? } else { want = "a list in { }" } }
+            "search.exclude" => { if is_object(v) { add_patterns(mut s.skipped, v)? } else { want = "a list in { }" } }
+            "files.associations" => {
+                if is_object(v) {
+                    while v.next_field()? is .Some(a) {
+                        // The last one that fits counts.
+                        if text_in(a.value) is .Some(lang) { s.languages.push((a.key_str()?, lang)) }
+                    }
+                } else { want = "a list in { }" }
+            }
+            // The themes of VS Code say in their names whether they are light.
+            "workbench.colorTheme" => { if text_in(v) is .Some(t) { s.light = has_word(t.lower(), "light") } else { want = "\"Blood Dark\" or \"Blood Light\"" } }
+            _ => { if key == shell_key() { if text_in(v) is .Some(t) { s.shell = t } else if !is_null(v) { want = "a name" } } }
+        }
+        if want.len() > 0u64 && wrong.len() == 0u64 { wrong = "${key} must be ${want}." }
+    }
+    if !c.at_end() { fail std.json.Bad { at: c.offset(), expected: "the end", found: .Other } }
+    wrong
+}
+
+/// Whether `text` has `word` with no letters beside it. "Moonlight" is a dark theme.
+fn has_word(text: str, word: str) -> bool {
+    let from = 0u64
+    loop {
+        let start = from + (text[from..].find(word) ?? return false)
+        let end = start + word.len()
+        if (start == 0u64 || !is_word_byte(text.byte(start - 1u64))) && (end == text.len() || !is_word_byte(text.byte(end))) { return true }
+        from = end
+    }
+}
+
+fn is_null(v: std.json.Cursor) -> bool { try { v.kind()? == .Null } catch { std.json.Bad { .. } => false } }
+
+fn shell_key() -> str {
+    let system = match std.os.target() { .Windows => "windows", .MacOs => "osx", _ => "linux" }
+    "terminal.integrated.defaultProfile.${system}"
+}
+
+fn Settings.line_points(s: Settings) -> f64 {
+    let h = if s.line_height == 0.0 { s.font_size * 1.5 } else if s.line_height < 8.0 { s.font_size * s.line_height } else { s.line_height }
+    // A line must hold its letters.
+    std.f64.round(std.f64.max(h, s.font_size))
+}
+
+/// One level of indentation in a file that does not show its own.
+fn Settings.indent(s: Settings) -> str {
+    if !s.spaces { return "\t" }
+    let out = ""
+    for _ in 0u64..s.tab_size { out.push(" ") }
+    out
+}
+
+/// A glob of VS Code as `walk` reads it.
+fn glob_of(text: str) -> walk.Glob {
+    // Leaving out everything in a folder leaves out the folder.
+    let g = if text.ends_with("/**") && text.len() > 3u64 { text[..text.len() - 3u64].clone() } else { text.clone() }
+    // Without a slash it means a name in the open folder itself, not at any depth.
+    walk.Glob.parse(if g.contains("/") { g } else { "/${g}" })
+}
+
+fn globs_on(list: Vec<Pattern>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in list { if p.on { out.push(p.glob.clone()) } }
+    out
+}
+
+fn globs_of(list: Vec<str>) -> Vec<walk.Glob> {
+    let out: Vec<walk.Glob> = []
+    for g in list { out.push(glob_of(g)) }
+    out
+}
+
+/// What opening by name leaves out.
+fn App.skipped(s: App) -> Vec<str> {
+    let out = globs_on(s.settings.hidden)
+    for g in globs_on(s.settings.skipped) { out.push(g.clone()) }
+    out
+}
+
+/// Makes the document at `i` follow the settings.
+fn App.configure(mut s: App, i: u64) {
+    let c = s.settings
+    s.docs[i].configure(c)
+}
+
+/// Whether one of the globs fits a path from the open folder on, with `/` between its names.
+fn is_left_out(globs: Vec<walk.Glob>, rel: str, folder: bool) -> bool {
+    for g in globs { if g.matches(rel, if folder { .Dir } else { .File }) { return true } }
+    false
+}
+
+/// `path` from `root` on, with `/` between the names.
+fn path_within(root: str, path: str) -> str {
+    // The root of a drive ends in a separator.
+    let top = if root.ends_with("/") || root.ends_with("\\") { root[..root.len() - 1u64].clone() } else { root.clone() }
+    if !is_under(path, top) { return path.clone() }
+    let rest = path[top.len()..].clone()
+    if std.os.target() is .Windows { rest = rest.replace("\\", "/") }
+    if rest.starts_with("/") { rest[1u64..].clone() } else { rest }
+}
+
+/// The language name `syntax` knows, for a name that VS Code uses.
+fn language_named(id: str) -> str {
+    match id.lower() {
+        "javascriptreact" => "jsx"
+        "typescriptreact" => "tsx"
+        "shellscript" => "sh"
+        "objective-cpp" => "mm"
+        "plaintext" => ""
+        "markdown" => "md"
+        "powershell" => "ps1"
+        "python" => "py"
+        "ruby" => "rb"
+        "perl" => "pl"
+        "rust" => "rs"
+        "haskell" => "hs"
+        "elixir" => "ex"
+        "jsonc" => "js"
+        other => other.clone()
+    }
+}
+
+/// The language of a file, by the user's own list first.
+fn Settings.language(s: Settings, path: str) -> str {
+    let name = file_name(path)
+    let whole = if std.os.target() is .Windows { path.replace("\\", "/") } else { path.clone() }
+    let out: Option<str> = .None
+    // A whole name comes first, then the longest glob.
+    let best = 0u64
+    for (glob, id) in s.languages {
+        // A glob without a slash is about the name alone.
+        if !walk.Glob.parse_case_insensitive(glob).matches(if glob.contains("/") { whole } else { name }, .File) { continue }
+        let rank = if glob.lower() == name.lower() { std.u64.MAX } else { glob.len() }
+        if rank >= best { best = rank; out = .Some(language_named(id)) }
+    }
+    // `syntax` does not know comments in JSON, but it does in JavaScript, which looks the same.
+    if out is .None && (name == SETTINGS_NAME || whole.contains("/.vscode/") && name.ends_with(".json") || name.ends_with(".jsonc")) { return "js" }
+    out ?? language_of(path)
+}
+
+/// Makes a document follow the settings.
+fn Document.configure(mut d: Document, c: Settings) {
+    d.tab_size = c.tab_size
+    d.plain_indent = c.indent()
+    d.indent = guess_indent(d.buffer, d.plain_indent)
+    d.set_language(c.language(d.path))
+    d.eol = c.crlf
+    d.use_eol()
+    if d.disk.len == 0u64 && d.conflict is .None && d.buffer.line_count() == 1u64 && d.buffer.line_len(0u64) == 0u64 { d.format.bom = c.bom }
+}
+
+/// Uses the line ending from the settings in a file that has none of its own.
+fn Document.use_eol(mut d: Document) {
+    if d.one_line && d.buffer.line_count() == 1u64 { d.format.crlf = d.eol ?? (std.os.target() is .Windows) }
+}
+
+/// Removes spaces and tabs at the ends of lines, and ends the last line, as one undo step.
+fn Document.tidy(mut d: Document, c: Settings) {
+    let Settings { trim, final_newline, .. } = c
+    if !trim && !final_newline { return }
+    let n = d.buffer.line_count()
+    let first: Option<u64> = .None
+    let last = 0u64
+    for line in 0u64..n {
+        let text = d.buffer.line(line)
+        let changes = (trim && text.len() > 0u64 && is_blank(text.byte(text.len() - 1u64))) || (final_newline && line + 1u64 == n && text.len() > 0u64)
+        if changes { first = .Some(first ?? line); last = line }
+    }
+    let .Some(from) = first else { return }
+    let out = ""
+    let old = 0u64
+    for line in from..last + 1u64 {
+        let text = d.buffer.line(line)
+        let end = text.len()
+        if trim { while end > 0u64 && is_blank(text.byte(end - 1u64)) { end -= 1u64 } }
+        if line > from { out.push("\n"); old += 1u64 }
+        out.push(text[..end])
+        old += text.len()
+        if final_newline && line + 1u64 == n && end > 0u64 { out.push("\n") }
+    }
+    let was = (d.caret, d.anchor)
+    let top = d.vp
+    if !d.buffer.replace(from, 0u64, old, out) { return }
+    d.buffer.set_selected(was.0, was.1)
+    let caret = pos(was.0.line, std.num.min<u64>(was.0.col, d.buffer.line_len(was.0.line)))
+    let anchor = pos(was.1.line, std.num.min<u64>(was.1.col, d.buffer.line_len(was.1.line)))
+    d.edited(caret)
+    d.anchor = anchor
+    d.buffer.set_selects(caret, anchor)
+    // Saving must not move what is on screen.
+    d.vp = top
+}
+
+/// One `settings.json`. A version with a mistake leaves the last good one in use.
+struct SettingsFile {
+    /// Empty when there is no place for it.
+    path: str = ""
+    /// The version that was taken in, and the one seen by the last look.
+    stamp: Option<Stamp> = .None
+    seen: Option<Stamp> = .None
+    good: str = ""
+    /// What is wrong with the file, as the end of a sentence about it, until the user has read it.
+    problem: str = ""
+}
+
+/// Reads the file again when it changed. With `wait` only once it has stopped changing, because another
+/// program may be halfway through writing it.
+fn SettingsFile.check(mut f: SettingsFile, wait: bool) -> bool needs { std.sys.Fs } {
+    if f.path.len() == 0u64 { return false }
+    // What cannot be looked at now, as on a lost network drive, did not go away.
+    let (real, now) = try { look_up(f.path)? } catch { std.sys.IoError { .. } => return false }
+    if now == f.stamp { f.seen = now; return false }
+    if wait && now != f.seen { f.seen = now; return false }
+    let text = ""
+    if now is .Some(_) {
+        text = try { read_file(real)? } catch {
+            // Another program may have it locked. The next look tries again.
+            std.sys.IoError { .. } => return false
+            std.Malformed { .. } => { f.stamp = now; f.problem = "is not a text file. The settings from before stay in use."; return true }
+        }
+    }
+    f.stamp = now
+    f.seen = now
+    let probe = Settings {}
+    try {
+        let wrong = probe.read(text)?
+        f.problem = if wrong.len() > 0u64 { "has a wrong value: ${wrong}" } else { "" }
+        f.good = move text
+    } catch {
+        std.json.Bad { at, .. } => {
+            let line = 1u64
+            for i in 0u64..std.num.min<u64>(at, text.len()) { if text.byte(i) == '\n' { line += 1u64 } }
+            f.problem = "has a mistake on line ${line}. The settings from before stay in use."
+        }
+    }
+    true
+}
+
+/// Where the user's own settings are, or `.None` when the system does not say.
+fn settings_path() -> Option<str> needs { std.sys.Env } {
+    match std.os.target() {
+        .Windows => { let base = std.sys.Env.var("APPDATA")?; .Some("${base}\\Bloody Code\\User\\${SETTINGS_NAME}") }
+        .MacOs => { let home = std.sys.Env.var("HOME")?; .Some("${home}/Library/Application Support/Bloody Code/User/${SETTINGS_NAME}") }
+        _ => {
+            if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(config) { if config.starts_with("/") { return .Some("${config}/bloody-code/User/${SETTINGS_NAME}") } }
+            let home = std.sys.Env.var("HOME")?
+            .Some("${home}/.config/bloody-code/User/${SETTINGS_NAME}")
+        }
+    }
+}
+
+fn App.theme(s: App) -> ide_theme.Theme { ide_theme.Theme.from_dark(!s.settings.light) }
+
+fn App.font_points(s: App) -> f32 { s.settings.font_size.to_f32() }
+
+/// Reads the settings files that changed and uses them. The one at `written` is known to be whole. Returns
+/// true when something on screen changed.
+fn App.check_settings(mut s: App, written: str) -> bool needs { std.sys.Fs } {
+    let path = if s.tree.root.len() > 0u64 { join_path(join_path(s.tree.root, ".vscode"), SETTINGS_NAME) } else { "" }
+    let moved = path != s.project.path
+    if moved { s.project = SettingsFile { path } }
+    let end = s.visible_end()
+    let mine = s.yours.check(s.yours.path != written)
+    let theirs = s.project.check(s.project.path != written && !moved)
+    if !mine && !theirs && !moved { return false }
+    let all = Settings {}
+    // Both were read before without a mistake.
+    let _ = all.read(s.yours.good) ?? ""
+    let shell = all.shell.clone()
+    let _ = all.read(s.project.good) ?? ""
+    // A folder from someone else does not choose which program runs.
+    all.shell = move shell
+    if all != s.settings { s.use_settings(move all) }
+    s.relayout_around_caret(end)
+    true
+}
+
+fn App.use_settings(mut s: App, move new: Settings) {
+    let hidden = new.hidden != s.settings.hidden
+    let lists = hidden || new.skipped != s.settings.skipped
+    s.settings = move new
+    s.metrics.line_height = s.settings.line_points()
+    s.metrics.numbers = s.settings.numbers
+    // The font is measured again, and the terminal gets it and the theme.
+    s.scale = 0.0
+    if hidden {
+        s.tree.hidden = globs_on(s.settings.hidden)
+        s.tree.version += 1u64
+        s.tree.look_again(true)
+    }
+    if lists && s.index.root.len() > 0u64 {
+        s.index.id += 1u64
+        s.index.waiting = true
+        s.index.ask = true
+    }
+    let c = s.settings
+    for d in mut s.docs { d.configure(c) }
+}
+
+/// What the bar about settings says, and whether the project's file is meant.
+fn App.settings_problem(s: App) -> Option<(str, bool)> {
+    if s.yours.problem.len() > 0u64 { return .Some(("Your ${SETTINGS_NAME} ${s.yours.problem}", false)) }
+    if s.project.problem.len() > 0u64 { return .Some(("This project's ${SETTINGS_NAME} ${s.project.problem}", true)) }
+    .None
+}
+
+/// The bar was read.
+fn App.hide_settings_problem(mut s: App) {
+    let end = s.visible_end()
+    if s.yours.problem.len() > 0u64 { s.yours.problem = "" } else { s.project.problem = "" }
+    s.relayout_around_caret(end)
+}
+
+/// Opens a settings file in a tab. The user's own is made first when there is none yet.
+fn App.open_settings(mut s: App, project: bool) needs { std.sys.Fs } {
+    s.focus = .Editor
+    s.refocus = true
+    let path = if project { s.project.path.clone() } else { s.yours.path.clone() }
+    if path.len() == 0u64 {
+        s.status = if project { "Open a folder first" } else { "The system does not say where settings go" }
+        return
+    }
+    // Its file may be gone, and then the tab has the only copy.
+    for i in 0u64..s.docs.len() { if s.docs[i].path == path { s.select_tab(i); return } }
+    try {
+        if !std.sys.Fs.exists(path)? {
+            if project { s.status = "This folder has no .vscode/${SETTINGS_NAME}"; return }
+            std.sys.Fs.make_dir_all(folder_of(path))?
+            std.sys.Fs.write_durable(path, STARTER, .Stable)?
+        }
+    } catch { std.sys.IoError { kind, .. } => { s.status = "Could not make ${path}: ${kind.message()}"; return } }
+    s.open_path(path)
+}

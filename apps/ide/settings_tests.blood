@@ -1,0 +1,231 @@
+namespace ide
+
+fn read_all(text: str) -> (Settings, str) fails { std.json.Bad } {
+    let s = Settings {}
+    let wrong = s.read(text)?
+    (move s, wrong)
+}
+
+fn mistake_at(text: str) -> bool { try { let _ = read_all(text)?; false } catch { std.json.Bad { .. } => true } }
+
+test "settings are read with comments and commas that JSON does not allow" {
+    let (s, wrong) = read_all("\u{FEFF}// mine\n{\n  \"editor.fontSize\": 18, /* big\n */ \"editor.tabSize\": 2,\n  \"editor.insertSpaces\": false, // no\n  \"http://x\": \"a // b /* c\", \"d\\\"\": [1, 2,],\n  \"files.eol\": \"\\r\\n\",\n  \"workbench.colorTheme\": \"Default Light Modern\",\n}\n")?
+    assert wrong == ""
+    assert s.font_size == 18.0 && s.tab_size == 2u64 && !s.spaces && s.crlf == .Some(true) && s.light
+    assert s.indent() == "\t" && s.line_points() == 27.0
+    for text in ["", "  // nothing\n", "{}", "/* open"] { assert read_all(text)?.0 == Settings {} }
+    // The starter changes nothing, and any of its lines can be switched on.
+    assert read_all(STARTER)?.0 == Settings {}
+    assert read_all(STARTER.replace("// \"", "\""))?.1 == ""
+    assert read_all(STARTER.replace("// \"", "\""))?.0.light
+    let missed: Vec<str> = []
+    for text in ["{", "{\"a\" 1}", "[]", "{} x", "{\"a\": \"b\n\"}", "{\"a\": }"] { if !mistake_at(text) { missed.push(text.clone()) } }
+    assert missed == []
+}
+
+test "a value of the wrong kind is named and leaves the others in use" {
+    let (s, wrong) = read_all("{\"editor.fontSize\": \"big\", \"editor.tabSize\": 99, \"files.exclude\": 1}")?
+    assert wrong == "editor.fontSize must be a number."
+    assert s.font_size == 14.0 && s.tab_size == 16u64
+    assert read_all("{\"files.autoSave\": \"afterDelay\"}")?.1.starts_with("files.autoSave must be")
+}
+
+test "globs mean what they mean in VS Code" {
+    for (glob, path, folder, want) in [
+        ("**/.git", ".git", true, true), ("**/.git", "a/b/.git", true, true), ("**/.git", "a/.gitignore", false, false),
+        ("**/*.js", "a/b.js", false, true), ("**/*.js", "b.js", false, true), ("*.js", "b.js", false, true), ("*.js", "a/b.js", false, false),
+        ("out", "out", true, true), ("out", "a/out", true, false), ("a/out/**", "a/out", true, true), ("**/{x,y}", "a/y", false, true), ("{x,y}", "y", false, true), ("{x,y}", "a/y", false, false),
+    ] { assert is_left_out(globs_of([glob.clone()]), path, folder) == want }
+    let (s, _) = read_all("{\"files.exclude\": {\"**/.git\": false, \"**/*.o\": true, \"**/*.js\": {\"when\": \"$(basename).ts\"}}}")?
+    let on = globs_on(s.hidden)
+    assert !on.contains("**/.git") && on.contains("**/.svn") && on.contains("**/*.o") && !on.contains("**/*.js")
+}
+
+test "a file can be given another language" {
+    let (s, _) = read_all("{\"files.associations\": {\"*.inc\": \"cpp\", \"**/tools/*\": \"shellscript\"}}")?
+    assert s.language("/p/a.inc") == "cpp" && s.language("/home/settings.json") == "js" && s.language("/p/b.json") == "json" && s.language("/p/tools/run") == "sh" && s.language("/p/a.rs") == "rs"
+    let d = Document.new("/p/tools/run", "echo\n")
+    d.configure(s)
+    d.toggle_comment()
+    assert d.buffer.line(0u64) == "# echo"
+}
+
+test "saving can remove spaces at the ends of lines and end the last line, as one step" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one  \n\t\nthree\nfour \t"))?
+        let b = opened(["/a"])
+        b.s.settings.trim = true
+        b.s.settings.final_newline = true
+        b.s.docs[0].move_to(pos(3, 6), false)
+        b.press('s')
+        assert on_disk("/a") == "one\n\nthree\nfour\n"
+        assert b.caret() == (3u64, 4u64) && !b.s.docs[0].buffer.is_modified()
+        b.press('s')
+        assert on_disk("/a") == "one\n\nthree\nfour\n"
+        b.key(.Char { ch: 'z' }, CTRL)
+        assert b.text() == "one  \n\t\nthree\nfour \t" && b.caret() == (3u64, 6u64)
+        // An empty file stays empty.
+        let d = Document.new("", "")
+        d.tidy(Settings { trim: true, final_newline: true })
+        assert d.buffer.text() == ""
+    }
+}
+
+test "the project's settings go over the user's, and a mistake keeps the last good ones" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/p/.vscode")?
+        std.sys.Fs.make_dir_all("/home")?
+        std.sys.Fs.write("/home/settings.json", std.bytes.of_str("{\"editor.fontSize\": 20, \"editor.tabSize\": 8}"))?
+        std.sys.Fs.write("/p/.vscode/settings.json", std.bytes.of_str("{\"editor.tabSize\": 2, \"files.exclude\": {\"**/*.o\": true}}"))?
+        std.sys.Fs.write("/p/a.txt", std.bytes.of_str("a\tb\n"))?
+        std.sys.Fs.write("/p/a.o", std.bytes.of_str("x"))?
+        let b = opened(["/p", "/p/a.txt"])
+        b.s.yours.path = "/home/settings.json"
+        assert b.s.settings.tab_size == 2u64 && b.s.docs[0].tab_size == 2u64 && b.s.docs[0].indent == "  "
+        b.wait()
+        assert b.s.settings.font_size == 20.0 && b.s.settings.tab_size == 2u64 && b.s.metrics.line_height == 30.0
+        b.read_tree()
+        let names: Vec<str> = []
+        for r in b.s.tree.rows { names.push(r.name.clone()) }
+        assert names.contains("a.txt") && !names.contains("a.o")
+
+        std.sys.Fs.write("/home/settings.json", std.bytes.of_str("{\n\"editor.fontSize\": 10,\n oops\n}"))?
+        b.wait()
+        assert b.s.settings.font_size == 20.0 && b.s.settings_problem() is .Some(_)
+        assert b.s.yours.problem.contains("line 3") && b.s.banner_height() == BANNER_H
+        b.w.input_with(mut b.s, .Focus { id: b.s.focus_id() }, no_terminal, on)
+        b.s.hide_settings_problem()
+        b.wait()
+        assert b.s.settings_problem() is .None && b.s.banner_height() == 0.0
+
+        // A folder without settings of its own.
+        std.sys.Fs.make_dir_all("/q")?
+        b.s.open_folder("/q")
+        assert b.s.settings.tab_size == 8u64 && b.s.tree.hidden == hidden_at_first()
+        std.sys.Fs.remove("/home/settings.json")?
+        b.wait()
+        assert b.s.settings == Settings {}
+    }
+}
+
+test "Ctrl+, makes the settings file, and saving it changes the editor at once" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = opened([])
+        b.s.yours.path = "/home/me/User/settings.json"
+        b.press(',')
+        assert b.s.docs[0].path == "/home/me/User/settings.json" && b.text() == STARTER
+        assert b.s.settings == Settings {}
+        let gutter = b.s.gutter()
+        b.s.docs[0].select(pos(0, 0), pos(0, 0))
+        b.s.type_text("{\"editor.lineNumbers\": \"off\", \"editor.insertSpaces\": false, \"files.eol\": \"\\r\\n\", \"files.encoding\": \"utf8bom\"} //")
+        b.key(.Char { ch: 'a' }, CTRL)
+        b.s.type_text("{\"editor.lineNumbers\": \"off\", \"editor.insertSpaces\": false, \"files.eol\": \"\\r\\n\", \"files.encoding\": \"utf8bom\"}")
+        b.press('s')
+        assert !b.s.settings.numbers && b.s.gutter() < gutter
+        b.press('n')
+        assert b.s.docs[1].indent == "\t" && b.s.docs[1].format == Format { crlf: true, bom: true }
+        b.s.open_settings(true)
+        assert b.s.status == "Open a folder first"
+    }
+}
+
+test "a file with line breaks keeps how it ends them, and one without takes the setting" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/crlf", std.bytes.of_str("a\r\nb\r\n"))?
+        std.sys.Fs.write("/one", std.bytes.of_str("one"))?
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"files.eol\": \"\\n\"}"))?
+        let b = opened(["/crlf", "/one"])
+        b.key(.Char { ch: 'a' }, CTRL)
+        b.key(.Backspace, ui.Mods {})
+        b.s.yours.path = "/set.json"
+        b.wait()
+        b.key(.Char { ch: 'z' }, CTRL)
+        assert b.text() == "a\nb\n" && b.s.docs[0].format.crlf && !b.s.docs[1].format.crlf
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"files.eol\": \"\\r\\n\", \"files.encoding\": \"utf8bom\"}"))?
+        b.wait()
+        std.sys.Fs.write("/one", std.bytes.of_str("another"))?
+        b.wait()
+        assert b.s.docs[1].buffer.text() == "another" && b.s.docs[1].format == Format { crlf: true, bom: false }
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"files.encoding\": \"utf8bom\"}"))?
+        b.wait()
+        assert b.s.docs[1].format.crlf == (std.os.target() is .Windows)
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"files.encoding\": \"utf8bom\", \"files.eol\": \"\\r\\n\"}"))?
+        b.wait()
+        b.s.open_path("/new")
+        assert b.s.docs[2].format == Format { crlf: true, bom: true }
+    }
+}
+
+test "language names of VS Code work, and the closest glob counts" {
+    let (s, _) = read_all("{\"files.associations\": {\"*.blade.php\": \"python\", \"*.php\": \"ruby\", \"x.php\": \"dockerfile\", \"*.json\": \"jsonc\"}}")?
+    assert s.language("/a.blade.PHP") == "py" && s.language("/a.php") == "rb" && s.language("/a.json") == "js"
+    for path in ["/a.blade.php", "/a.php", "/x.php"] { assert comment_of(path, s.language(path)).0 == "#" }
+    for (name, want) in [("Default Light+", true), ("light", true), ("Moonlight", false), ("Quiet Light", true), ("Twilight", false), ("", false)] { assert has_word(name.lower(), "light") == want }
+}
+
+test "globs count from the root of a drive" {
+    assert path_within("/", "/out") == "out" && path_within("/p", "/p/a/b") == "a/b" && path_within("/p", "/pq") == "/pq"
+    if std.os.target() is .Windows { assert path_within("C:\\", "C:\\a\\.git") == "a/.git" && path_within("C:\\p", "C:\\p\\a") == "a" }
+}
+
+test "saving another file does not take in settings that are still being written, and Ctrl+, keeps a deleted file's text" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"editor.tabSize\": 2}"))?
+        std.sys.Fs.write("/a", std.bytes.of_str("a"))?
+        let b = opened(["/a", "/set.json"])
+        b.s.yours.path = "/set.json"
+        b.wait()
+        std.sys.Fs.write("/set.json", std.bytes.of_str(""))?
+        b.s.type_text("x")
+        b.press('s')
+        assert b.s.settings.tab_size == 2u64
+        std.sys.Fs.remove("/set.json")?
+        b.press(',')
+        assert b.s.active == 1u64 && !std.sys.Fs.exists("/set.json")? && b.text().contains("tabSize")
+    }
+}
+
+test "an answer about a folder from before the settings changed does not count" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.Fs.write("/p/a.o", std.bytes.of_str("x"))?
+        let b = opened(["/p"])
+        let late = look(b.s.tree.asks[0])
+        let new = Settings {}
+        let _ = new.read("{\"files.exclude\": {\"*.o\": true}}")?
+        b.s.use_settings(move new)
+        assert !b.s.hear(move late)
+        b.read_tree()
+        for r in b.s.tree.rows { assert r.name != "a.o" }
+    }
+}
+
+test "undo after saving one line brings back the line endings too" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("a\r\nb\r\n"))?
+        let b = opened(["/a"])
+        b.key(.Char { ch: 'a' }, CTRL)
+        b.key(.Backspace, ui.Mods {})
+        b.press('s')
+        let new = Settings {}
+        let _ = new.read("{\"files.eol\": \"\\n\"}")?
+        b.s.use_settings(move new)
+        b.key(.Char { ch: 'z' }, CTRL)
+        b.press('s')
+        assert on_disk("/a") == "a\r\nb\r\n"
+    }
+}
+
+test "a double click on Dismiss does not hide the next problem, and a project does not choose the shell" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = bench("")
+        b.s.yours.problem = "one"
+        b.s.project.problem = "two"
+        for _ in 0u64..2u64 { editor_input(mut b.s, .SettingsProblem { open: false }) }
+        assert b.s.yours.problem == "" && b.s.project.problem == "two"
+        std.sys.Fs.make_dir_all("/p/.vscode")?
+        std.sys.Fs.write("/p/.vscode/settings.json", std.bytes.of_str("{\"editor.tabSize\": 3, \"${shell_key()}\": \"fish\"}"))?
+        b.s.open_folder("/p")
+        assert b.s.settings.tab_size == 3u64 && b.s.settings.shell == ""
+    }
+}

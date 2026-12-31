@@ -45,6 +45,17 @@ commands, the last used first, and `Ctrl+G` goes to a line, or to a line and a c
 at the start gives the commands and `:` a line. On macOS `Cmd` takes the place of `Ctrl`. `Ctrl+P`, `Ctrl+Shift+P` and
 `F1` also work while the keyboard is in the terminal, so the shell does not get them.
 
+`Ctrl+,` opens your `settings.json`, with every setting in it to switch on, and saving it changes the app at once. It is
+in `%APPDATA%\Bloody Code\User` on Windows, `~/Library/Application Support/Bloody Code/User` on macOS and
+`~/.config/bloody-code/User` on Linux. `.vscode/settings.json` in the open folder goes over it. The names are those of
+VS Code: `editor.fontSize` (also for the terminal), `editor.lineHeight`, `editor.tabSize`, `editor.insertSpaces`, `editor.lineNumbers`,
+`workbench.colorTheme` (a name with "light" in it gives Blood Light, any other Blood Dark), `files.eol` and
+`files.encoding` for new files, `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.exclude`,
+`search.exclude`, `files.associations` and `terminal.integrated.defaultProfile.*` for the next terminal, which
+only your own file can set. Other names are
+left alone. A bar says when a file has a mistake, and the last good version stays in use. Files that show their own
+indentation keep it.
+
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
 Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
 common one is used throughout. A file that another program changed is only

@@ -5,12 +5,12 @@ namespace ide
 
 /// Reading stops here, so that a whole drive does not fill the memory.
 const MAX_FILES: u64 = 300_000u64
-/// Folders that no project wants to see, next to what its ignore files say. VS Code skips the same ones.
-const SKIPPED: Vec<str> = ["node_modules", "bower_components", "*.code-search"]
 
 struct ListAsk {
     id: u64
     root: str
+    /// Globs of what to leave out, next to what ignore files say.
+    skip: Vec<str>
     /// Files that were used, to see which are gone.
     recent: Vec<str> = []
 }
@@ -55,8 +55,7 @@ fn list_files(ask: ListAsk, latest: std.sync.Atomic<u64>) -> Listing needs { std
     opts.gitignore = .Always
     // Outside a repository, an ignore file above the folder is about something else, such as a home folder.
     opts.ignore.no_ignore_parent = !in_repository(ask.root)
-    for g in HIDDEN { opts.excludes.push(walk.Glob.parse(g)) }
-    for g in SKIPPED { opts.excludes.push(walk.Glob.parse(g)) }
+    opts.excludes = globs_of(ask.skip)
     let w = walk.Walk.new(move opts)
     let out = Listing { id: ask.id }
     let looked = 0u64
@@ -109,7 +108,7 @@ fn App.swap_lists(mut s: App, asks: std.sync.Channel<ListAsk>, lists: std.sync.C
     if s.index.ask {
         s.index.ask = false
         latest.store(s.index.id, .Relaxed)
-        let _ = asks.try_send(ListAsk { id: s.index.id, root: s.index.root.clone(), recent: s.recent.clone() })
+        let _ = asks.try_send(ListAsk { id: s.index.id, root: s.index.root.clone(), skip: s.skipped(), recent: s.recent.clone() })
     }
     changed
 }

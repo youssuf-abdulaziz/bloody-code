@@ -318,7 +318,7 @@ fn App.go_to_place(mut s: App, line: u64, column: u64) {
     let i = s.active
     // Past the end means the end.
     let at = std.num.min<u64>(line, s.docs[i].buffer.line_count()) - 1u64
-    let col = ide_editor.column_at_cell(s.docs[i].buffer.line(at), (column - 1u64).to_f64(), TAB_SIZE)
+    let col = ide_editor.column_at_cell(s.docs[i].buffer.line(at), (column - 1u64).to_f64(), s.docs[i].tab_size)
     s.show_line(at, 0u64)
     s.find.jump = .None
     s.docs[i].move_to(pos(at, col), false)

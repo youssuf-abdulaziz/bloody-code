@@ -147,7 +147,7 @@ test "opening the terminal shrinks the editor, sizes the terminal and takes the 
     let rows = b.s.docs[0].vp.rows
     b.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL })
     assert b.s.terminal_open && b.s.focus == .Terminal
-    assert b.s.docs[0].vp.rows == rows - 13
+    assert b.s.docs[0].vp.rows == rows - 12
     assert b.s.requests[0] is .ToTerminal { input } && input == ui.terminal.PaneInput.Resize { width_pt: 800.0, height_pt: 230.0 }
     b.s.requests.clear()
     b.frame()

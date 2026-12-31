@@ -207,7 +207,7 @@ fn App.back_up_if_due(mut s: App) needs { std.sys.Fs } {
 /// Opens what an app that died had not saved, or throws it away.
 fn App.recover(mut s: App, restore: bool) needs { std.sys.Fs } {
     s.refocus = true
-    s.recovered_at = now()
+    s.bar_answered = now()
     let found = std.mem.take(mut s.recovered)
     if restore {
         for snap in found { s.restore(snap) }
@@ -246,6 +246,7 @@ fn App.restore(mut s: App, snap: Snapshot) needs { std.sys.Fs } {
     if open is .Some(i) && !s.docs[i].holds_unsaved() {
         d.id = s.docs[i].id
         s.docs[i] = move d
+        s.configure(i)
         // Its matches went with the old text.
         if s.find.doc == s.docs[i].id { s.find.doc = 0u64; s.find.search = .None; s.find.jump = .None }
         s.select_tab(i)

@@ -168,7 +168,7 @@ fn draw_status(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let button = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_on_accent)), bg: .Some(color(t.accent_bg)), pad: ui.Insets.xy(6.0, 0.0) })
     v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: STATUS_H }, align: .Center, gap: 16.0, pad: ui.Insets.xy(12.0, 0.0), style: bar }) { mut v =>
         let at = s.docs[s.active].caret
-        let cell = ide_editor.cell_at(s.docs[s.active].buffer.line(at.line), at.col, TAB_SIZE)
+        let cell = ide_editor.cell_at(s.docs[s.active].buffer.line(at.line), at.col, s.docs[s.active].tab_size)
         v.text("caret", "Ln ${at.line + 1u64}, Col ${cell + 1u64}", text)
         let f = s.docs[s.active].format
         let step = s.docs[s.active].indent
@@ -214,7 +214,10 @@ fn draw_banners(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         return
     }
     let d = s.docs[s.active]
-    if d.conflict is .None { return }
+    if d.conflict is .None {
+        if s.settings_problem() is .Some((text, _)) { draw_banner(s, t, mut v, text, "Open", .SettingsProblem { open: true }, "Dismiss", .SettingsProblem { open: false }) }
+        return
+    }
     draw_banner(s, t, mut v, "Another program changed this file, and you have unsaved changes.", "Revert", .Resolve { id: d.id, revert: true }, "Keep My Version", .Resolve { id: d.id, revert: false })
 }
 
@@ -305,7 +308,7 @@ fn answer_button(mut v: ui.View<Msg>, key: str, label: str, ink: u32, bg: u32, b
 /// because the running terminal is not part of `App`.
 @inline
 fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
-    let t = ide_theme.Theme.dark()
+    let t = s.theme()
     // Control on macOS, where Cmd+` switches windows.
     v.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { ui.Mods { cmd: true } }, .ToggleTerminal)
     let ctrl = ui.Mods { cmd: true }
@@ -322,6 +325,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     v.key(.Char { ch: 'p' }, ctrl, .Pick { act: .Open { text: "" } })
     v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .Pick { act: .Open { text: ">" } })
     v.key(.F { n: 1u8 }, ui.Mods {}, .Pick { act: .Open { text: ">" } })
+    v.key(.Char { ch: ',' }, ctrl, .OpenSettings { project: false })
     v.key(.Char { ch: 'g' }, ctrl, .Pick { act: .Open { text: ":" } })
     v.key(.Char { ch: 'f' }, ctrl, .Find { act: .Open { replace: false } })
     // Cmd+H hides the app on macOS.
@@ -339,7 +343,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
                     let d = s.docs[s.active]
                     draw_banners(s, t, mut v)
                     v.col(EDITOR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.editor_height() } }) { mut v =>
-                        let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(FONT_PT, ui.FACE_MONO), tab_size: TAB_SIZE, text_width: s.text_width() }
+                        let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(s.font_points(), ui.FACE_MONO), tab_size: d.tab_size, text_width: s.text_width() }
                         ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, d.caret, d.decorations, look)
                     }
                     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
