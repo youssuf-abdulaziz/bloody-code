@@ -6,7 +6,7 @@ What stands between this and the end of the phase, all of it explained below:
 
 | Missing | Who can do it |
 |---|---|
-| Release `0.1.0` | Its packages and documents are ready ([#PRNUM](https://github.com/youssuf-abdulaziz/bloody-code/pull/PRNUM)), it is not published yet |
+| Release `0.1.0` | Its packages and documents are ready ([#48](https://github.com/youssuf-abdulaziz/bloody-code/pull/48)), it is not published yet |
 | Ten people use it for two weeks | Youssef |
 | Someone new builds, tests and packages it with the README alone | Youssef, or one of the ten |
 | The script and the budgets on a clean computer like the one the MVP names | Whoever has such a computer |
@@ -109,7 +109,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | No known loss of data, 20 of 20 kills | Met | [20 of 20](measurements.md), nothing older than 1.3 s was lost |
 | 10 people use it for two weeks | Open | Needs Youssef |
 | A new contributor can build, test and package with the README alone | Open | The README tells how; nobody new has tried it |
-| Release `0.1.0` | Missing | The [packages for Windows and Linux](https://github.com/youssuf-abdulaziz/bloody-code/pull/PRNUM) are ready; the release itself is not published yet |
+| Release `0.1.0` | Missing | The [packages for Windows and Linux](https://github.com/youssuf-abdulaziz/bloody-code/pull/48) are ready; the release itself is not published yet |
 
 In the scope, but not in the app: a control for saving by itself on the settings page, because `"off"` is its only value. The packages are not signed.
 

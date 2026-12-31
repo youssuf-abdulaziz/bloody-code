@@ -38,7 +38,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Log file, messages in the corner, pictures to compare with | [#42](https://github.com/youssuf-abdulaziz/bloody-code/pull/42) |
 | Window size and position, package to install | [#43](https://github.com/youssuf-abdulaziz/bloody-code/pull/43) |
 | Fields on the settings page for fonts, lists and paths | [#44](https://github.com/youssuf-abdulaziz/bloody-code/pull/44) |
-| Setup program, portable version, packages for Linux, command `bloody-code`, icon | [#PRNUM](https://github.com/youssuf-abdulaziz/bloody-code/pull/PRNUM) |
+| Setup program, portable version, packages for Linux, command `bloody-code`, icon | [#48](https://github.com/youssuf-abdulaziz/bloody-code/pull/48) |
 | Names for screen readers | [#34](https://github.com/youssuf-abdulaziz/bloody-code/pull/34) |
 
 ## What is left
