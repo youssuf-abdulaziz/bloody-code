@@ -64,7 +64,7 @@ Done from start to end on 2026-12-31 on Windows 11, in the app installed from it
 | 9. Check and run | Met | The program took typed input | `acceptance_tests`, `tools_tests` |
 | 10. Changes on disk | Met | | `disk_tests` |
 | 11. Killed while typing | Met | The exact text came back, still unsaved, and its copy was gone after saving | `recovery_tests`; `--measure-budgets` kills the app 20 times |
-| 12. Cancel, discard, start again | Met | Tabs, cursors, folds and sizes came back. Output was open and started closed, as meant. A terminal that was open comes back, which only the tests show | `files_tests`, `session_tests`, `folding_tests` |
+| 12. Cancel, discard, start again | Met | Tabs, cursors, folds and sizes came back. Output was open and started closed, as meant. A terminal that was open comes back, tried with the build of #45 | `files_tests`, `session_tests`, `folding_tests` |
 
 This does not show how a real keyboard, an input method, the clipboard or a screen reader behaves. The computer is one that is in use, not a clean one. In steps 10 to 12 the buttons were clicked, not reached with keys.
 
