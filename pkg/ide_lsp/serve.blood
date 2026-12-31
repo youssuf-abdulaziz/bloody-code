@@ -18,52 +18,64 @@ pub struct Answer {
 const LISTEN_NS: u64 = 10_000_000u64
 /// How long a server gets for ending by itself.
 const FAREWELL_NS: u64 = 500_000_000u64
-
-/// What `serve` does after one server.
-priv enum Next {
-    Wait
-    Do { ask: Ask }
-    End
-}
+/// How long until one that does not even take the farewell is ended.
+const PATIENCE_NS: u64 = 1_000_000_000u64
 
 /// Runs one server at a time until `asks` closes. Made for a thread of its own.
-pub fn serve(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>) needs { std.sys.Process } {
-    let next: Next = .Wait
-    loop {
-        let ask = match std.mem.replace(mut next, .Wait) {
-            .Do { ask } => ask
-            .End => return
-            .Wait => try { asks.recv()? } catch { std.sync.ChannelClosed { .. } => return }
-        }
+pub fn serve(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>) needs { std.sys.Process, std.tasks.Tasks } {
+    let next = next_ask(asks)
+    while std.mem.take(mut next) is .Some(ask) {
         // What was meant for a server that is gone is dropped.
-        if ask is .Start { run, program, args, folder } { next = run_server(asks, answers, run, program, args, folder) }
+        next = if ask is .Start { run, program, args, folder } { attend(asks, answers, run, program, args, folder) } else { next_ask(asks) }
     }
+}
+
+priv fn next_ask(asks: std.sync.Channel<Ask>) -> Option<Ask> { try { .Some(asks.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
+
+/// Runs a server on another thread and hands it what it is told. Writing to a server that does not read
+/// blocks, and this thread can still end it then. Returns what to do after it.
+priv fn attend(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str) -> Option<Ask> needs { std.sys.Process, std.tasks.Tasks } {
+    let words: std.sync.Channel<str> = std.sync.Channel.new(0u64)
+    let gone: std.sync.Channel<bool> = std.sync.Channel.new(1u64)
+    let next: Option<Ask> = .None
+    scope {
+        let server = fork { run_server(words, answers, run, program, args, folder); let _ = gone.try_send(true) }
+        loop {
+            next = next_ask(asks)
+            let .Some(.Say { run: whose, body }) = next else { break }
+            if whose == run { let _ = words.send(body.clone()) }
+        }
+        // What waits does not matter anymore.
+        while words.try_recv() is .Ok(_) {}
+        words.close()
+        if gone.recv_timeout(PATIENCE_NS) is .Ok(_) { server.join_ok() } else { server.cancel() }
+    }
+    std.sync.Channel.release(move words)
+    std.sync.Channel.release(move gone)
+    next
 }
 
 priv fn tell(answers: std.sync.Channel<Answer>, run: u64, move event: Event) { let _ = answers.send(Answer { run, event }) }
 
-priv fn run_server(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str) -> Next needs { std.sys.Process } {
+/// Runs one server until it ends or `words` closes.
+priv fn run_server(words: std.sync.Channel<str>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str) needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
     cmd.cwd = folder.clone()
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
     let child = try { std.sys.spawn_io(cmd, options)? } catch {
-        std.sys.IoError { kind, .. } => { tell(answers, run, .Stopped { why: "it could not start: ${kind.message()}" }); return .Wait }
+        std.sys.IoError { kind, .. } => { tell(answers, run, .Stopped { why: "it could not start: ${kind.message()}" }); return }
     }
     let frames = Frames {}
-    let next: Next = .Wait
     let failed = ""
     loop {
-        match asks.try_recv() {
-            .Ok(.Say { run: whose, body }) => {
-                if whose != run { continue }
+        match words.try_recv() {
+            .Ok(body) => {
                 try { child.write_all(std.bytes.of_str(frame(body)))? } catch { std.sys.IoError { .. } => { failed = "it closed the connection"; break } }
                 continue
             }
-            .Ok(.Stop) => break
-            .Ok(ask) => { next = .Do { ask }; break }
-            .Err(why) => if why is .Closed { next = .End; break }
+            .Err(why) => if why is .Closed { break }
         }
         let got = std.bytes.Bytes.new()
         let n = try { child.read_stdout_within(mut got, LISTEN_NS)? } catch {
@@ -78,11 +90,10 @@ priv fn run_server(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer
             }
         } catch { NotFramed { why } => { failed = "it answered with ${why}"; break } }
     }
-    if failed.len() > 0u64 { child.abort(); tell(answers, run, .Stopped { why: failed }); return next }
+    if failed.len() > 0u64 { child.abort(); tell(answers, run, .Stopped { why: failed }); return }
     let left = try {
         child.write_all(std.bytes.of_str("${frame(shutdown())}${frame(exit())}"))?
         child.wait_within(FAREWELL_NS)? is .Some(_)
     } catch { std.sys.IoError { .. } => false }
     if left { let _ = child.close_exit() ?? .Unknown } else { child.abort() }
-    next
 }

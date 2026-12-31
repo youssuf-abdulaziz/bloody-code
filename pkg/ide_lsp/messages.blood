@@ -80,6 +80,9 @@ pub fn hover(id: u64, uri: str, at: Spot) -> str { request(id, "textDocument/hov
 
 pub fn definition(id: u64, uri: str, at: Spot) -> str { request(id, "textDocument/definition", at_place(uri, at)) }
 
+/// Asks which parts of a file can be folded.
+pub fn folding(id: u64, uri: str) -> str { request(id, "textDocument/foldingRange", "{\"textDocument\":{\"uri\":${quoted(uri)}}}") }
+
 pub fn cancel(id: u64) -> str { note("$/cancelRequest", "{\"id\":${id}}") }
 
 /// Says no to something the server asked, with `id` as it came.
@@ -121,7 +124,11 @@ priv fn read_result(id: u64, c: std.json.Cursor) -> Event fails { std.json.Bad }
     if kind is .Array {
         let places: Vec<Place> = []
         let list = c
-        while list.next_elem()? is .Some(one) { places.push(read_place(one)?) }
+        while list.next_elem()? is .Some(one) {
+            // Not a list of places, but of something we have no use for.
+            if one.opt_field("uri")? is .None && one.opt_field("targetUri")? is .None { return .Nothing { id } }
+            places.push(read_place(one)?)
+        }
         return .Places { id, places }
     }
     if !(kind is .Object) { return .Nothing { id } }

@@ -63,11 +63,11 @@ described below, written about every two seconds. With no file open a welcome sc
 `Ctrl+Tab` goes to the tab used last and, while `Ctrl` stays down, further back; `Shift` turns round.
 
 In a Blood project (a folder with `workspace.blood` or `package.blood`) the app runs `blood lsp`, looked up in `PATH` or at
-`blood.lsp.path` in your own settings. Errors and warnings are underlined and counted in the status bar, about three to four
+`blood.lsp.path` in your own settings, which must be a name or a full path. Errors and warnings are underlined and counted in the status bar, about three to four
 seconds after a change in a project of this size. `Ctrl+Shift+M` lists them, and `Enter` or a click goes to one. Rest the
 mouse on a name for help. `F12` or `Ctrl` and a click goes to where the name is defined, `Alt+Left` goes back and `Alt+Right`
 forward (`Ctrl+-` and `Ctrl+Shift+-` on macOS). The server gives no help inside a function that has an error, and does not
-say where names of the standard library are defined. It is started again when it stops after running for a while, and
+say where names of the standard library are defined. A file is sent to it when its tab is first shown. It is started again when it stops after running for a while, and
 "Blood: Restart Language Server" in the list of commands does it at any time.
 
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.

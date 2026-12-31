@@ -4,10 +4,12 @@ fn say(text: str) needs { std.sys.Stdio } {
     let _ = std.sys.Stdio.write_out("${text}\n") ?? ()
 }
 
+/// Whether a path names the same file whatever the current folder is.
+fn is_whole(path: str) -> bool { path.starts_with("/") || path.starts_with("\\") || (path.len() > 1u64 && path.byte(1u64) == ':') }
+
 /// A path from the command line that does not depend on the folder the app was started in.
 fn whole_path(path: str) -> str needs { std.sys.Fs } {
-    let whole = path.starts_with("/") || path.starts_with("\\") || (path.len() > 1u64 && path.byte(1u64) == ':')
-    if whole { path.clone() } else { std.sys.Fs.resolve(path) ?? path.clone() }
+    if is_whole(path) { path.clone() } else { std.sys.Fs.resolve(path) ?? path.clone() }
 }
 
 fn is_folder(path: str) -> bool needs { std.sys.Fs } {

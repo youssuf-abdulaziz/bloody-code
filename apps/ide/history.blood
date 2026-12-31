@@ -60,7 +60,7 @@ fn App.travel(mut s: App, back: bool) needs { std.sys.Fs } {
         let i = s.active
         let line = std.num.min<u64>(stop.at.line, s.docs[i].buffer.line_count() - 1u64)
         s.show_line(line, 0u64)
-        s.docs[i].move_to(pos(line, std.num.min<u64>(stop.at.col, s.docs[i].buffer.line_len(line))), false)
+        s.docs[i].move_to(s.docs[i].clamped(stop.at), false)
         s.reveal_caret()
         if back { s.trail.ahead.push(move from) } else { s.trail.back.push(move from) }
         s.trail.now = .Some(s.here())

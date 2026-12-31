@@ -92,11 +92,10 @@ struct Document {
     decorations: ide_editor.Decorations = ide_editor.Decorations {}
     /// Brackets need matching again, because the text, the caret or the colors changed.
     stale: bool = true
-    /// The revision of the text that the places of problems fit, and how many lines it had.
-    marked: Option<u64> = .None
-    marked_lines: u64 = 0
-    /// The path that a Blood project was looked for.
+    /// The path that a Blood project was looked for, the folder it was found in, and when that was.
     rooted: str = ""
+    root: str = ""
+    rooted_at: u64 = 0
     /// Everything visible has its colors.
     colored: bool = false
 }

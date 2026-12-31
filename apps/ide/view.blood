@@ -22,7 +22,7 @@ fn editor_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
 
 fn terminal_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
     if e.kind is .Key { key, .. } {
-        if is_toggle(key, e.mods) || is_pick(key, e.mods) || is_cycle(key, e.mods) { return .Pass }
+        if is_toggle(key, e.mods) || is_pick(key, e.mods) || is_problems(key, e.mods) || is_cycle(key, e.mods) { return .Pass }
     }
     if terminal_takes(e.kind) { .Send(.TerminalEvent { event: move e }) } else { .Pass }
 }

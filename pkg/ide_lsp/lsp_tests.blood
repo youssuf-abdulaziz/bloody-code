@@ -49,6 +49,7 @@ test "answers are told apart by what is in them" {
     assert Event.read("{\"id\":1,\"error\":{\"code\":1,\"message\":\"no\"}}")? is .Stopped { .. }
     assert Event.read("{\"id\":7,\"error\":{\"code\":1,\"message\":\"no\"}}")? is .Nothing { id: 7u64 }
     assert Event.read("{\"id\":7,\"result\":null}")? is .Nothing { .. }
+    assert Event.read("{\"id\":7,\"result\":[{\"startLine\":1,\"endLine\":2}]}")? is .Nothing { id: 7u64 }
     assert Event.read("{\"id\":\"a\",\"result\":null}")? is .Other
     assert Event.read("{\"id\":\"a\",\"method\":\"window/x\"}")? is .Asks { id: "\"a\"", .. }
     let .Hover { text, .. } = Event.read("{\"id\":2,\"result\":{\"contents\":[\"a\",{\"language\":\"blood\",\"value\":\"b\"}]}}")? else { assert false; return }
@@ -89,10 +90,16 @@ test "a server runs beside us, and its end is told" {
             let _ = asks.send(.Start { run: 2, program: "/no/such/program", args: [], folder: "/" })
             let last = heard(answers)
             assert last.run == 2u64 && last.event is .Stopped { .. }
-            // One that does not listen is ended.
-            let _ = asks.send(.Start { run: 3, program: "/bin/sh", args: ["-c", "sleep 60"], folder: "/" })
+            // One that does not listen is ended, also with more to read than it can hold.
+            let start = std.perf.now_ns()
+            for run in 3u64..5u64 {
+                let _ = asks.send(.Start { run, program: "/bin/sh", args: ["-c", "sleep 60"], folder: "/" })
+                let _ = asks.send(.Say { run, body: "x".repeat(300_000u64) })
+                let _ = asks.send(.Say { run, body: "{}" })
+            }
             asks.close()
             t.join_ok()
+            assert std.perf.now_ns() - start < 10_000_000_000u64
         }
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move answers)
