@@ -117,11 +117,16 @@ fn Document.spoken_range(d: Document, r: ide_editor.Range) -> str {
     let lines = r.end.line - r.start.line
     if lines > 5u64 { return "${lines} lines" }
     let text = d.text_in(r)
-    if text.len() > MAX_SAID { "${text.len()} characters" } else { spoken_text(text) }
+    if text.len() > MAX_SAID {
+        let n = 0u64
+        for i in 0u64..text.len() { if !is_inside_char(text.byte(i)) { n += 1u64 } }
+        "${n} characters"
+    } else { spoken_text(text) }
 }
 
 /// Text that is only space has a word for it.
 fn spoken_text(text: str) -> str {
+    if text.len() > 1u64 && text.trim().len() == 0u64 && !text.contains("\n") { return if text.contains("\t") { "${text.len()} tabs or spaces" } else { "${text.len()} spaces" } }
     if text == " " { "space" } else if text == "\t" { "tab" } else if text == "\n" { "line break" } else if text.trim().len() == 0u64 { "blank" } else { text.clone() }
 }
 
@@ -141,7 +146,8 @@ fn spoken_edit(old: str, new: str) -> str {
     let next = std.text.next_grapheme(new, from)
     if next >= b || std.text.next_grapheme(new, next) >= b { return "" }
     // The rest of a word that was completed is said with its start.
-    while from > 0u64 && new.byte(from - 1u64) != ' ' && new.byte(from - 1u64) != '\t' { from -= 1u64 }
+    let gap = new.byte(from) == ' ' || new.byte(from) == '\t'
+    while !gap && from > 0u64 && new.byte(from - 1u64) != ' ' && new.byte(from - 1u64) != '\t' { from -= 1u64 }
     spoken_text(new[from..b].clone())
 }
 
@@ -152,7 +158,7 @@ fn App.spoken_mark(s: App) -> str {
     let found: Vec<FileMarks> = []
     if s.language.marks_of(d.path) is .Some(k) { found.push(s.language.files[k].clone()) }
     for l in s.logs { for f in l.found { if same_file(f.path, d.path) { found.push(f.clone()) } } }
-    for f in found { for m in f.marks { if m.range.start == d.caret { return spoken_parts([severity_word(m.severity), first_line(m.message)]) } } }
+    for f in found { for m in f.marks { if d.landing(m.range.start.line, m.range.start.col, m.chars) == d.caret { return spoken_parts([severity_word(m.severity), first_line(m.message)]) } } }
     ""
 }
 
@@ -163,7 +169,9 @@ fn severity_word(s: ide_editor.Severity) -> str { match s { .Error => "Error", .
 fn App.spoken_caret(mut s: App) -> str {
     let front = s.question is .Some(_) || s.pick is .Some(_) || s.bar is .Some(_) || s.keys_shown || s.prefs is .Some(_) || s.tree.menu is .Some(_)
     let d = s.docs[s.active]
-    if front || s.focus != .Editor || s.welcome() || d.decorations.preedit.len() > 0u64 { s.said.caret = .None; return "" }
+    if front || s.focus != .Editor || s.welcome() { s.said.caret = .None; return "" }
+    // What the input method takes over is an edit of the line from before.
+    if d.decorations.preedit.len() > 0u64 { return "" }
     let now = CaretSaid { doc: d.id, revision: d.buffer.revision(), at: d.caret, anchor: d.anchor }
     // Most turns change nothing, and a line can be very long.
     if s.said.caret == .Some(now) { return "" }
@@ -171,19 +179,22 @@ fn App.spoken_caret(mut s: App) -> str {
     let line = d.buffer.line(now.at.line)
     let before_edit = std.mem.replace(mut s.said.line, if line.len() <= MAX_KEPT { .Some(line.clone()) } else { .None })
     let whole = if line.trim().len() == 0u64 { "blank" } else { cut_for_voice(line) }
+    let here = if d.selection() is .Some(r) { spoken_parts([d.spoken_range(r), "selected"]) } else { whole.clone() }
     // The keyboard came back to the text.
-    let .Some(last) = was else { return whole }
-    if last.doc != now.doc { return spoken_parts([s.spoken_tab(s.active), whole]) }
-    if d.selection() is .Some(r) {
+    let .Some(last) = was else { return spoken_parts([here, s.spoken_mark()]) }
+    if last.doc != now.doc { return spoken_parts([s.spoken_tab(s.active), here, s.spoken_mark()]) }
+    let extends = last.revision == now.revision && last.anchor == now.anchor && last.at != last.anchor
+    if d.selection() is .Some(_) || extends {
         if last.revision == now.revision && last.anchor == now.anchor {
             let step = if before(last.at, now.at) { ide_editor.Range { start: last.at, end: now.at } } else { ide_editor.Range { start: now.at, end: last.at } }
             // Towards the other end the selection gets smaller.
-            let forward = before(now.anchor, now.at)
+            // At the other end nothing is selected anymore.
+            let forward = before(now.anchor, now.at) || (now.at == now.anchor && before(now.anchor, last.at))
             let grew = if forward { before(last.at, now.at) } else { before(now.at, last.at) }
             let crossed = if forward { before(last.at, now.anchor) } else { before(now.anchor, last.at) }
             if !crossed { return spoken_parts([d.spoken_range(step), if grew { "selected" } else { "not selected" }]) }
         }
-        return spoken_parts([d.spoken_range(r), "selected", s.spoken_mark()])
+        return spoken_parts([here, s.spoken_mark()])
     }
     let selected = if last.at != last.anchor && last.revision == now.revision { "not selected" } else { "" }
     let mark = if last.revision == now.revision { s.spoken_mark() } else { "" }
@@ -203,6 +214,7 @@ fn App.spoken_caret(mut s: App) -> str {
 /// What appeared by itself and stays until it is answered or put right.
 fn App.spoken_notice(s: App) -> str {
     if s.prefs is .Some(p) && p.error.len() > 0u64 { return p.error.clone() }
+    if s.docs[s.active].unreadable { return s.docs[s.active].unreadable_text() }
     s.banner_text()
 }
 

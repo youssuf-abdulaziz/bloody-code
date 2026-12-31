@@ -156,4 +156,31 @@ test "what an edit did to a line is put in words" {
     assert spoken_edit("a b", "a  b") == "" && spoken_edit("a b", "ab") == "space deleted"
     assert spoken_edit("let foo", "let foobar") == "foobar" && spoken_edit("xé", "x") == "é deleted"
     assert spoken_edit("é", "è") == "è" && spoken_edit("same", "same") == ""
+    assert spoken_edit("abc", "    abc") == "4 spaces" && spoken_edit("  abc", "abc") == "2 spaces deleted"
+}
+
+test "a selection that gets smaller says what is let go, and an input method says nothing twice" {
+    let b = bench("abcd efgh\nééé four\n")
+    let _ = b.voice()
+    b.s.docs[0].select(pos(0u64, 3u64), pos(0u64, 1u64))
+    assert b.voice() == "bc, selected"
+    b.s.docs[0].move_to(pos(0u64, 2u64), true)
+    assert b.voice() == "b, not selected"
+    b.s.docs[0].move_to(pos(0u64, 3u64), true)
+    assert b.voice() == "c, not selected"
+    b.s.docs[0].move_to(pos(0u64, 5u64), true)
+    assert b.voice() == "d , selected"
+    b.s.docs[0].move_to(pos(0u64, 9u64), false)
+    let _ = b.voice()
+    b.s.docs[0].decorations.preedit = "に"
+    assert b.voice() == ""
+    b.s.docs[0].decorations.preedit = ""
+    b.w.input_with(mut b.s, .Commit { text: "に" }, no_terminal, on)
+    assert b.voice() == ""
+    // The columns of a command are characters.
+    b.s.logs[0].found = [FileMarks { path: b.s.docs[0].path.clone(), marks: [Mark { range: ide_editor.Range { start: pos(1u64, 4u64), end: pos(1u64, 8u64) }, severity: .Error, message: "unknown name", chars: true }] }]
+    b.s.docs[0].move_to(pos(1u64, 7u64), false)
+    assert b.voice() == "ééé four, Error, unknown name"
+    b.s.docs[0].unreadable = true
+    assert b.voice().contains("no longer a text file")
 }
