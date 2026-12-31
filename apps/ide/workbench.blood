@@ -70,6 +70,10 @@ enum Msg {
     /// `Ctrl+K`, the first of two keys.
     Chord
     TogglePanel
+    /// The edge of the side bar or the panel.
+    Edge { edge: Edge, act: EdgeAct }
+    EnlargePanel
+    Grow { larger: bool }
     NewTerminal
     KillTerminal
     OpenSettings { project: bool }
@@ -189,6 +193,7 @@ struct App {
     /// Whether `Ctrl+K` was the last key, which gives the next one another meaning.
     chord: bool = false
     chord_at: u64 = 0
+    sizes: Sizes = Sizes {}
     /// The part of the panel that was open last.
     last_panel: Panel = .Terminal
     /// Asks for a new terminal in place of one that has ended, or to end the one there is.
@@ -340,11 +345,9 @@ fn App.status_text(s: App) -> str {
 }
 
 fn App.editor_height(s: App) -> f32 {
-    let panel = if s.panel_open() { PANEL_H } else { 0.0 }
+    let panel = if s.panel_open() { s.panel_height() } else { 0.0 }
     std.f32.max(s.height - MAIN_TOP - s.banner_height() - STATUS_H - panel, 0.0)
 }
-
-fn App.sidebar_width(s: App) -> f32 { if s.sidebar_open { std.f32.min(SIDEBAR_W, s.width / 2.0) } else { 0.0 } }
 
 /// Width of the tabs, the editor and the terminal.
 fn App.main_width(s: App) -> f32 { s.width - s.sidebar_width() }
@@ -383,13 +386,15 @@ fn App.resize(mut s: App, width: f32, height: f32) -> bool {
 }
 
 fn App.relayout(mut s: App) {
+    s.drop_edges()
     let i = s.active
     s.docs[i].vp.rows = (s.editor_height().to_f64() / s.metrics.line_height).to_u64()
     s.docs[i].colored = false
     if s.shows_terminal() {
-        s.requests.push(.ToTerminal { input: .Resize { width_pt: s.main_width(), height_pt: PANEL_H - PANEL_HEAD_H }, program: s.panel == .Program })
+        s.requests.push(.ToTerminal { input: .Resize { width_pt: s.main_width(), height_pt: s.panel_body() }, program: s.panel == .Program })
     }
     s.wrap_logs()
+    s.clamp_problems()
 }
 
 /// Whether a terminal is on screen: the shell, or the file that was run.
@@ -588,6 +593,8 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
 
 /// Handles one message, and leaves the document ready to draw: the window may draw right after this.
 fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // The mouse only passes over an edge, which ends nothing.
+    if msg is .Edge { edge, act } { if act is .Over { .. } { s.edge_act(edge, act); return } }
     let first = msg is .Chord
     let waits = msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .EditorUp
     // Help goes away with anything but more of the same.
@@ -830,6 +837,9 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleProblems => { s.end_edit(false); s.toggle_panel(.Problems); cmds.focus(s.focus_id()) }
         .ToggleOutput => { s.end_edit(false); s.toggle_panel(.Output); cmds.focus(s.focus_id()) }
         .TogglePanel => { s.end_edit(false); s.flip_panel(); cmds.focus(s.focus_id()) }
+        .Edge { edge, act } => s.edge_act(edge, act)
+        .EnlargePanel => { if s.panel_open() { s.enlarge_panel(!s.sizes.large) } else { s.end_edit(false); s.flip_panel(); s.enlarge_panel(true) }; cmds.focus(s.focus_id()) }
+        .Grow { larger } => s.grow(larger)
         .NewTerminal => { s.end_edit(false); s.new_terminal = true; s.show_panel(.Terminal); cmds.focus(s.focus_id()) }
         .KillTerminal => { s.kill_terminal = true }
         .Chord | .EndChord => {}
@@ -860,4 +870,4 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-fn App.terminal_size(s: App) -> vt.GridSize { s.cells.grid_for(s.main_width(), PANEL_H - PANEL_HEAD_H) }
+fn App.terminal_size(s: App) -> vt.GridSize { s.cells.grid_for(s.main_width(), s.panel_body()) }

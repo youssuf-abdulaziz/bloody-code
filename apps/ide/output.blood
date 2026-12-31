@@ -107,7 +107,7 @@ fn LogView.row_of(l: LogView, line: u64) -> u64 {
     low
 }
 
-fn App.log_rows(s: App) -> u64 { ((PANEL_H - PANEL_HEAD_H) / LOG_ROW_H).to_u64() }
+fn App.log_rows(s: App) -> u64 { (s.panel_body() / LOG_ROW_H).to_u64() }
 
 /// The output is never larger than its rows allow.
 fn App.log_points(s: App) -> f32 { std.f32.min(s.font_points(), 13.0) }
@@ -332,6 +332,7 @@ fn draw_panel_head(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             }
         }
         if s.panel == .Terminal && s.has_terminal { v.button_styled("kill", "Kill", off, .KillTerminal) }
+        v.button_styled("large", if s.sizes.large { "Restore" } else { "Maximize" }, off, .EnlargePanel)
         v.button_styled("close", "×", off, .ClosePanel)
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })

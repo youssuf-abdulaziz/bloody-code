@@ -245,7 +245,7 @@ fn prefs_field_id() -> ui.Id { ui.key("window").child(PREFS_KEY).child("panel").
 /// Whether a message shows something the page would be in front of.
 fn leaves_prefs(msg: Msg) -> bool {
     if msg is .Prefs { .. } || msg is .EditorUp || msg is .EditorBlur || msg is .Save { .. } { return false }
-    waits_for_paste(msg) || msg is .ToggleTerminal || msg is .ToggleSidebar || msg is .ToggleProblems || msg is .ToggleOutput || msg is .ShowTree || msg is .TogglePanel || msg is .NewTerminal
+    waits_for_paste(msg) || msg is .ToggleTerminal || msg is .ToggleSidebar || msg is .ToggleProblems || msg is .ToggleOutput || msg is .ShowTree || msg is .TogglePanel || msg is .EnlargePanel || msg is .NewTerminal
 }
 
 fn App.prefs_act(mut s: App, act: PrefAct) {

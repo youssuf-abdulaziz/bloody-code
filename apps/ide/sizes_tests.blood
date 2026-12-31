@@ -1,0 +1,162 @@
+namespace ide
+
+/// Presses at one place, moves to the others and lets go at the last.
+fn Bench.drag(mut b: Bench, from: (f32, f32), to: Vec<(f32, f32)>) {
+    b.frame()
+    b.w.input_with(mut b.s, .Move { x: from.0, y: from.1 }, no_terminal, on)
+    b.frame()
+    b.w.input_with(mut b.s, .Down { x: from.0, y: from.1 }, no_terminal, on)
+    let last = from
+    for p in to { b.w.input_with(mut b.s, .Move { x: p.0, y: p.1 }, no_terminal, on); b.frame(); last = p }
+    b.w.input_with(mut b.s, .Up { x: last.0, y: last.1 }, no_terminal, on)
+    b.frame()
+}
+
+fn panel_top(s: App) -> f32 { s.height - STATUS_H - s.panel_height() }
+
+test "dragging the edges changes the side bar and the panel" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing(numbered(100), "")
+        b.s.resize(1200.0, 800.0)
+        b.s.set_sidebar(true)
+        b.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
+        // One point beside the edge, which stays that far from the mouse.
+        b.drag((281.0, 300.0), [(300.0, 310.0), (401.0, 320.0)])
+        assert b.s.sidebar_width() == 400.0 && b.s.sizes.held is .None && b.s.docs[0].selected_text() == ""
+        let rows = b.s.problem_rows()
+        let y = panel_top(b.s)
+        b.drag((700.0, y), [(700.0, y - 50.0), (710.0, y - 110.0)])
+        assert b.s.panel_height() == PANEL_H + 110.0 && b.s.problem_rows() > rows
+        assert b.s.docs[0].vp.rows == (b.s.editor_height().to_f64() / b.s.metrics.line_height).to_u64()
+        // Not past what leaves room for the text.
+        b.drag((400.0, 300.0), [(1150.0, 300.0)])
+        assert b.s.sidebar_width() == 640.0
+        b.drag((700.0, panel_top(b.s)), [(700.0, 60.0)])
+        assert b.s.panel_height() == std.f32.round((800.0 - MAIN_TOP - STATUS_H) * PANEL_SHARE)
+    }
+}
+
+test "an edge that is dragged shut opens again with its size, and a double click brings back the first one" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one", "")
+        b.s.resize(1200.0, 800.0)
+        b.s.set_sidebar(true)
+        b.drag((280.0, 300.0), [(350.0, 300.0)])
+        b.drag((350.0, 300.0), [(200.0, 300.0), (60.0, 300.0), (20.0, 300.0)])
+        assert !b.s.sidebar_open && b.s.sidebar_width() == 0.0
+        b.s.set_sidebar(true)
+        assert b.s.sidebar_width() == 350.0
+        b.s.edge_act(.Side, .Reset)
+        assert b.s.sidebar_width() == SIDEBAR_W
+        b.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
+        b.drag((700.0, panel_top(b.s)), [(700.0, 760.0)])
+        assert b.s.panel == .Closed && b.s.focus == .Editor
+    }
+}
+
+test "the panel can be as high as the window lets it, and back" {
+    let b = typing("one", "")
+    b.s.resize(1000.0, 1000.0)
+    b.s.set_sidebar(true)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut b.s, .ToggleProblems, mut cmds)
+    update(mut b.s, .EnlargePanel, mut cmds)
+    let most = b.s.panel_height()
+    assert most == std.f32.round((1000.0 - MAIN_TOP - STATUS_H) * PANEL_SHARE)
+    // There is no more to get, and the old size stays known.
+    update(mut b.s, .Grow { larger: true }, mut cmds)
+    assert b.s.sizes.large && b.s.panel_height() == most
+    update(mut b.s, .EnlargePanel, mut cmds)
+    assert b.s.panel_height() == PANEL_H
+    // The commands work on what has the keyboard.
+    update(mut b.s, .Grow { larger: true }, mut cmds)
+    assert b.s.panel_height() == PANEL_H + EDGE_STEP
+    b.s.focus = .Editor
+    update(mut b.s, .Grow { larger: true }, mut cmds)
+    assert b.s.panel_height() == PANEL_H
+    b.s.focus = .Tree
+    update(mut b.s, .Grow { larger: false }, mut cmds)
+    assert b.s.sidebar_width() == SIDEBAR_W - EDGE_STEP
+}
+
+test "sizes fit any window, and come back when it grows" {
+    let b = typing("one", "")
+    b.s.resize(1600.0, 1000.0)
+    b.s.set_sidebar(true)
+    b.s.set_size(.Side, 600.0)
+    b.s.show_panel(.Problems)
+    b.s.set_size(.Panel, 600.0)
+    let small: Vec<(f32, f32)> = [(400.0, 300.0), (120.0, 90.0), (1.0, 1.0)]
+    for w in small {
+        b.s.resize(w.0, w.1)
+        b.frame()
+        assert b.s.sidebar_width() <= w.0 / 2.0 + 1.0 && b.s.panel_height() <= w.1 && b.s.main_width() >= 0.0
+    }
+    b.s.resize(1600.0, 1000.0)
+    b.s.set_sidebar(true)
+    assert b.s.sidebar_width() == 600.0 && b.s.panel_height() == 600.0
+    let kept = b.s.space()
+    assert kept.side == 600i64 && kept.panel == 600i64
+}
+
+test "an edge that goes away lets go of the mouse" {
+    let b = typing("one", "")
+    b.s.resize(1200.0, 800.0)
+    b.s.set_sidebar(true)
+    b.s.edge_act(.Side, .Over { on: true })
+    assert b.s.pointer() == .ResizeEW
+    b.s.edge_act(.Side, .Down { off: 0.0 })
+    b.key(.Char { ch: 'b' }, CTRL)
+    assert !b.s.sidebar_open && b.s.sizes.held is .None && b.s.pointer() == .Default
+    b.s.show_panel(.Problems)
+    b.s.edge_act(.Panel, .Over { on: true })
+    b.s.show_panel(.Closed)
+    assert b.s.pointer() == .Default
+}
+
+test "a drag ends when the window loses the mouse, and a maximized panel dragged shut opens with its old size" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one", "")
+        b.s.resize(1200.0, 800.0)
+        b.s.set_sidebar(true)
+        b.frame()
+        b.w.input_with(mut b.s, .Down { x: 280.0, y: 300.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Move { x: 330.0, y: 300.0 }, no_terminal, on)
+        b.frame()
+        b.w.input_with(mut b.s, .Cancel, no_terminal, on)
+        b.w.input_with(mut b.s, .Move { x: 600.0, y: 300.0 }, no_terminal, on)
+        assert b.s.sizes.held is .None && b.s.pointer() == .Default && b.s.sidebar_width() == 330.0
+        b.s.show_panel(.Problems)
+        b.s.enlarge_panel(true)
+        b.drag((700.0, panel_top(b.s)), [(700.0, 770.0)])
+        assert b.s.panel == .Closed
+        b.s.show_panel(.Problems)
+        assert b.s.panel_height() == PANEL_H
+    }
+}
+
+test "passing over an edge ends nothing, the wheel goes through it, and a click does not move it" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing(numbered(200), "")
+        b.s.resize(1200.0, 800.0)
+        b.s.set_sidebar(true)
+        b.frame()
+        b.key(.Char { ch: 'k' }, CTRL)
+        b.w.input_with(mut b.s, .Move { x: 281.0, y: 300.0 }, no_terminal, on)
+        assert b.s.sizes.over == .Some(.Side) && b.s.chord
+        b.w.input_with(mut b.s, .Wheel { x: 281.0, y: 300.0, dy: wheel_points() * 3.0 }, no_terminal, on)
+        assert b.s.docs[0].vp.first_line == 3u64
+        b.s.set_size(.Side, 300.0)
+        b.drag((300.0, 300.0), [(301.0, 300.0), (299.0, 300.0)])
+        assert b.s.sidebar_width() == 300.0
+    }
+}
+
+test "a double click in a small window gives the first size back in a large one" {
+    let b = typing("one", "")
+    b.s.resize(600.0, 600.0)
+    b.s.set_sidebar(true)
+    b.s.edge_act(.Side, .Reset)
+    b.s.resize(1200.0, 800.0)
+    assert b.s.sidebar_width() == SIDEBAR_W
+}

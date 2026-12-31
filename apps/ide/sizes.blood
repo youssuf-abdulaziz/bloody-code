@@ -1,0 +1,200 @@
+namespace ide
+
+// How wide the side bar and how high the panel are, and the edges to drag.
+
+const SIDE_LEAST: f32 = 180.0
+const SIDE_MOST: f32 = 640.0
+const PANEL_LEAST: f32 = 80.0
+/// The part of the room between the tabs and the status bar that a panel can have, and has when it
+/// is maximized. In a narrow window it is less.
+const PANEL_SHARE: f32 = 0.7
+const PANEL_SHARE_NARROW: f32 = 0.6
+/// How far the mouse goes before a press on an edge is a drag.
+const DRAG_FROM: f32 = 3.0
+/// Room that is left for the text beside the side bar.
+const TEXT_LEAST: f32 = 320.0
+const EDGE_W: f32 = 6.0
+/// How far the commands move an edge.
+const EDGE_STEP: f32 = 48.0
+
+@derive(Copy, Eq, Show)
+enum Edge { Side, Panel }
+
+@derive(Copy)
+enum EdgeAct {
+    /// The mouse came over the edge, or left it.
+    Over { on: bool }
+    /// A press, `off` points from the edge itself.
+    Down { off: f32 }
+    /// Where the mouse is in the window while it is held.
+    Drag { x: f32, y: f32 }
+    Up
+    /// The window lost the mouse, which may be anywhere now.
+    Lost
+    /// Back to the size it had at first.
+    Reset
+}
+
+@derive(Copy)
+struct Sizes {
+    side: f32 = SIDEBAR_W
+    panel: f32 = PANEL_H
+    /// The panel is as high as it can be.
+    large: bool = false
+    /// The edge under the mouse, for its line and the shape of the pointer.
+    over: Option<Edge> = .None
+    held: Option<Edge> = .None
+    off: f32 = 0.0
+    /// Whether the held edge has moved, and the size it had before.
+    moved: bool = false
+    before: f32 = 0.0
+}
+
+/// The sizes the side bar can have in this window.
+fn App.side_range(s: App) -> (f32, f32) {
+    let least = std.f32.min(SIDE_LEAST, s.width / 2.0)
+    let most = std.f32.min(SIDE_MOST, s.width - TEXT_LEAST)
+    if s.width < 900.0 { most = std.f32.min(most, s.width * 0.4) }
+    (least, std.f32.max(least, most))
+}
+
+fn App.panel_range(s: App) -> (f32, f32) {
+    let room = std.f32.max(s.height - MAIN_TOP - STATUS_H - s.banner_height(), 0.0)
+    let most = room * (if s.width < 900.0 { PANEL_SHARE_NARROW } else { PANEL_SHARE })
+    (std.f32.min(PANEL_LEAST, most), most)
+}
+
+fn within(x: f32, range: (f32, f32)) -> f32 { std.f32.max(std.f32.min(x, range.1), range.0) }
+
+fn App.sidebar_width(s: App) -> f32 { if s.sidebar_open { std.f32.round(within(s.sizes.side, s.side_range())) } else { 0.0 } }
+
+/// How high the panel is when it is open.
+fn App.panel_height(s: App) -> f32 {
+    let range = s.panel_range()
+    std.f32.round(if s.sizes.large { range.1 } else { within(s.sizes.panel, range) })
+}
+
+/// The part of the panel below its head.
+fn App.panel_body(s: App) -> f32 { std.f32.max(s.panel_height() - PANEL_HEAD_H, 0.0) }
+
+/// Gives an edge a new place, and lays out what is beside it.
+fn App.set_size(mut s: App, edge: Edge, size: f32) {
+    let end = s.visible_end()
+    match edge {
+        .Side => { s.sizes.side = within(size, s.side_range()) }
+        .Panel => { s.sizes.panel = within(size, s.panel_range()); s.sizes.large = false }
+    }
+    s.relayout_around_caret(end)
+}
+
+fn App.enlarge_panel(mut s: App, large: bool) {
+    let end = s.visible_end()
+    s.sizes.large = large
+    s.relayout_around_caret(end)
+}
+
+/// Lets go of an edge that is not there any more.
+fn App.drop_edges(mut s: App) {
+    let gone: Vec<(Edge, bool)> = [(.Side, !s.sidebar_open), (.Panel, !s.panel_open())]
+    for g in gone {
+        if !g.1 { continue }
+        if s.sizes.over == .Some(g.0) { s.sizes.over = .None }
+        if s.sizes.held == .Some(g.0) { s.sizes.held = .None; s.refocus = true }
+    }
+}
+
+fn App.edge_act(mut s: App, edge: Edge, act: EdgeAct) {
+    match act {
+        .Over { on } => { s.sizes.over = if on { .Some(edge) } else { .None } }
+        .Down { off } => {
+            s.finish_composing()
+            s.end_edit(false)
+            s.sizes.held = .Some(edge)
+            s.sizes.off = off
+            s.sizes.moved = false
+            s.sizes.before = if edge == .Side { s.sizes.side } else { s.sizes.panel }
+        }
+        .Up => { s.sizes.held = .None; s.refocus = true }
+        .Lost => { s.sizes.held = .None; s.sizes.over = .None; s.refocus = true }
+        .Reset => {
+            let end = s.visible_end()
+            s.sizes.held = .None
+            if edge == .Side { s.sizes.side = SIDEBAR_W } else { s.sizes.panel = PANEL_H; s.sizes.large = false }
+            s.relayout_around_caret(end)
+            s.refocus = true
+        }
+        .Drag { x, y } => {
+            if s.sizes.held != .Some(edge) { return }
+            let want = if edge == .Side { x - s.sizes.off } else { s.height - STATUS_H - y + s.sizes.off }
+            let size = if edge == .Side { s.sidebar_width() } else { s.panel_height() }
+            if !s.sizes.moved && std.f32.abs(want - size) < DRAG_FROM { return }
+            s.sizes.moved = true
+            let least = if edge == .Side { s.side_range().0 } else { s.panel_range().0 }
+            if want >= least / 2.0 { s.set_size(edge, want); return }
+            // Dragged shut. It opens again with the size it had before the drag.
+            if edge == .Side { s.sizes.side = s.sizes.before; s.set_sidebar(false) } else { s.sizes.panel = s.sizes.before; s.sizes.large = false; s.show_panel(.Closed) }
+            s.refocus = true
+        }
+    }
+}
+
+/// Makes what has the keyboard larger or smaller: the side bar, the panel, or the text, which gets
+/// its room from the panel and else from the side bar.
+fn App.grow(mut s: App, larger: bool) {
+    let side = s.focus == .Tree || s.focus == .Outline
+    let panel = s.focus == .Problems || s.focus == .Output || s.focus == .Terminal
+    let up = if side || panel { larger } else { !larger }
+    let by = if up { EDGE_STEP } else { -EDGE_STEP }
+    if panel || (!side && s.panel_open()) {
+        // A maximized panel has no more to get.
+        if s.sizes.large && up { return }
+        s.set_size(.Panel, s.panel_height() + by)
+    } else if s.sidebar_open { s.set_size(.Side, s.sidebar_width() + by) }
+}
+
+/// The shape of the pointer over an edge.
+fn App.pointer(s: App) -> ui.PointerCursor {
+    let edge = if s.sizes.held is .Some(e) { e } else if s.sizes.over is .Some(e) { e } else { return .Default }
+    if edge == .Side { .ResizeEW } else { .ResizeNS }
+}
+
+fn edge_reply(s: App, edge: Edge, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let held = s.sizes.held == .Some(edge)
+    match e.kind {
+        .Down { button, clicks } => {
+            if !(button is .Left) { return .Take }
+            if clicks == 2u32 { return .Send(.Edge { edge, act: .Reset }) }
+            .Send(.Edge { edge, act: .Down { off: (if edge == .Side { e.x } else { e.y }) - EDGE_W / 2.0 } })
+        }
+        .Move => if held { .Send(.Edge { edge, act: .Drag { x: e.rect.x + e.x, y: e.rect.y + e.y } }) } else if s.sizes.over != .Some(edge) { .Send(.Edge { edge, act: .Over { on: true } }) } else { .Pass }
+        .Up { .. } => .Send(.Edge { edge, act: .Up })
+        .Cancel => .Send(.Edge { edge, act: .Lost })
+        .Leave => if s.sizes.over == .Some(edge) { .Send(.Edge { edge, act: .Over { on: false } }) } else { .Pass }
+        _ => .Pass
+    }
+}
+
+/// The two edges, in front of what they part. Each shows a line while the mouse is on it.
+fn draw_edges(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    if s.sidebar_open {
+        draw_edge(s, .Side, ui.Insets { left: s.sidebar_width() - EDGE_W / 2.0, top: MENU_BAR_H, right: 0.0, bottom: 0.0 }, t, mut v)
+    }
+    if s.panel_open() {
+        draw_edge(s, .Panel, ui.Insets { left: s.sidebar_width() + EDGE_W, top: s.height - STATUS_H - s.panel_height() - EDGE_W / 2.0, right: 0.0, bottom: 0.0 }, t, mut v)
+    }
+}
+
+fn draw_edge(s: App, edge: Edge, at: ui.Insets, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    let on = s.sizes.held == .Some(edge) || s.sizes.over == .Some(edge)
+    let line = v.style(ui.Style { bg: .Some(if on { color(t.focus) } else { ui.Color.clear() }) })
+    let side = edge == .Side
+    v.col(if side { "side edge" } else { "panel edge" }, ui.Box { w: .Fill, h: .Fill, pad: at, style: place }) { mut v =>
+        let long: ui.Sizing = if side { .Fixed { pt: std.f32.max(s.height - MENU_BAR_H - STATUS_H, 0.0) } } else { .Fill }
+        v.col("grip", ui.Box { w: if side { .Fixed { pt: EDGE_W } } else { .Fill }, h: if side { long } else { .Fixed { pt: EDGE_W } }, pad: if side { ui.Insets.xy(2.0, 0.0) } else { ui.Insets.xy(0.0, 2.0) } }) { mut v =>
+            v.rect("line", ui.Box { w: .Fill, h: .Fill, style: line })
+        }
+        // The wheel goes to what is behind.
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Move).with(.Up).with(.Cancel).with(.Leave), |move e: ui.InputEvent| -> ui.Reply<Msg> { edge_reply(s, edge, e) })
+    }
+}
