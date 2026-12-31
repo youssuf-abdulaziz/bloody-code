@@ -164,3 +164,13 @@ fn outlines(w: ui.Scene<u64>, rgb: u32) -> Vec<ui.Rect> {
     for m in w.slab.v.decl.paints { if m.mark.border_w > 0.0 && m.mark.border_color == want { out.push(m.mark.at) } }
     out
 }
+
+test "a block shows the whole letter, whatever it is made of" {
+    let t = ide_theme.Theme.dark()
+    for letter in ["e\u{301}", "👩\u{200d}💻"] {
+        let f = fixture("${letter}x\n", Decorations {})
+        f.caret = at(0, 0)
+        f.look.caret = .Block
+        assert runs(painted(f), t.canvas) == "8,0:${letter}"
+    }
+}

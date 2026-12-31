@@ -177,9 +177,7 @@ priv fn paint_caret<Msg>(mut v: ui.View<Msg>, p: Place, text: str, col: u64, y: 
     let rgb = if away { look.theme.text_muted } else { look.theme.text_primary }
     let x = p.x(text, col)
     if x >= p.width { return }
-    let end = std.num.min<u64>(col + 1u64, text.len())
-    while end < text.len() && !text.is_char_boundary(end) { end += 1u64 }
-    let letter = if end > col && text.byte(col) != '\t' { text[col..end] } else { "" }
+    let letter = if col < text.len() && text.byte(col) != '\t' { text[col..std.text.next_grapheme(text, col)] } else { "" }
     // A tab and the end of a line count as one cell, and so does a mark that has no width of its own.
     let w = std.f64.max(cell_at(letter, letter.len(), p.tab).to_f64(), 1.0) * p.char_w
     match look.caret {
