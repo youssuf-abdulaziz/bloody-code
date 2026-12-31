@@ -134,14 +134,7 @@ fn Document.know_place(mut d: Document) {
 fn Document.type_char(mut d: Document, ch: str) {
     d.know_place()
     let b = ch.byte(0u64)
-    if d.selection() is .Some(r) && d.filling is .Some(f) && closer_of(b) is .Some(_) {
-        // The word in a place of a snippet is there to be replaced.
-        let s = f.stops[f.on]
-        if d.buffer.offset_of(r.start.line, r.start.col) == s.at && d.buffer.offset_of(r.end.line, r.end.col) == s.at + s.len {
-            d.change(r, "")
-            d.follow_filling()
-        }
-    }
+    if closer_of(b) is .Some(_) && d.on_own_word() && d.selection() is .Some(r) { d.replace_word(r, ch); return }
     if d.selection() is .Some(r) {
         if closer_of(b) is .Some(_) { d.wrap(r, ch) } else { d.type_plain(ch) }
         return
@@ -158,17 +151,40 @@ fn Document.type_char(mut d: Document, ch: str) {
     }
     if is_closing(b) && indent_of(line).len() >= at.col && d.close_block(ch) { return }
     if closer_of(b) is .Some(_) && d.wants_closer(b, next) {
-        let two = match b { '(' => "()", '[' => "[]", '{' => "{}", '"' => "\"\"", _ => "''" }
-        let rest = d.closers_after(ide_editor.Range { start: at, end: at }, 2u64)
-        if d.buffer.replace(at.line, at.col, 0u64, two) {
-            d.buffer.set_carets(at, pos(at.line, at.col + 1u64))
-            d.edited(pos(at.line, at.col + 1u64))
-            rest.push(Closer { line: at.line, open: at.col, col: at.col + 1u64 })
-        }
-        d.closers = move rest
+        d.type_pair(ide_editor.Range { start: at, end: at }, b)
         return
     }
     d.type_plain(ch)
+}
+
+/// Puts an opening character and its partner in place of `r`, with the caret between them.
+fn Document.type_pair(mut d: Document, r: ide_editor.Range, b: u8) {
+    let two = match b { '(' => "()", '[' => "[]", '{' => "{}", '"' => "\"\"", _ => "''" }
+    let at = r.start
+    let was = (d.caret, d.anchor)
+    let rest = d.closers_after(r, 2u64)
+    if d.buffer.replace(at.line, at.col, d.count_bytes(r), two) {
+        let to = pos(at.line, at.col + 1u64)
+        d.buffer.set_carets(was.0, to)
+        d.buffer.set_selected(was.0, was.1)
+        d.edited(to)
+        rest.push(Closer { line: at.line, open: at.col, col: at.col + 1u64 })
+    }
+    d.closers = move rest
+}
+
+/// Types a bracket or quote over the word of a snippet, which goes away instead of getting them around it.
+fn Document.replace_word(mut d: Document, r: ide_editor.Range, ch: str) {
+    let b = ch.byte(0u64)
+    let line = d.buffer.line(r.end.line).clone()
+    let next = if r.end.col < line.len() { line.byte(r.end.col) } else { ' ' }
+    // The quote is there already.
+    if is_quote(b) && next == b && r.start.col > 0u64 && line.byte(r.start.col - 1u64) == b { d.change(r, ""); return }
+    let was = d.caret
+    d.caret = r.start
+    let pair = d.wants_closer(b, next)
+    d.caret = was
+    if pair { d.type_pair(r, b) } else { d.change(r, ch) }
 }
 
 /// Whether an opening character gets its partner here: not in front of a word, and quotes not after one.
@@ -418,6 +434,7 @@ fn mark_in(text: str, mark: (str, str)) -> Option<(u64, u64)> {
 
 /// `Ctrl+/`: turns the selected lines, or the caret's line, into comments, or back when all of them are.
 fn Document.toggle_comment(mut d: Document) {
+    d.filling = .None
     let r = d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }
     let last = if r.end.line > r.start.line && r.end.col == 0u64 { r.end.line - 1u64 } else { r.end.line }
     let mark = comment_of(d.path, d.language)
@@ -486,6 +503,7 @@ fn Document.whole_line(d: Document) -> str { "${d.buffer.line(d.caret.line)}\n" 
 
 /// Takes the caret's line out.
 fn Document.cut_line(mut d: Document) {
+    d.filling = .None
     let line = d.caret.line
     let len = d.buffer.line_len(line)
     let was = d.caret
@@ -505,6 +523,7 @@ fn Document.cut_line(mut d: Document) {
 
 /// Puts a line that was copied whole above the caret's line.
 fn Document.paste_line(mut d: Document, text: str) {
+    d.filling = .None
     let was = d.caret
     if !d.buffer.replace(was.line, 0u64, 0u64, text) { return }
     let to = pos(end_of(pos(was.line, 0u64), text).line, was.col)

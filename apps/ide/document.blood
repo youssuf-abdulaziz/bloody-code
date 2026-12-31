@@ -95,6 +95,8 @@ struct Document {
     touched: Option<ide_text.TouchedLines> = .None
     /// The snippet that is being filled in.
     filling: Option<Filling> = .None
+    /// One that an edit ended, for when that edit is undone.
+    ended: Option<Filling> = .None
     /// Brackets need matching again, because the text, the caret or the colors changed.
     stale: bool = true
     /// The path that a Blood project was looked for, the folder it was found in, and when that was.
@@ -351,6 +353,7 @@ fn Document.word_at(d: Document, at: ide_text.Position) -> ide_editor.Range {
 }
 
 fn Document.history(mut d: Document, redo: bool) {
+    d.follow_filling()
     let done = if redo { d.buffer.redo() } else { d.buffer.undo() }
     if done {
         let rest: Vec<Closer> = []

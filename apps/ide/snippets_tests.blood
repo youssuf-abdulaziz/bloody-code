@@ -129,3 +129,78 @@ test "the words of places that are still to come are not offered" {
     b.keys("\t")
     assert b.s.docs[0].selected_text() == "list"
 }
+
+test "going into the body without Tab ends the filling in" {
+    let b = typing("|", "if\tx")
+    b.key(.End, ui.Mods {})
+    b.keys("\nmatch\t")
+    assert b.s.docs[0].selected_text() == "value"
+    let c = typing("|", "fn\ta\t")
+    c.key(.Down, ui.Mods {})
+    c.keys("for\t")
+    assert c.s.docs[0].selected_text() == "item"
+    let m = typing("|", "match\tx\t1")
+    m.key(.End, ui.Mods {})
+    m.keys("a\n2 => if\t")
+    assert m.s.docs[0].selected_text() == "condition"
+}
+
+test "edits next to letters beyond ASCII" {
+    let b = typing("// éé\n|", "for\tit")
+    b.s.line_copy = "// éé\n"
+    b.s.paste_text("// éé\n")
+    b.s.settle()
+    assert b.s.docs[0].filling is .None
+    // A find and replace elsewhere, which does not end the filling by itself.
+    let c = typing("|", "fn\t")
+    c.s.type_keys("größe")
+    c.keys("\t")
+    let line = c.s.docs[0].buffer.line(0u64).clone()
+    assert c.s.docs[0].buffer.replace(0u64, 0u64, 0u64, "éé")
+    c.s.docs[0].select(pos(0, 4), pos(0, 4))
+    c.s.settle()
+    assert c.s.docs[0].filling is .None && c.s.docs[0].buffer.line(0u64) == "éé${line}"
+}
+
+test "a line copied in a place" {
+    let b = typing("|", "for\tit")
+    b.s.line_copy = "for it in list {\n"
+    b.s.paste_text("for it in list {\n")
+    b.s.settle()
+    assert b.s.docs[0].filling is .None
+}
+
+test "brackets go around the user's own text, and undo takes one step" {
+    let b = typing("|", "if\tx > 1")
+    b.s.docs[0].select(pos(0, 3), pos(0, 8))
+    b.keys("(")
+    assert b.s.docs[0].buffer.line(0) == "if (x > 1) {"
+    let c = typing("|", "for\t(")
+    assert c.s.docs[0].buffer.line(0) == "for () in list {"
+    c.key(.Char { ch: 122u32 }, CTRL)
+    assert c.s.docs[0].buffer.line(0) == "for item in list {" && c.s.docs[0].selected_text() == "item"
+    c.keys("a\t")
+    assert c.s.docs[0].selected_text() == "list"
+    assert typing("|", "test\t\"abc\"\ty").text() == "test \"abc\" {\n    y\n}"
+}
+
+test "deleting past a place, and undoing a line break in one" {
+    let b = typing("|", "for\t")
+    b.s.docs[0].select(pos(0, 4), pos(0, 11))
+    b.key(.Backspace, ui.Mods {})
+    b.keys("\t")
+    assert b.s.docs[0].selected_text() == "list"
+    assert b.s.docs[0].snippet_tab(true) && b.s.docs[0].selected_text() == "" && b.s.docs[0].caret == pos(0, 4)
+    let e = typing("|", "enum\tE\t\n")
+    e.key(.Char { ch: 122u32 }, CTRL)
+    assert e.s.docs[0].selected_text() == "First"
+    e.keys("\t")
+    assert e.text() == "enum E {\n    First\n}"
+    // Undo right after typing, before the places were moved along.
+    let u = typing("|", "for\t")
+    u.s.docs[0].type_char("é")
+    u.s.docs[0].type_char("x")
+    u.s.docs[0].history(false)
+    u.keys("\t")
+    assert u.s.docs[0].selected_text() == "list"
+}
