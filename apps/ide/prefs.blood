@@ -234,8 +234,9 @@ fn with_setting(text: str, key: str, value: str) -> Option<str> {
     if text[at..line].contains("/*") { line = at }
     let kept = if line == close { text[at..line].trim_end().clone() } else { text[at..line].clone() }
     let rest = if line == close { nl } else { "" }
-    // Whoever takes the slashes away in front of a setting below needs a comma here.
-    let after = if text[line..close].contains("// \"") || text[line..close].contains("//\"") { "," } else { "" }
+    // Below the last member a quote can only be in a comment. If that is a setting, whoever takes the slashes
+    // away needs a comma here.
+    let after = if text[line..close].contains("\"") { "," } else { "" }
     .Some("${text[..at]}${comma}${kept}${nl}    \"${key}\": ${value}${after}${rest}${text[line..]}")
 }
 

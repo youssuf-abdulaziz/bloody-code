@@ -423,4 +423,9 @@ test "every line of the new settings file can be used after the page wrote the f
             assert own.font_size == 20.0 || line.contains("fontSize")
         }
     }
+    for (put, taken) in [("//    \"editor.tabSize\": 2,", "\"editor.tabSize\": 2,"), ("/* \"editor.tabSize\": 2 */", "\"editor.tabSize\": 2")] {
+        let own = Settings {}
+        let text = with_setting("{\n${put}\n}\n", "editor.fontSize", "20") ?? ""
+        assert own.takes(text.replace(put, taken)) && own.font_size == 20.0 && own.tab_size == 2u64
+    }
 }
