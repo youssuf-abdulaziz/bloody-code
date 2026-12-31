@@ -11,9 +11,7 @@ const SIGTERM: i32 = 15i32
 const MAX_LAST_READS: u64 = 1_000u64
 /// Of a longer line only the start is kept.
 const MAX_LOG_LINE: u64 = 2_000u64
-/// Lines of the tests that are looked through for failures without a place.
-const MAX_READ_BACK: u64 = 100_000u64
-/// Files and folders that are looked at to find where a test is.
+/// Blood files and folders that are looked at to find where a test is.
 const MAX_SEARCHED: u64 = 20_000u64
 /// Problems kept from one run.
 const MAX_FINDINGS: u64 = 500u64
@@ -132,16 +130,27 @@ fn run_tool(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<To
     }
     let last = std.text.from_utf8_lossy(rest.view_of()).trim_end().clone()
     if last.len() > 0u64 { let _ = says.send(ToolSays { log, run, news: .Lines { lines: [last] } }) }
-    let lost = lost_tests(kept)
-    if lost.len() > 0u64 { let _ = says.send(ToolSays { log, run, news: .Places { places: find_tests(folder, lost) } }) }
     let how: ToolEnd = match child.close_exit() ?? .Unknown { .Code { code } => .Code { code }, _ => .Killed }
+    let lost = lost_tests(kept)
+    if lost.len() > 0u64 {
+        match find_tests(asks, folder, lost) {
+            .Found { places } => { let _ = says.send(ToolSays { log, run, news: .Places { places } }) }
+            .Asked { ask } => { let _ = says.send(ToolSays { log, run, news: .Ended { how: .Stopped } }); return .Some(move ask) }
+            .Closed => return .None
+        }
+    }
     let _ = says.send(ToolSays { log, run, news: .Ended { how } })
     next_tool_ask(asks)
 }
 
+/// Keeps at least the lines that the log keeps, and at most twice as many.
 fn keep_lines(log: Log, mut kept: Vec<str>, lines: Vec<str>) {
     if log != .Tests { return }
-    for l in lines { if kept.len() < MAX_READ_BACK { kept.push(l.clone()) } }
+    for l in lines { kept.push(l.clone()) }
+    if kept.len() <= MAX_LOG_LINES * 2u64 { return }
+    let last: Vec<str> = []
+    for i in kept.len() - MAX_LOG_LINES..kept.len() { last.push(kept[i].clone()) }
+    kept = move last
 }
 
 /// The names of the tests that failed without saying where.
@@ -155,49 +164,115 @@ fn lost_tests(lines: Vec<str>) -> Vec<str> {
     out
 }
 
-/// Looks for the tests with these names in the Blood files under `top`.
-fn find_tests(top: str, names: Vec<str>) -> Vec<(str, Place)> needs { std.sys.Fs } {
-    let out: Vec<(str, Place)> = []
-    let folders: Vec<str> = [top.clone()]
-    let seen = 0u64
-    while folders.len() > 0u64 {
-        let folder = folders.pop() ?? break
-        let entries = std.sys.Fs.list(folder) ?? []
-        for e in entries {
-            seen += 1u64
-            if seen > MAX_SEARCHED || out.len() >= names.len() { return out }
-            if e.name.starts_with(".") || e.name == "node_modules" { continue }
-            let path = join_path(folder, e.name)
-            if e.kind == .Dir { folders.push(path); continue }
-            if e.kind != .File || !e.name.ends_with(".blood") { continue }
-            let text = std.sys.Fs.read_text(path) ?? ""
-            for found in tests_in(text, names) { out.push((found.0.clone(), Place { path: path.clone(), line: found.1 })) }
-        }
+/// What a search for tests ends with.
+enum Search {
+    Found { places: Vec<(str, Place)> }
+    /// Something else was asked for.
+    Asked { ask: ToolAsk }
+    /// The app closes.
+    Closed
+}
+
+/// The folders whose tests `blood test` runs in `top`: those of the workspace's packages, or `top` itself.
+fn tested_folders(top: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(join_path(top, "workspace.blood")) ?? return [top.clone()]
+    let out: Vec<str> = []
+    let inside = false
+    for raw in text.split("\n") {
+        let line = if after_first(raw, "//") is .Some(rest) { raw[..raw.len() - rest.len() - 2u64].clone() } else { raw.clone() }
+        if after_first(line, "members:") is .Some(rest) { inside = true; line = rest }
+        if !inside { continue }
+        let parts: Vec<str> = []
+        for p in line.split("\"") { parts.push(p.clone()) }
+        let i = 1u64
+        while i < parts.len() { out.push(join_path(top, if std.os.target() is .Windows { parts[i].replace("/", "\\") } else { parts[i].clone() })); i += 2u64 }
+        if parts[parts.len() - 1u64].contains("]") { break }
     }
     out
 }
 
-/// Which of these tests a file has, with their lines, counted from 1.
-fn tests_in(text: str, names: Vec<str>) -> Vec<(str, u64)> {
+/// Looks for the tests with these names in the packages under `top`, until something is asked for.
+fn find_tests(asks: std.sync.Channel<ToolAsk>, top: str, names: Vec<str>) -> Search needs { std.sys.Fs } {
+    let wanted: Map<str, bool> = Map.new()
+    for name in names { wanted.insert(name.clone(), true) }
+    let places: Vec<(str, Place)> = []
+    // With whether it is the folder of a package that was tested.
+    let folders: Vec<(str, bool)> = []
+    for folder in tested_folders(top) { folders.push((folder.clone(), true)) }
+    let seen = 0u64
+    while folders.len() > 0u64 && seen < MAX_SEARCHED && places.len() < names.len() {
+        let (folder, own) = folders.pop() ?? break
+        let entries = std.sys.Fs.list(folder) ?? []
+        // Another package in it was not tested, or has its own turn.
+        let other = false
+        for e in entries { if e.name == "package.blood" || e.name == "workspace.blood" { other = true } }
+        if other && !own { continue }
+        for e in entries {
+            let is_code = e.kind == .File && e.name.ends_with(".blood")
+            if e.name.starts_with(".") || !(e.kind == .Dir || is_code) { continue }
+            match asks.try_recv() {
+                .Ok(ask) => return .Asked { ask }
+                .Err(why) => if why is .Closed { return .Closed }
+            }
+            seen += 1u64
+            let path = join_path(folder, e.name)
+            if !is_code { folders.push((path, false)); continue }
+            for found in tests_in(std.sys.Fs.read_text(path) ?? "") {
+                if wanted.lookup(found.0) ?? false { wanted.insert(found.0.clone(), false); places.push((found.0.clone(), Place { path: path.clone(), line: found.1 })) }
+            }
+        }
+    }
+    .Found { places }
+}
+
+/// The tests in a file by their whole names, with their lines, counted from 1.
+fn tests_in(text: str) -> Vec<(str, u64)> {
     let out: Vec<(str, u64)> = []
+    if !text.contains("test") { return out }
     let .Some(main) = program_name(text) else { return out }
     // With the dot.
     let space = main[..main.len() - "main".len()].clone()
-    let starts: Vec<(str, str)> = []
-    for name in names {
-        if !name.starts_with(space) { continue }
-        let title = name[space.len()..].clone().replace("\\", "\\\\").replace("\"", "\\\"")
-        starts.push((name.clone(), "test \"${title}\""))
-    }
-    if starts.len() == 0u64 { return out }
     let n = 0u64
     for line in text.split("\n") {
         n += 1u64
-        if !line.starts_with("test ") { continue }
-        for s in starts { if line.starts_with(s.1) { out.push((s.0.clone(), n)) } }
+        if test_title(line) is .Some(title) { out.push(("${space}${title}", n)) }
     }
     out
 }
+
+/// The title of the test that starts on this line, as Blood prints it.
+fn test_title(line: str) -> Option<str> {
+    // Attributes can stand in front.
+    let at = 0u64
+    if !line.starts_with("test ") {
+        if !line.starts_with("@") { return .None }
+        at = (try { line.find(" test ")? } catch { std.NotFound { .. } => return .None }) + 1u64
+    }
+    at += "test".len()
+    while at < line.len() && line.byte(at) == ' ' { at += 1u64 }
+    if at >= line.len() || line.byte(at) != '"' { return .None }
+    at += 1u64
+    let out = std.bytes.Bytes.new()
+    while at < line.len() {
+        let b = line.byte(at)
+        at += 1u64
+        if b == '"' { return .Some(std.text.from_utf8_lossy(out.view_of()).clone()) }
+        if b == '$' && at < line.len() && line.byte(at) == '$' { at += 1u64; out.push_byte(b); continue }
+        if b != '\\' || at >= line.len() { out.push_byte(b); continue }
+        let c = line.byte(at)
+        at += 1u64
+        if c == 't' { out.push_bytes(std.bytes.of_str("    ")) } else if c == 'u' && at < line.len() && line.byte(at) == '{' {
+            let code = 0u32
+            at += 1u64
+            while at < line.len() && line.byte(at) != '}' { if code < 0x11_0000u32 { code = code * 16u32 + hex_digit(line.byte(at)) }; at += 1u64 }
+            at += 1u64
+            let _ = out.push_scalar(code)
+        } else { out.push_byte(c) }
+    }
+    .None
+}
+
+fn hex_digit(b: u8) -> u32 { if is_digit(b) { (b - '0').to_u32() } else { ((b | 32u8) - 'a').to_u32() % 6u32 + 10u32 } }
 
 /// A place in a file as Blood writes it, counted from 1. `column` is 0 when there is none.
 @derive(Eq, Show)
@@ -283,8 +358,16 @@ fn read_error(line: str) -> Option<Finding> {
     .Some(Finding { place, message })
 }
 
-/// The line with the name of a test, before what it did.
-fn is_test_line(line: str) -> bool { !line.starts_with(" ") && line.contains(" (depth ") }
+/// The line with the name of a test, before what it did: `demo.one (depth 0, Direct) native`.
+fn is_test_line(line: str) -> bool {
+    if line.starts_with(" ") { return false }
+    let .Some(rest) = after_last(line, " (depth ") else { return false }
+    let at = 0u64
+    let _ = read_number(rest, mut at)
+    if at == 0u64 || !rest[at..].starts_with(", ") { return false }
+    for how in [") native", ") vm", ") unprepared"] { if rest.ends_with(how) { return true } }
+    false
+}
 
 fn is_failure(line: str) -> bool {
     for how in ["fail", "timeout", "crash"] { if line.starts_with("  ${how} cases=") { return true } }
@@ -292,17 +375,21 @@ fn is_failure(line: str) -> bool {
 }
 
 /// Whether the block about one test ends before this line.
-fn ends_failure(line: str) -> bool { line.starts_with("  rerun: ") || line.starts_with("listed=") || line.starts_with("ok listed=") || is_test_line(line) || is_failure(line) }
+fn ends_failure(line: str) -> bool { line.starts_with("  rerun: ") || line.starts_with("listed=") || line.starts_with("ok listed=") || is_failure(line) }
 
 /// Why a test failed that does not say where: `exit 3`, `case timed out after 300 ms`, or an error it returned.
 fn read_reason(name: str, lines: Vec<str>, from: u64) -> str {
-    let last = ""
+    let first = after_first(lines[from], ": ") ?? ""
+    // What the test printed can come before the reason.
+    let last = first.clone()
     for i in from..lines.len() {
         if i > from && ends_failure(lines[i]) { break }
-        if lines[i].trim().len() > 0u64 { last = lines[i].clone() }
+        let said: Option<str> = .None
+        for mark in ["blood failure: ", "blood crash: "] { if after_last(lines[i], mark) is .Some(rest) { said = .Some(rest) } }
+        if said is .Some(rest) { last = rest; break }
+        if !lines[from].starts_with("  fail ") || lines[i] == "backtrace:" { break }
+        if i > from && lines[i].trim().len() > 0u64 && !lines[i].starts_with("  original: ") { last = lines[i].clone() }
     }
-    if is_failure(last) { last = after_first(last, ": ") ?? "" }
-    if after_last(last, "blood failure: ") is .Some(rest) { last = rest }
     last = last.trim().replace("test ${name} ", "").replace("case timed out", "timed out").replace(", propagated by '?' or 'fail'", "")
     if last.ends_with(":") { last = last[..last.len() - 1u64].clone() }
     if last.len() > 0u64 { last } else { "no reason given" }
@@ -343,9 +430,8 @@ fn read_failure(name: str, lines: Vec<str>, from: u64) -> Option<Finding> {
 
 fn before_last(text: str, mark: str) -> str { try { text[..text.rfind(mark)?].clone() } catch { std.NotFound { .. } => text.clone() } }
 
-/// Everything in the output that can be shown at its place, by file. `folder` is where the command ran, and
-/// `places` is where the tests are that do not say it.
-fn read_findings(lines: Vec<str>, folder: str, places: Vec<(str, Place)>) -> Vec<FileMarks> {
+/// Everything in the output that can be shown at its place, by file. `folder` is where the command ran.
+fn read_findings(lines: Vec<str>, folder: str) -> Vec<FileMarks> {
     let out: Vec<FileMarks> = []
     let test_name = ""
     let n = 0u64
@@ -355,9 +441,6 @@ fn read_findings(lines: Vec<str>, folder: str, places: Vec<(str, Place)>) -> Vec
         if is_test_line(line) { test_name = before_last(line, " (depth "); continue }
         let failed = is_failure(line)
         let found: Option<Finding> = if failed { read_failure(test_name, lines, i) } else if read_error(line) is .Some(e) { .Some(e.clone()) } else { read_mistake(line) }
-        if failed && found is .None {
-            for p in places { if p.0 == test_name { found = .Some(Finding { place: p.1.clone(), message: "Test \"${test_name}\" failed: ${read_reason(test_name, lines, i)}" }) } }
-        }
         let .Some(f) = move found else { continue }
         let path = if is_whole(f.place.path) { f.place.path.clone() } else { join_path(folder, if std.os.target() is .Windows { f.place.path.replace("/", "\\") } else { f.place.path }) }
         let start = pos(f.place.line - 1u64, if f.place.column > 0u64 { f.place.column - 1u64 } else { 0u64 })
@@ -572,6 +655,33 @@ fn App.tend_tools(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
     any
 }
 
+/// Adds the failed tests that did not say where to the problems of log `k`. A file that is open may have
+/// changed since it was searched.
+fn App.add_lost(mut s: App, k: u64) {
+    let lines = std.mem.take(mut s.logs[k].lines)
+    let name = ""
+    for i in 0u64..lines.len() {
+        if is_test_line(lines[i]) { name = before_last(lines[i], " (depth "); continue }
+        if !is_failure(lines[i]) { continue }
+        if read_failure(name, lines, i) is .Some(_) { continue }
+        for p in s.logs[k].places.clone() {
+            if p.0 != name { continue }
+            let row: Option<u64> = .Some(p.1.line)
+            for d in s.docs { if d.path.len() > 0u64 && same_file(d.path, p.1.path) {
+                row = .None
+                for found in tests_in(d.buffer.text()) { if found.0 == name { row = .Some(found.1); break } }
+            } }
+            let .Some(line) = row else { continue }
+            let start = pos(line - 1u64, 0u64)
+            let mark = Mark { range: ide_editor.Range { start, end: start }, severity: .Error, message: "Test \"${name}\" failed: ${read_reason(name, lines, i)}", chars: true }
+            let file: Option<u64> = .None
+            for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, p.1.path) { file = .Some(f) } }
+            if file is .Some(f) { s.logs[k].found[f].marks.push(move mark) } else { s.logs[k].found.push(FileMarks { path: p.1.path.clone(), marks: [move mark] }) }
+        }
+    }
+    s.logs[k].lines = move lines
+}
+
 /// Takes in what a command says.
 fn App.hear_tool(mut s: App, move said: ToolSays) {
     let k = said.log.index()
@@ -582,8 +692,9 @@ fn App.hear_tool(mut s: App, move said: ToolSays) {
         .Ended { how } => {
             let took = (now() - s.logs[k].since) / 100_000_000u64
             // A run that was stopped says nothing about what it did not get to.
-            if !(how is .Stopped) { s.logs[k].found = read_findings(s.logs[k].lines, s.logs[k].folder, s.logs[k].places) }
+            if !(how is .Stopped) { s.logs[k].found = read_findings(s.logs[k].lines, s.logs[k].folder) }
             for e in move std.mem.take(mut s.logs[k].edits) { if !(how is .Stopped) { for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, e.path) { follow_edits(mut s.logs[k].found[f].marks, e.edits, e.lines) } } } }
+            if !(how is .Stopped) { s.add_lost(k) }
             // A check looks at everything, tests too.
             if said.log == .Check && how is .Code { .. } { s.forget_errors(Log.Tests.index(), .None) }
             let n = 0u64
