@@ -54,7 +54,8 @@ fn App.travel(mut s: App, back: bool) needs { std.sys.Fs } {
         if s.index_of(stop.doc) is .Some(i) { s.select_tab(i) } else {
             // It is gone, or it never was a file.
             if stop.path.len() == 0u64 || !(std.sys.Fs.exists(stop.path) ?? false) { continue }
-            s.open_path(stop.path)
+            // Whatever there is to agree to was agreed to when it was first opened.
+            s.open_accepted(stop.path, Accept { large: true, lossy: true })
             if s.docs[s.active].path != stop.path { continue }
         }
         let i = s.active

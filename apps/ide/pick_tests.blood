@@ -203,7 +203,7 @@ test "files that are renamed, deleted or gone do not stay in the list" {
         assert b.s.recent == ["/w/file10.txt"]
         // One that is gone without our doing is dropped when it does not open.
         b.s.recent.push("/w/none.txt")
-        b.s.open_from_tree("/w/none.txt", true)
+        b.s.open_from_tree("/w/none.txt", true, Accept {})
         assert b.s.recent == ["/w/file10.txt"] && b.s.status.contains("Could not open")
     }
 }

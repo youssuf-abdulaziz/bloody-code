@@ -15,24 +15,40 @@ fn look_up(path: str) -> (str, Option<Stamp>) needs { std.sys.Fs } fails { std.s
 
 const BINARY_PROBE: u64 = 8192
 
-fn read_file(real: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    // Changing the line endings of a program or an image would break it. Looked at first, because a video
-    // is large.
+/// What a file's first bytes tell.
+@derive(Copy, Eq, Show)
+enum Start { Text, Binary, Utf16 }
+
+fn start_of(real: str) -> Start needs { std.sys.Fs } fails { std.sys.IoError } {
     let start = std.bytes.Bytes.new()
     let fd = std.sys.Fs.open(real, .Read)?
     let read: Result<u64, std.sys.IoError> = try { std.sys.Fs.read_at(fd, 0u64, BINARY_PROBE, mut start)? }
     std.sys.Fs.close(move fd) ?? ()
     if read is .Err(e) { fail e }
-    for i in 0u64..start.len() { if start.view_of()[i] == 0u8 { fail std.Malformed { at: i } } }
-    std.sys.Fs.read_text(real)?
+    let bytes = start.view_of()
+    if bytes.len() >= 2u64 && ((bytes[0] == 0xFFu8 && bytes[1] == 0xFEu8) || (bytes[0] == 0xFEu8 && bytes[1] == 0xFFu8)) { return .Utf16 }
+    for b in bytes { if b == 0u8 { return .Binary } }
+    .Text
+}
+
+/// The text of a file. With `lossy`, bytes that are not UTF-8 become replacement characters.
+fn read_file(real: str, lossy: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    // Changing the line endings of a program or an image would break it. Looked at first, because a video
+    // is large.
+    if start_of(real)? != .Text { fail std.Malformed { at: 0u64 } }
+    if !lossy { return std.sys.Fs.read_text(real)? }
+    let bytes = std.sys.Fs.read(real)?
+    std.text.from_utf8_lossy(bytes)
 }
 
 /// Opens a file. A path where nothing exists yet gives an empty document that saving creates.
-fn open_document(path: str) -> Document needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn open_document(path: str, lossy: bool) -> Document needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     // Looked up before reading, so a change in between is noticed at the next save.
     let (real, stamp) = look_up(path)?
-    let d = Document.new(path, if stamp is .Some(_) { read_file(real)? } else { "" })
+    let d = Document.new(path, if stamp is .Some(_) { read_file(real, lossy)? } else { "" })
     d.stamp = stamp
+    d.lossy = lossy
+    if stamp is .Some(st) { d.large = st.len > LARGE_FILE }
     d
 }
 
@@ -78,6 +94,7 @@ fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.s
         s.docs[i].one_line = s.docs[i].one_line && s.docs[i].buffer.line_count() == 1u64
         s.docs[i].gone = false
         s.docs[i].unreadable = false
+        s.docs[i].lossy = false
         if s.docs[i].conflict is .Some(_) { s.docs[i].conflict = .None; s.relayout() }
         s.docs[i].buffer.mark_saved()
         if s.docs[i].path != path { s.docs[i].set_path(path); s.configure(i) }
@@ -133,13 +150,12 @@ fn App.tab_of(s: App, path: str) -> Option<u64> needs { std.sys.Fs } {
 }
 
 /// Opens a file in a new tab, or shows the tab it is already open in.
-fn App.open_path(mut s: App, path: str) needs { std.sys.Fs } {
+fn App.open_path(mut s: App, path: str) needs { std.sys.Fs } { s.open_accepted(path, Accept {}) }
+
+fn App.open_accepted(mut s: App, path: str, accept: Accept) needs { std.sys.Fs } {
     if s.tab_of(path) is .Some(i) { s.select_tab(i); return }
-    try {
-        s.add_document(open_document(path)?)
-    } catch {
+    try { if s.load(Waiting { path: path.clone(), accept })? is .Some(d) { s.add_document(move d) } } catch {
         std.sys.IoError { kind, .. } => { s.status = "Could not open ${path}: ${kind.message()}" }
-        std.Malformed { .. } => { s.status = "Could not open ${path}: it is binary, or not UTF-8 text" }
     }
 }
 
@@ -188,9 +204,11 @@ enum Question {
     Replace { id: u64 }
     /// Whether to delete `App.deleting`.
     Delete { folder: bool }
+    /// Whether to open the first of `App.waiting`, although it is large or, with `lossy`, not all of it is UTF-8.
+    Open { lossy: bool }
 }
 
-/// Save is also "Replace" and "Delete".
+/// Save is also "Replace", "Delete" and "Open".
 @derive(Copy, Eq, Show)
 enum Answer { Save, Discard, Cancel }
 
@@ -256,8 +274,17 @@ fn App.answer(mut s: App, a: Answer) {
         if a == .Save { s.requests.push(.Trash { path: s.deleting.clone() }) }
         return
     }
+    if s.question is .Some(.Open { .. }) {
+        s.question = .None
+        if s.waiting.len() > 0u64 {
+            let w = s.waiting.remove(0u64) ?? return
+            if a == .Save { s.requests.push(.OpenAnyway { file: move w }) }
+        }
+        s.ask_next()
+        return
+    }
     match a {
-        .Cancel => { s.closing = .None; s.question = .None }
+        .Cancel => { s.closing = .None; s.question = .None; s.ask_next() }
         .Discard => s.finish_closing(true)
         .Save => {
             s.question = .None
@@ -277,7 +304,8 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
         .WriteSetting { key, to } => s.write_setting(key, to)
         .OpenSettings { project } => s.open_settings(project)
         .SwitchFolder { path } => s.switch_folder(path)
-        .OpenFromTree { path, keep } => s.open_from_tree(path, keep)
+        .OpenFromTree { path, keep } => s.open_from_tree(path, keep, Accept {})
+        .OpenAnyway { file } => { if file.keep is .Some(keep) { s.open_from_tree(file.path, keep, file.accept) } else { s.open_accepted(file.path, file.accept) } }
         .Save { id, how, closing } => {
             // A save that failed, or a name that was not given, calls off the rest of the closing.
             if closing && s.closing is .None { return }

@@ -199,10 +199,13 @@ test "a file that does not open leaves the keyboard in the tree" {
         assert b.s.status.contains("20 MB") && b.s.docs.len() == 1u64
         b.key(.Enter, ui.Mods {})
         b.serve()
+        assert b.s.docs.len() == 1u64 && b.s.question is .Some(.Open { .. })
+        b.key(.Enter, ui.Mods {})
+        b.serve()
         assert b.s.docs.len() == 2u64 && b.s.focus == .Editor && b.s.status == ""
         std.sys.Fs.remove("/w/a") ?? ()
         b.s.focus = .Tree
-        b.s.open_from_tree("/w/gone", true)
+        b.s.open_from_tree("/w/gone", true, Accept {})
         assert b.s.status.contains("Could not open /w/gone") && b.s.docs.len() == 2u64
     }
 }

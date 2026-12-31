@@ -339,7 +339,7 @@ fn App.use_name(mut s: App, id: u64, what: Naming, folder: str, old: str, name: 
         if here { s.select_path(path) }
     }
     // Someone who went on elsewhere gets no other file in front of them.
-    if what == .File && here { s.open_from_tree(path, true) }
+    if what == .File && here { s.open_from_tree(path, true, Accept {}) }
 }
 
 /// A tab whose file was deleted holds the only copy of its text. Another file under that name, or in a folder

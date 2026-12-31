@@ -1,0 +1,85 @@
+namespace ide
+
+// Files that are not opened just like that: very large ones, and ones that are not UTF-8 text.
+
+/// Above this many bytes a file is opened only after asking, and without what takes long in a large text.
+const LARGE_FILE: u64 = 20_000_000u64
+
+/// What the user already agreed to for a file.
+@derive(Copy, Eq, Show)
+struct Accept {
+    large: bool = false
+    /// Bytes that are not UTF-8 are shown as replacement characters.
+    lossy: bool = false
+}
+
+/// A file that opens once the user agrees.
+struct Waiting {
+    path: str
+    /// As in `Request.OpenFromTree`. `.None` when it was opened in another way.
+    keep: Option<bool> = .None
+    accept: Accept = Accept {}
+    /// Size in bytes.
+    len: u64 = 0
+}
+
+/// Reads a file to open. `.None` when it can't be shown, or when the user is asked first.
+fn App.load(mut s: App, move w: Waiting) -> Option<Document> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = file_name(w.path)
+    let (real, stamp) = look_up(w.path)?
+    if stamp is .Some(st) {
+        w.len = st.len
+        match start_of(real)? {
+            .Binary => { s.status = "${name} is not displayed because it is binary"; return .None }
+            .Utf16 => { s.status = "${name} is UTF-16 text, which can't be opened yet"; return .None }
+            .Text => {}
+        }
+        if st.len > LARGE_FILE && !w.accept.large { s.ask_to_open(move w, false); return .None }
+    }
+    try { .Some(open_document(w.path, w.accept.lossy)?) } catch {
+        std.Malformed { .. } => { s.ask_to_open(move w, true); .None }
+        _ => ?
+    }
+}
+
+/// Asks about a file, after the ones that wait already. A look at a file in passing is only told about it.
+fn App.ask_to_open(mut s: App, move w: Waiting, lossy: bool) {
+    if w.keep == .Some(false) && s.focus == .Tree {
+        let name = file_name(w.path)
+        s.status = if lossy { "${name} is not UTF-8 text. Double-click it or press Enter to open it anyway." } else { "${name} is ${w.len / 1_000_000u64} MB. Double-click it or press Enter to open it." }
+        return
+    }
+    for old in s.waiting { if old.path == w.path { return } }
+    if lossy { w.accept.lossy = true } else { w.accept.large = true }
+    s.waiting.push(move w)
+    s.ask_next()
+}
+
+/// Shows the question about the next file that waits, unless something else is being asked.
+fn App.ask_next(mut s: App) {
+    if s.waiting.len() == 0u64 || s.question is .Some(_) || s.closing is .Some(_) { return }
+    s.question = .Some(.Open { lossy: s.waiting[0].accept.lossy })
+    s.refocus = true
+}
+
+/// Turns on what a large file was opened without.
+fn App.use_all_features(mut s: App) {
+    s.docs[s.active].large = false
+    s.status = ""
+}
+
+/// Whether the language server gets to see it.
+fn Document.is_served(d: Document) -> bool { d.is_blood() && !d.large }
+
+fn draw_open(s: App, lossy: bool, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    if s.waiting.len() == 0u64 { return }
+    let look = dialog_look(t, mut v)
+    let w = s.waiting[0]
+    let name = file_name(w.path)
+    v.text("title", if lossy { "Open ${name} anyway? It is not UTF-8 text." } else { "Open ${name}? It is ${w.len / 1_000_000u64} MB." }, look.title)
+    v.text("warning", if lossy { "What can't be read is shown as \u{FFFD}. Saving the file would replace those parts for good." } else { "Word completion, Replace All and checks by the Blood language server stay off in large files." }, look.text)
+    v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+        answer_button(mut v, "cancel", "Cancel", t.text_primary, t.active, t.border_strong, .Cancel)
+        answer_button(mut v, "save", "Open", t.text_on_accent, t.accent_bg, t.accent_bg, .Save)
+    }
+}

@@ -26,6 +26,8 @@ enum Msg {
     /// To the place where the caret was before, or forward again.
     Travel { back: bool }
     RestartLanguage
+    /// Turns on what a large file was opened without.
+    AllFeatures
     ToggleProblems
     Problems { act: ProblemAct }
     Outline { act: OutlineAct }
@@ -127,6 +129,7 @@ enum Request {
     SwitchFolder { path: str }
     /// `keep` opens it for good and moves the keyboard to it. Otherwise it is a preview.
     OpenFromTree { path: str, keep: bool }
+    OpenAnyway { file: Waiting }
     /// Creates or renames what was named in the tree. `enter` as in `App.end_edit`.
     Name { id: u64, what: Naming, folder: str, old: str, name: str, enter: bool }
     Trash { path: str }
@@ -229,6 +232,8 @@ struct App {
     line_copy: str = ""
     /// A command that was chosen and has to be carried out.
     run: Option<Msg> = .None
+    /// Files that `Question.Open` asks about, one after the other.
+    waiting: Vec<Waiting> = []
     /// The path that `Question.Delete` asks about.
     deleting: str = ""
     terminal_name: str = ""
@@ -862,6 +867,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleProgram => { s.end_edit(false); s.toggle_panel(.Program); cmds.focus(s.focus_id()) }
         .ClosePanel => { s.show_panel(.Closed); cmds.focus(s.focus_id()) }
         .RestartLanguage => s.restart_language()
+        .AllFeatures => s.use_all_features()
         .EditorHover { x, y } => { s.drop_help(); s.help = s.help_over(s.name_under(x, y), now()) }
         .EditorLeave => {}
         .ToggleSidebar => { s.set_sidebar(!s.sidebar_open); cmds.focus(s.focus_id()) }

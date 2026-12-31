@@ -232,6 +232,7 @@ fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Ter
         }
     }
     serve_pane(mut s, move out)
+    s.ask_next()
     any
 }
 

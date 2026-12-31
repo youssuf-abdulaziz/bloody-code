@@ -200,7 +200,7 @@ fn read_declarations(d: Document) -> Vec<Symbol> {
 /// Asks what the shown file declares, once the server has looked at the text as it is.
 fn App.want_symbols(mut s: App) {
     let i = s.active
-    if !s.docs[i].is_blood() { if s.docs[i].symbols.id != 0u64 { s.docs[i].symbols = Symbols {} }; return }
+    if !s.docs[i].is_served() { if s.docs[i].symbols.id != 0u64 { s.docs[i].symbols = Symbols {} }; return }
     // An answer that never comes is not waited for for ever.
     if s.language.symbols is .Some(q) { if now() - q.since < BUSY_NS { return } }
     if s.language.sent_at != 0u64 || !s.language.checked { return }
@@ -381,6 +381,7 @@ fn App.use_symbol(mut s: App, row: u64) {
 fn App.symbols_message(s: App) -> str {
     let d = s.docs[s.active]
     if d.symbols.list.len() > 0u64 { return "No matching symbols" }
+    if d.large { return "Symbols are off in large files" }
     if !d.is_blood() { return "Symbols show for Blood files so far" }
     let known = s.language.told_at(d.id) is .Some(_)
     match s.language.phase {

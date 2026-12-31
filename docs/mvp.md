@@ -64,7 +64,7 @@ Window chrome uses the standard OS title bar. Custom title bars, zen mode, and s
 - File operations: create file, create folder, rename (inline), delete to OS trash with confirmation, reveal in file manager, copy path, Copy Relative Path, Refresh.
 - Explorer ignores `.git` by default. Performance with `node_modules`-sized directories depends on lazy loading, not on special-casing.
 - Opening a binary file (NUL bytes in the first 8 KB) shows "The file is not displayed because it is binary" instead of a corrupted editor.
-- Files larger than 20 MB prompt before opening and open in **large-file mode**: editing and highlighting enabled, word completion, find-all, and LSP features disabled until reopened normally. Files up to 10 MB must open normally within budget.
+- Files larger than 20 MB prompt before opening and open in **large-file mode**: editing and highlighting enabled, word completion, Replace All, and LSP features disabled until reopened normally. Files up to 10 MB must open normally within budget.
 - Invalid UTF-8 shows a clear error with a "Reopen as UTF-8 (replacement characters)" option; encoding conversion is Phase 2.
 
 ### 2. Tabs and editor model

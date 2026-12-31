@@ -377,7 +377,7 @@ fn SettingsFile.check(mut f: SettingsFile, wait: bool) -> bool needs { std.sys.F
     if wait && now != f.seen { f.seen = now; return false }
     let text = ""
     if now is .Some(_) {
-        text = try { read_file(real)? } catch {
+        text = try { read_file(real, false)? } catch {
             // Another program may have it locked. The next look tries again.
             std.sys.IoError { .. } => return false
             std.Malformed { .. } => { f.stamp = now; f.problem = "is not a text file. The settings from before stay in use."; return true }

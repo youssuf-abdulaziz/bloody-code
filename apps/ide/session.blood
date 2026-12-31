@@ -124,11 +124,11 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
             if stamp.len > LARGE_FILE { s.status = "${file_name(f.path)} is large, so it was not opened again"; continue }
             // A file that brings the app down must not do so at every start.
             std.sys.Fs.write(s.opening_mark(), std.bytes.of_str(f.path)) ?? ()
-            open_document(f.path)?
+            open_document(f.path, false)?
         } catch {
             // On a drive that is away, or locked by another program.
             std.sys.IoError { .. } => { s.absent.push(f.clone()); continue }
-            std.Malformed { .. } => continue
+            std.Malformed { .. } => { s.status = "${file_name(f.path)} is not UTF-8 text, so it was not opened again"; continue }
         }
         d.caret = d.clamped(pos(f.line, f.col))
         d.anchor = d.clamped(pos(f.anchor_line, f.anchor_col))

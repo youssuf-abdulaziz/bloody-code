@@ -6,8 +6,6 @@ namespace ide
 const LOOK_EVERY_NS: u64 = 2_000_000_000u64
 /// Every so many looks a folder is read even if its time of change is the same: some drives do not keep it.
 const FULL_LOOK_EVERY: u64 = 15u64
-/// A single click does not open a file larger than this, because reading it takes a while.
-const LARGE_FILE: u64 = 20_000_000u64
 
 @derive(Eq, Show)
 struct Entry {
@@ -398,7 +396,7 @@ fn App.choose_folder(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
 }
 
 /// Opens a file from the tree. A preview takes the place of the one before it, and leaves the keyboard in the tree.
-fn App.open_from_tree(mut s: App, path: str, keep: bool) needs { std.sys.Fs } {
+fn App.open_from_tree(mut s: App, path: str, keep: bool, accept: Accept) needs { std.sys.Fs } {
     let from = s.focus
     let shown = false
     s.status = ""
@@ -408,21 +406,17 @@ fn App.open_from_tree(mut s: App, path: str, keep: bool) needs { std.sys.Fs } {
         shown = true
     } else {
         try {
-            let .Some(file) = look_up(path)?.1 else { fail std.sys.IoError { kind: .NotFound, path: path.clone() } }
-            if !keep && from == .Tree && file.len > LARGE_FILE {
-                s.status = "${file_name(path)} is ${file.len / 1_000_000u64} MB. Double-click it or press Enter to open it."
-                return
+            if look_up(path)?.1 is .None { fail std.sys.IoError { kind: .NotFound, path: path.clone() } }
+            if s.load(Waiting { path: path.clone(), keep: .Some(keep), accept })? is .Some(d) {
+                d.preview = !keep
+                s.show_from_tree(move d)
+                shown = true
             }
-            let d = open_document(path)?
-            d.preview = !keep
-            s.show_from_tree(move d)
-            shown = true
         } catch {
             std.sys.IoError { kind, .. } => {
                 if kind == .NotFound { let _ = s.forget_recent(path) }
                 s.status = "Could not open ${path}: ${kind.message()}"
             }
-            std.Malformed { .. } => { s.status = "Could not open ${path}: it is binary, or not UTF-8 text" }
         }
     }
     // Keys must not reach another file when this one did not open, and the user may have gone to the terminal.

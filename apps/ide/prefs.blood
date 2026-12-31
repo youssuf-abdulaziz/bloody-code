@@ -348,7 +348,7 @@ fn App.try_setting(mut s: App, key: str, value: str) -> str needs { std.sys.Fs }
         let (real, now) = look_up(path)?
         // Some programs delete a file before they write it.
         if now is .None && s.yours.stamp is .Some(_) { return "${SETTINGS_NAME} is just being written. Try again." }
-        let old = if now is .Some(_) { read_file(real)? } else { STARTER.clone() }
+        let old = if now is .Some(_) { read_file(real, false)? } else { STARTER.clone() }
         // Emptied by a program that is about to write it.
         if is_nothing(plain_json(old)) && !is_nothing(plain_json(s.yours.good)) { return "${SETTINGS_NAME} is just being written. Try again." }
         let new = with_setting(old, key, value) ?? ""

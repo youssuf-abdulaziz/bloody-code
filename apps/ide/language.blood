@@ -274,7 +274,7 @@ fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
     if s.language.phase != .Off && s.language.program != s.server_name() { s.language.warned = false; s.start_language(s.language.root.clone()); return }
     let i = s.active
     // A tab that is only passed on the way to another does not count.
-    if !s.docs[i].is_blood() || s.cycle is .Some(_) { return }
+    if !s.docs[i].is_served() || s.cycle is .Some(_) { return }
     let path = s.docs[i].path.clone()
     if s.language.phase != .Off {
         if is_within(path, s.language.root) { return }
@@ -360,7 +360,7 @@ fn App.tell_files(mut s: App) {
     let k = 0u64
     while k < s.language.told.len() {
         let stays = false
-        if s.index_of(s.language.told[k].id) is .Some(i) { stays = s.docs[i].is_blood() && s.docs[i].path == s.language.told[k].path }
+        if s.index_of(s.language.told[k].id) is .Some(i) { stays = s.docs[i].is_served() && s.docs[i].path == s.language.told[k].path }
         if stays { k += 1u64; continue }
         let gone = s.language.told[k].path.clone()
         s.language.say(ide_lsp.did_close(s.language.told[k].uri))
@@ -372,7 +372,7 @@ fn App.tell_files(mut s: App) {
     if closed { if s.language.told.len() > 0u64 { s.look_again(0u64) } else { s.language.forget_checks() } }
     let due: Option<(u64, u64)> = .None
     for i in 0u64..s.docs.len() {
-        if !s.docs[i].is_blood() { continue }
+        if !s.docs[i].is_served() { continue }
         let revision = s.docs[i].buffer.revision()
         let .Some(k) = s.language.told_at(s.docs[i].id) else {
             // One at a time as they are shown, because the server checks everything for each.
@@ -432,6 +432,7 @@ fn App.go_to_definition(mut s: App, at: ide_text.Position) {
     s.refocus = true
     let word = s.docs[i].word_at(at)
     if word.start == word.end { return }
+    if s.docs[i].large { s.status = "Going to a definition is off in large files"; return }
     if !s.docs[i].is_blood() { s.status = "Going to a definition works in Blood files so far"; return }
     let .Some(asked) = s.ask_about(word.start) else {
         s.status = if s.language.phase == .Starting { "The Blood language server is still starting" } else { "The Blood language server does not know this file" }
@@ -499,7 +500,7 @@ fn App.want_help(mut s: App) -> bool {
     let problems: Vec<str> = []
     // Each problem that touches the name.
     for col in word.start.col..std.num.max<u64>(word.end.col, word.start.col + 1u64) { for p in s.problems_at(pos(at.line, col)) { if !problems.contains(p) { problems.push(p.clone()) } } }
-    if s.docs[s.active].is_blood() && word.start != word.end {
+    if s.docs[s.active].is_served() && word.start != word.end {
         if s.ask_about(word.start) is .Some(asked) {
             s.language.say(ide_lsp.hover(asked.id, s.language.told[s.language.told_at(asked.doc) ?? 0u64].uri, s.spot_of(word.start)))
             s.language.help = .Some(asked)

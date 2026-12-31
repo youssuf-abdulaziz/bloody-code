@@ -1,0 +1,101 @@
+namespace ide
+
+fn big_text() -> str {
+    let b = std.text.Builder.new()
+    for _ in 0u64..2_100_000u64 { b.push_str("word word\n") }
+    b.finish()
+}
+
+test "a binary file and UTF-16 text do not open, and the status bar says why" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        std.sys.Fs.write("/b.png", [0x89u8, 0x50u8, 0u8, 1u8])?
+        std.sys.Fs.write("/u.txt", [0xFFu8, 0xFEu8, 0x41u8, 0u8])?
+        let b = opened(["/a"])
+        b.s.open_path("/b.png")
+        assert b.s.docs.len() == 1u64 && b.s.question is .None
+        assert b.s.status == "b.png is not displayed because it is binary"
+        b.s.open_path("/u.txt")
+        assert b.s.docs.len() == 1u64 && b.s.question is .None
+        assert b.s.status == "u.txt is UTF-16 text, which can't be opened yet"
+    }
+}
+
+test "text that is not UTF-8 opens after asking, and is only changed by saving" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        std.sys.Fs.write("/l.txt", [0x63u8, 0xE9u8, 0x0Au8])?
+        let b = opened(["/a"])
+        b.s.open_path("/l.txt")
+        assert b.s.question == .Some(.Open { lossy: true })
+        b.frame()
+        b.s.answer(.Cancel)
+        b.serve()
+        assert b.s.docs.len() == 1u64 && b.s.question is .None && b.s.waiting.len() == 0u64
+        b.s.open_path("/l.txt")
+        b.s.answer(.Save)
+        b.serve()
+        assert b.s.docs.len() == 2u64 && b.text() == "c\u{FFFD}\n"
+        assert !b.s.docs[1].buffer.is_modified()
+        assert std.sys.Fs.read("/l.txt")?[1] == 0xE9u8
+        // Another program changes it: still shown.
+        std.sys.Fs.write("/l.txt", [0x64u8, 0xE9u8, 0x0Au8, 0x0Au8])?
+        b.wait()
+        assert b.text() == "d\u{FFFD}\n\n" && !b.s.docs[1].unreadable
+        b.s.type_text("x")
+        b.press('s')
+        assert on_disk("/l.txt") == "xd\u{FFFD}\n\n"
+        assert !b.s.docs[1].lossy
+    }
+}
+
+test "several files are asked about one after the other, and closing the window comes first" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        std.sys.Fs.write("/1", [0xE9u8])?
+        std.sys.Fs.write("/2", [0xE9u8, 0xE9u8])?
+        let b = opened(["/a"])
+        b.s.type_text("x")
+        b.s.open_path("/1")
+        b.s.open_path("/2")
+        b.s.open_path("/2")
+        assert b.s.waiting.len() == 2u64
+        b.s.close(.Window)
+        assert b.s.question is .Some(.Unsaved)
+        b.s.answer(.Cancel)
+        assert b.s.question is .Some(.Open { .. })
+        b.s.answer(.Cancel)
+        assert b.s.question is .Some(.Open { .. })
+        b.s.answer(.Save)
+        b.serve()
+        assert b.s.question is .None && b.s.docs[b.s.active].path == "/2"
+    }
+}
+
+test "a large file opens after asking, without word completion, Replace All and the language server" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.Fs.write("/p/big.blood", std.bytes.of_str(big_text()))?
+        let b = opened(["/p"])
+        b.s.focus = .Tree
+        b.s.open_from_tree("/p/big.blood", false, Accept {})
+        assert b.s.question is .None
+        assert b.s.status == "big.blood is 21 MB. Double-click it or press Enter to open it."
+        b.s.open_from_tree("/p/big.blood", true, Accept {})
+        assert b.s.question == .Some(.Open { lossy: false })
+        b.s.answer(.Save)
+        b.serve()
+        let i = b.s.active
+        assert b.s.docs[i].large && b.s.focus == .Editor && !b.s.docs[i].preview
+        assert !b.s.docs[i].is_served() && b.s.can_run(.AllFeatures)
+        b.s.suggest_act(.Show)
+        assert !b.s.suggest.open && b.s.status == "Word completion is off in large files"
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .AllFeatures, mut cmds)
+        assert b.s.docs[i].is_served() && !b.s.can_run(.AllFeatures)
+        b.s.docs[i].move_to(pos(0, 9), false)
+        b.s.type_text(" wo")
+        b.s.suggest_act(.Show)
+        assert b.s.suggest.open
+    }
+}
