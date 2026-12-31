@@ -1,0 +1,2 @@
+Notes about the sample.
+This file has Windows line endings.

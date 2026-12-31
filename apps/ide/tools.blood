@@ -215,7 +215,7 @@ fn read_failure(name: str, lines: Vec<str>, from: u64) -> Option<Finding> {
     let line = ""
     let next = ""
     for i in from..lines.len() {
-        if i > from && (lines[i].starts_with("  rerun: ") || lines[i].starts_with("listed=") || lines[i].starts_with("  fail cases=")) { break }
+        if i > from && (lines[i].starts_with("  rerun: ") || lines[i].starts_with("listed=") || lines[i].starts_with("ok listed=") || lines[i].starts_with("  fail cases=")) { break }
         for mark in ["blood failure: ", "blood trap: "] {
             if after_last(lines[i], mark) is .Some(rest) { line = "${mark}${rest}"; next = if i + 1u64 < lines.len() { lines[i + 1u64].clone() } else { "" } }
         }
@@ -274,7 +274,8 @@ fn read_findings(lines: Vec<str>, folder: str) -> Vec<FileMarks> {
 fn total_of(lines: Vec<str>, name: str) -> u64 {
     for i in 0u64..lines.len() {
         let line = lines[lines.len() - 1u64 - i]
-        if !line.starts_with("listed=") { continue }
+        // With `ok` in front when nothing failed.
+        if !line.starts_with("listed=") && !line.starts_with("ok listed=") { continue }
         if after_first(line, " ${name}=") is .Some(rest) { let at = 0u64; return read_number(rest, mut at) }
     }
     0u64

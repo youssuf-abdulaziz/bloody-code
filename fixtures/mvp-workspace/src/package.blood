@@ -1,0 +1,6 @@
+Package {
+    name: "sample"
+    version: "0.1.0"
+    entry: "sample.main"
+    caps: [.Stdio]
+}

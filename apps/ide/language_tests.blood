@@ -484,3 +484,15 @@ test "a long message is cut between letters" {
     let long = shortened("x${"é".repeat(2_000u64)}")
     assert long.starts_with("xé") && long.ends_with("é… (4001 bytes)")
 }
+
+test "asking for another definition cancels the question before it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.click(5.0, 3.0, false)
+        b.key(.F { n: 12u8 }, ui.Mods {})
+        let first = b.s.language.last_id
+        assert !b.sent().contains("cancelRequest")
+        b.key(.F { n: 12u8 }, ui.Mods {})
+        assert b.sent().contains("{\"jsonrpc\":\"2.0\",\"method\":\"$$/cancelRequest\",\"params\":{\"id\":${first}}}")
+    }
+}

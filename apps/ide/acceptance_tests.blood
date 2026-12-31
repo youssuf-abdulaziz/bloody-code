@@ -1,0 +1,251 @@
+namespace ide
+
+// The steps of the acceptance script in docs/mvp.md that need no window, on a copy of `fixtures/mvp-workspace`,
+// with the real files of this computer and the real `blood`.
+
+/// How long the real server and the real commands get.
+const REAL_WAIT_NS: u64 = 60_000_000_000u64
+
+fn copy_tree(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for e in std.sys.Fs.list(from)? {
+        // What Blood keeps for itself.
+        if e.name == ".blood" || e.name == "package.lock" { continue }
+        if e.kind == .Dir { copy_tree(join_path(from, e.name), join_path(to, e.name))? } else { std.sys.Fs.write(join_path(to, e.name), std.sys.Fs.read(join_path(from, e.name))?)? }
+    }
+}
+
+/// The sample project, looked for in the folders above the one the tests run in.
+fn sample_project() -> str needs { std.sys.Fs } {
+    let folder = std.sys.Fs.resolve(".") ?? ""
+    loop {
+        let sample = join_path(join_path(folder, "fixtures"), "mvp-workspace")
+        if is_folder(sample) { return sample }
+        let up = folder_of(folder)
+        if up.len() == 0u64 || up == folder { return "" }
+        folder = up
+    }
+}
+
+/// The threads that the window runs beside itself.
+struct Beside {
+    asks: std.sync.Channel<ide_lsp.Ask>
+    answers: std.sync.Channel<ide_lsp.Answer>
+    checks: std.sync.Channel<ToolAsk>
+    tests: std.sync.Channel<ToolAsk>
+    says: std.sync.Channel<ToolSays>
+}
+
+/// What the script waits for.
+@derive(Copy, Eq, Show)
+enum Until { Checked, Marked, Clean, Declared, Helped, Landed, Finished { log: Log } }
+
+fn Bench.reached(b: Bench, until: Until) -> bool {
+    let d = b.s.docs[b.s.active]
+    match until {
+        .Checked => b.s.language.checked && b.s.language.is_free()
+        .Marked => d.decorations.diagnostics.len() > 0u64
+        .Clean => d.decorations.diagnostics.len() == 0u64 && b.s.language.counts().0 == 0u64 && b.s.language.is_free()
+        .Declared => d.symbols.list.len() > 0u64
+        .Helped => b.s.help.shown is .Some(h) && h.text.len() > 0u64
+        .Landed => b.s.language.jump is .None && b.s.requests.len() == 0u64
+        .Finished { log } => b.s.logs[log.index()].run > 0u64 && !b.s.logs[log.index()].running && b.s.tool_acts.len() == 0u64
+    }
+}
+
+/// Turns the loop of the app until something has happened. False when it did not.
+fn Bench.live(mut b: Bench, beside: Beside, until: Until) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ide_dialogs.Dialogs } {
+    let start = now()
+    while now() - start < REAL_WAIT_NS {
+        b.serve_all()
+        b.read_tree()
+        let _ = b.s.tend_tools()
+        let _ = b.s.tend_language()
+        let _ = b.s.swap_language(beside.asks, beside.answers)
+        let _ = b.s.swap_tools(beside.checks, beside.tests, beside.says)
+        if b.reached(until) { b.serve_all(); return true }
+        std.time.sleep(std.time.millis(5))
+    }
+    false
+}
+
+fn Bench.show_file(mut b: Bench, name: str) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    b.read_list()
+    b.key(.Char { ch: 'p' }, CTRL)
+    b.refocus()
+    b.write_name(name)
+    b.tap(.Enter)
+}
+
+/// Goes through the script. Returns the first step that went wrong, or nothing.
+fn Bench.act_out(mut b: Bench, beside: Beside, root: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ide_dialogs.Dialogs } {
+    let main = join_path(join_path(root, "src"), "main.blood")
+    // 2: the tree shows the folder, and what is in it once it is opened.
+    b.read_tree()
+    if names(b.s) != "src notes.txt README.md workspace.blood " { return "2: the tree shows ${names(b.s)}" }
+    // 3: Ctrl+P finds a file.
+    b.show_file("src/main")
+    if b.s.docs[b.s.active].path != main { return "3: Ctrl+P opened ${b.s.docs[b.s.active].path}" }
+    if !b.live(beside, .Checked) || b.s.language.counts().0 != 0u64 { return "3: the first check, ${b.s.status}" }
+    // 6: help, the definition, the way back, and the symbols.
+    let text = b.text()
+    let line = 0u64
+    for l in text.split("\n") { if l.contains("greet(") { break }; line += 1u64 }
+    let col = b.s.docs[b.s.active].buffer.line(line).find("greet(") ?? 0u64
+    let (x, y) = b.at_cell(col.to_f64() + 1.0, line.to_f64())
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    if !b.live(beside, .Helped) { return "6: no help" }
+    if !(b.s.help.shown is .Some(h) && h.text.contains("greet(name: str) -> str") && h.text.contains("Greets someone by name")) { return "6: the wrong help" }
+    b.click(col.to_f64() + 1.0, line.to_f64(), false)
+    b.key(.F { n: 12u8 }, ui.Mods {})
+    if !b.live(beside, .Landed) || b.s.docs[b.s.active].name() != "greet.blood" || b.caret().0 != 3u64 { return "6: F12 went to ${b.s.docs[b.s.active].name()} ${b.caret().0}, ${b.s.status}" }
+    if !b.live(beside, .Declared) || !b.known().contains("greet") { return "6: the symbols are ${b.known()}" }
+    b.key(.Home, CTRL)
+    b.key(.Char { ch: 'o' }, CTRL_SHIFT)
+    b.refocus()
+    b.write_name("greet")
+    b.tap(.Enter)
+    if b.caret().0 != 3u64 { return "6: Ctrl+Shift+O went to line ${b.caret().0}" }
+    // The jump within the file, and then the one to it.
+    b.key(.Left, ui.Mods { opt: true })
+    b.serve_all()
+    b.key(.Left, ui.Mods { opt: true })
+    b.serve_all()
+    if b.s.docs[b.s.active].path != main || b.caret().0 != line { return "6: Alt+Left went to ${b.s.docs[b.s.active].name()}" }
+    // 5: an error shows up after saving, and goes away again.
+    b.show_file("greet.blood")
+    b.s.docs[b.s.active].move_to(pos(b.s.docs[b.s.active].buffer.line_count() - 1u64, 0u64), false)
+    b.w.input_with(mut b.s, .Commit { text: "fn wrong() -> u64 { \"text\" }" }, no_terminal, on)
+    b.press('s')
+    if !b.live(beside, .Marked) || b.s.language.counts().0 != 1u64 { return "5: ${b.s.language.counts().0} errors" }
+    let there = b.s.docs[b.s.active].decorations.diagnostics[0u64].range.start.line
+    if there != b.caret().0 { return "5: the error is on line ${there}" }
+    // The server is started again and finds the same.
+    b.s.restart_language()
+    if b.s.docs[b.s.active].decorations.diagnostics.len() > 0u64 { return "5: the error stayed without a server" }
+    if !b.live(beside, .Marked) { return "5: no error after the server was started again, ${b.s.status}" }
+    // 9: the command finds it too, and does not list it twice.
+    b.s.want_tool(.Start { log: .Check })
+    if !b.live(beside, .Finished { log: .Check }) || b.s.status != "Blood found 1 error" { return "9: the check says ${b.s.status}" }
+    if b.s.problem_count() != 1u64 { return "9: ${b.s.problem_count()} problems are listed" }
+    while b.text().contains("wrong") { b.press('z') }
+    b.press('s')
+    if !b.live(beside, .Clean) { return "5: the error stayed" }
+    // 10: a file that another program changes is read again, and one with changes of ours asks.
+    let notes = join_path(root, "notes.txt")
+    b.show_file("notes")
+    put(notes, "changed outside\r\n")
+    b.wait()
+    if b.text() != "changed outside\n" { return "10: the text is ${b.text()}" }
+    b.w.input_with(mut b.s, .Commit { text: "mine " }, no_terminal, on)
+    put(notes, "changed again\r\n")
+    b.wait()
+    if !(b.s.docs[b.s.active].conflict is .Some(_)) || !b.text().contains("mine ") { return "10: no question about the two versions" }
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut b.s, .Resolve { id: b.s.docs[b.s.active].id, revert: false }, mut cmds)
+    b.serve_all()
+    b.press('s')
+    if on_disk(notes) != b.text().replace("\n", "\r\n") || !on_disk(notes).contains("mine ") { return "10: saved ${on_disk(notes)}, ${b.s.status}" }
+    // 8: the tests of the project pass.
+    b.s.want_tool(.Start { log: .Tests })
+    if !b.live(beside, .Finished { log: .Tests }) || b.s.status != "The test passed" { return "8: the tests say ${b.s.status}" }
+    ""
+}
+
+@timeout(ms: 300000)
+test "the acceptance script works with the real blood" {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host, ide_dialogs.Dialogs.Memory } {
+        let sample = sample_project()
+        assert sample.len() > 0u64
+        // The real name, because the server answers with real names.
+        let temp = std.sys.Fs.resolve(std.sys.temp_dir_for(std.path.host_flavor()))?
+        let root = join_path(temp, "bloody_code_acceptance_${std.sys.Process.pid()}_${now()}")
+        copy_tree(sample, root)?
+        let b = opened([root.clone()])
+        b.s.language.process = std.sys.Process.pid().to_u64()
+        let beside = Beside { asks: std.sync.Channel.new(0u64), answers: std.sync.Channel.new(0u64), checks: std.sync.Channel.new(0u64), tests: std.sync.Channel.new(0u64), says: std.sync.Channel.new(0u64) }
+        let wrong = ""
+        scope {
+            let server = fork { ide_lsp.serve(beside.asks, beside.answers) }
+            let checker = fork { run_tools(.Check, beside.checks, beside.says) }
+            let tester = fork { run_tools(.Tests, beside.tests, beside.says) }
+            wrong = b.act_out(beside, root)
+            beside.asks.close()
+            beside.checks.close()
+            beside.tests.close()
+            server.join_ok()
+            checker.join_ok()
+            tester.join_ok()
+        }
+        let Beside { asks, answers, checks, tests, says } = move beside
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+        std.sync.Channel.release(move checks)
+        std.sync.Channel.release(move tests)
+        std.sync.Channel.release(move says)
+        std.sys.Fs.remove_tree(root)?
+        assert wrong == ""
+    }
+}
+
+/// Whether something still writes to `file`. It gets time to end first.
+fn still_beats(file: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    std.time.sleep(std.time.millis(1500))
+    let before = on_disk(file).len()
+    std.time.sleep(std.time.millis(3000))
+    on_disk(file).len() != before
+}
+
+/// Waits until `file` is there.
+fn beats(file: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0u64..1000u64 { if std.sys.Fs.exists(file) ?? false { return true }; std.time.sleep(std.time.millis(10)) }
+    false
+}
+
+@timeout(ms: 120000)
+test "on Windows a command and a terminal end with all that they started, and a server that dies is noticed" {
+    if !(std.os.target() is .Windows) { return () }
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host, std.os.Libc, pty.PtySys } {
+        let dir = join_path(std.sys.temp_dir_for(std.path.host_flavor()), "bloody_code_beats_${std.sys.Process.pid()}_${now()}")
+        std.sys.Fs.make_dir_all(dir)?
+        // Writes a line every second. It ends by itself after half a minute, in case nobody ends it.
+        put(join_path(dir, "beat.cmd"), "@echo off\r\nfor /l %%i in (1,1,30) do (echo x>>%1& ping -n 2 127.0.0.1 >nul)\r\n")
+        put(join_path(dir, "tree.cmd"), "@echo off\r\nstart /b cmd.exe /d /c beat.cmd %1\r\nping -n 30 127.0.0.1 >nul\r\n")
+        let (one, two) = (join_path(dir, "one.txt"), join_path(dir, "two.txt"))
+        let asks: std.sync.Channel<ToolAsk> = std.sync.Channel.new(0u64)
+        let says: std.sync.Channel<ToolSays> = std.sync.Channel.new(0u64)
+        let started = false
+        scope {
+            let runner = fork { run_tools(.Tests, asks, says) }
+            let _ = asks.send(.Start { run: 1u64, program: "cmd.exe", args: ["/d", "/c", "tree.cmd", "one.txt"], folder: dir.clone() })
+            started = beats(one)
+            asks.close()
+            runner.join_ok()
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move says)
+        let command_left = still_beats(one)
+        let shell = ide_terminal.Profile { name: "tree", program: "cmd.exe", args: ["/d", "/c", "tree.cmd", "two.txt"] }
+        let s = ide_terminal.Session.start([shell], dir, vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
+        let opened = beats(two)
+        let _ = ide_terminal.Session.close(move s)
+        let terminal_left = still_beats(two)
+        let sayings: std.sync.Channel<ide_lsp.Ask> = std.sync.Channel.new(0u64)
+        let replies: std.sync.Channel<ide_lsp.Answer> = std.sync.Channel.new(0u64)
+        let noticed = false
+        scope {
+            let server = fork { ide_lsp.serve(sayings, replies) }
+            let _ = sayings.send(.Start { run: 1u64, program: "cmd.exe", args: ["/d", "/c", "exit 3"], folder: dir.clone() })
+            noticed = try { replies.recv_timeout(20_000_000_000u64)?.event is .Stopped { .. } } catch { std.sync.RecvTimeoutError.Timeout | std.sync.RecvTimeoutError.Closed => false }
+            sayings.close()
+            server.join_ok()
+        }
+        std.sync.Channel.release(move sayings)
+        std.sync.Channel.release(move replies)
+        std.sys.Fs.remove_tree(dir) ?? ()
+        assert started && opened
+        assert !command_left
+        assert !terminal_left
+        assert noticed
+    }
+}
