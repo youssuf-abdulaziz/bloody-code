@@ -164,6 +164,8 @@ Full summary: [s5-build-test-package.md](s5-build-test-package.md). Evidence: [`
 
 ## 6. Phase 1 entry checklist
 
+The state of Phase 1 as a whole is in [docs/phase-1](../phase-1/README.md).
+
 Items marked **[gate]** block the conditional pass from becoming unconditional; **[before Phase 4/5]** belong to later hard gates but should be tracked from day one.
 
 - [x] **[gate] Live performance harness** (`ide --measure-typing`, see [apps/ide](../../apps/ide/README.md)). It passed twice on the Windows reference laptop: p95 at most 4.8 ms for 10k, 100k and 1M lines, no lost or reordered characters ([log](evidence/s2_live_typing.txt)). Selection, find matches and diagnostics were not on screen in these runs; only the headless benchmark covers them. The gate asked for: measure real input-event-to-GPU-present in a `ui.app` window on the reference machine — 10k-line Blood file with decorations on, p95 ≤ 16 ms and p99 ≤ 33 ms; 100k-line and 1M-line/30 MB large-file p95 ≤ 33 ms; add a 10-second fast-typing run asserting zero dropped or reordered characters. Record machine specs and methodology. If Windows fails the 16 ms p95 budget after reasonable `pkg/ui` primitive work, switch the first OS to Linux x64 per Gate 0.
@@ -175,7 +177,7 @@ Items marked **[gate]** block the conditional pass from becoming unconditional; 
 - [x] Add and lock `ui.terminal`. `ide_terminal` starts a real shell on it, with tests for input, resize, exit, shell fallback and killing child processes on Linux and macOS. On Windows starting `cmd.exe`, input, exit and killing child processes are tested, not resizing or the fallback.
 - [x] Move S3-style collaborator tests into path-independent fixtures covering hover and go-to-definition round-trips, cancellation, crash/restart, and process-tree cleanup on Windows. `apps/ide/acceptance_tests.blood` goes through parts of the acceptance script on a copy of `fixtures/mvp-workspace` with the real `blood`: help, definition and back, symbols, an error that comes and goes, a restarted server, `blood check` and `blood test`. A second test there covers Windows: a stopped command and a closed terminal end what they started, and a server that dies is noticed. That a question is cancelled when a newer one is asked is only tested without a server.
 - [x] Implement `ide_theme` with the [design](design.md) tokens and a token-contrast unit test; use the tokens in S1, the editor renderer and the terminal.
-- [ ] Replace S1 placeholder icons; add headless accessibility-tree assertions and golden frames for the core views.
+- [ ] Replace S1 placeholder icons (done); add headless accessibility-tree assertions (done) and golden frames for the core views (still missing).
 - [ ] Resolve the design/host questions listed at the end of [design.md](design.md) (font weights, OS appearance notifications, DPI relayout) and the threat-model Phase 1 items (workspace setting scope restriction, per-user app-data permissions, recovery snapshot checksums/truncation fuzz).
 - [ ] **[before Phase 4/5]** Execute the S4 Phase 4 checklist: pin Code-OSS tag matching the VS Code compatibility baseline, boot the host under Electron-as-Node, load a native-module extension, complete license/SBOM review, and record the host+runtime ADR; run the per-OS webview embedding spike.
 
