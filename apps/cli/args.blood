@@ -1,0 +1,106 @@
+namespace cli
+
+/// The same as in package.blood and in the app.
+const VERSION: str = "0.1.0"
+
+const HELP: str = "Bloody Code ${VERSION}
+
+Usage: bloody-code [options] [folder] [file...]
+
+Opens the folder and the files in a new window. Without any, the folder used last opens again.
+
+Options:
+  -g, --goto FILE:LINE[:COLUMN]  Open a file at a line, and at a column
+  -w, --wait                     Wait until the window is closed
+  -n, --new-window               Open a new window, which always happens
+  -v, --version                  Print the version
+  -h, --help                     Print this help
+  --                             What follows are names, also with a - at the start
+
+Git can use it for commit messages:
+  git config --global core.editor \"bloody-code --wait\""
+
+/// A place in a file, both counted from 1. Line 0 is no place.
+@derive(Copy, Eq, Show)
+struct Place { line: u64, column: u64 }
+
+struct Target {
+    path: str
+    at: Place
+    /// As it was typed. A name can end like a place does.
+    typed: str
+}
+
+/// A file or folder without a place.
+fn Target.plain(typed: str) -> Target { Target { path: typed.clone(), at: Place { line: 0, column: 0 }, typed: typed.clone() } }
+
+struct Wish {
+    targets: Vec<Target> = []
+    wait: bool = false
+}
+
+enum Order {
+    Help
+    Version
+    Open(Wish)
+    /// What is wrong with the command line.
+    Wrong(str)
+}
+
+/// Reads a number after the last colon. `.None` when there is none.
+fn split_number(text: str) -> Option<(str, u64)> {
+    let at: Option<u64> = .None
+    for i in 0u64..text.len() { if text.byte(i) == ':' { at = .Some(i) } }
+    let i = at?
+    if i + 1u64 == text.len() { return .None }
+    let n = std.text.parse_u64(text[i + 1u64..]) ?? return .None
+    .Some((text[..i].clone(), n))
+}
+
+/// Takes `file:12:5` apart. A drive like `C:` is no line, because no number follows it.
+fn place_of(text: str) -> Target {
+    let .Some((rest, last)) = split_number(text) else { return Target.plain(text) }
+    let .Some((path, line)) = split_number(rest) else { return Target { path: rest, at: Place { line: last, column: 1 }, typed: text.clone() } }
+    Target { path, at: Place { line, column: last }, typed: text.clone() }
+}
+
+fn read_args(args: Vec<str>) -> Order {
+    let wish = Wish {}
+    let names = false
+    let goto = false
+    for arg in args {
+        if goto {
+            wish.targets.push(place_of(arg))
+            goto = false
+        } else if names || !arg.starts_with("-") || arg == "-" {
+            wish.targets.push(Target.plain(arg))
+        } else {
+            match arg {
+                "--" => { names = true }
+                "-h" => { return .Help }
+                "--help" => { return .Help }
+                "-v" => { return .Version }
+                "--version" => { return .Version }
+                "-w" => { wish.wait = true }
+                "--wait" => { wish.wait = true }
+                "-n" => {}
+                "--new-window" => {}
+                "-g" => { goto = true }
+                "--goto" => { goto = true }
+                _ => { return .Wrong("there is no option ${arg}") }
+            }
+        }
+    }
+    if goto { return .Wrong("--goto needs a file, such as main.blood:12:5") }
+    .Open(wish)
+}
+
+/// What the app is started with. Paths are whole ones.
+fn app_args(wish: Wish) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in wish.targets {
+        if t.at.line > 0u64 { out.push("--goto"); out.push("${t.at.line}:${t.at.column}") }
+        out.push(t.path.clone())
+    }
+    out
+}

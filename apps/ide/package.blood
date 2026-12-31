@@ -5,7 +5,8 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     ffi: Ffi {
         // Without this Windows opens a console window next to the app.
-        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        // Puts Microsoft's C++ runtime into the program. VCRUNTIME140.dll is not on every Windows computer.
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"], libs: ["libvcruntime"] }
     }
     deps: [
         Dep { name: "fuzzy", source: .Blood },

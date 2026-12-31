@@ -24,7 +24,7 @@
 
 ## 2. Toolchain pin and local setup
 
-- Development machine: Windows 11 x64; Blood `0.0.26` installed at `C:\Users\Youssuf\AppData\Local\Programs\Blood` (`blood 0.0.26 (#2be6ca2d, store vintage #33f2e756)`).
+- Development machine: Windows 11 x64; Blood `0.0.26` installed at `C:\Users\me\AppData\Local\Programs\Blood` (`blood 0.0.26 (#2be6ca2d, store vintage #33f2e756)`).
 - `workspace.blood` pins `0.0.26`; `blood check`, `blood test`, and `blood run` auto-sync workspace dependencies before running.
 - Fresh Windows install command used by CI (and documented for contributors):
 

@@ -38,6 +38,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Log file, messages in the corner, pictures to compare with | [#42](https://github.com/youssuf-abdulaziz/bloody-code/pull/42) |
 | Window size and position, package to install | [#43](https://github.com/youssuf-abdulaziz/bloody-code/pull/43) |
 | Fields on the settings page for fonts, lists and paths | [#44](https://github.com/youssuf-abdulaziz/bloody-code/pull/44) |
+| Setup program, portable version, packages for Linux, command `bloody-code`, icon | [#48](https://github.com/youssuf-abdulaziz/bloody-code/pull/48) |
 | Names for screen readers | [#34](https://github.com/youssuf-abdulaziz/bloody-code/pull/34) |
 
 ## What is left
@@ -50,11 +51,14 @@ In the order in which it is planned. Every single gap is in [conformance.md](con
 
 Not planned yet, to be decided before the release: text dropped from other programs, hard links and access rules on saving, limits for the queues, less motion, and the 2 seconds for an error to show.
 
-The package is not signed and the program has no icon of its own yet. Three things need Youssef, not code: a license for the repository, agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
+The packages are not signed yet. The license is MIT. Two things need Youssef, not code: agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
 
 ## Decided on the way
 
-- Installing is a script in a zip file and not an MSI, because it needs no other tool and no administrator rights. It lists the app under "Open with" and never makes it the one that opens a file type.
+- Installing on Windows is a setup program around a script, and not an MSI, because it needs no administrator rights and the script can be tested by itself. The portable version is the same program with a folder `data` beside it, where it then keeps everything, as in VS Code.
+- On Linux there is a `.deb`, an archive with an installer for one user, and a portable archive. They are linked against the libraries of Ubuntu 22.04, because Blood's window needs Wayland 1.20 and a program linked on a newer system does not start on older ones.
+- The command `bloody-code` is a program of its own, `apps/cli`: the app has no console on Windows, and on Linux it would hold the terminal. This was planned for Phase 3; `--goto` and `--wait` are there, and the shim named `code` is not.
+- The setup program lists the app under "Open with" and never makes it the one that opens a file type.
 - A folder opens where the window was when it was last open. Changing to another folder in the same window does not move it. After a change of the scaling the window can come back too small or too large once. A window that was moved away with a screen that is gone opens where a new one would.
 - Folding goes by indentation, not by `blood lsp`, whose answers are about the last text without mistakes.
 - Several targets of a definition need no list, because `blood lsp` 0.0.26 always answers with one.

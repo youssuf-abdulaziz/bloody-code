@@ -1,0 +1,36 @@
+namespace cli
+
+fn read(args: Vec<str>) -> str {
+    match read_args(args) {
+        .Help => "help"
+        .Version => "version"
+        .Wrong(why) => "wrong: ${why}"
+        .Open(wish) => "${std.text.join(app_args(wish), " | ")}${if wish.wait { " (waits)" } else { "" }}"
+    }
+}
+
+test "files, folders and options are told apart" {
+    assert read([]) == ""
+    assert read(["src", "a b.txt"]) == "src | a b.txt"
+    assert read(["-w", "a.txt"]) == "a.txt (waits)"
+    assert read(["a.txt", "--wait", "-n", "--new-window"]) == "a.txt (waits)"
+    assert read(["-h"]) == "help"
+    assert read(["a.txt", "--version"]) == "version"
+    assert read(["--", "--wait"]) == "--wait"
+    assert read(["--waits"]) == "wrong: there is no option --waits"
+}
+
+test "a file opens at a line and a column" {
+    assert read(["-g", "a.blood:12"]) == "--goto | 12:1 | a.blood"
+    assert read(["--goto", "C:\\x\\a.blood:12:5", "b.txt"]) == "--goto | 12:5 | C:\\x\\a.blood | b.txt"
+    assert read(["-g", "C:\\x\\a.blood"]) == "C:\\x\\a.blood"
+    assert read(["-g", "a.blood:"]) == "a.blood:"
+    assert read(["-g"]) == "wrong: --goto needs a file, such as main.blood:12:5"
+    // Without --goto it is a name.
+    assert read(["a.blood:12"]) == "a.blood:12"
+}
+
+test "the app is one folder above the command" {
+    if std.os.target() is .Windows { assert app_path("C:\\B C\\bin\\bloody-code.exe") == "C:\\B C\\bloody-code.exe" }
+    else { assert app_path("/opt/bloody-code/bin/bloody-code") == "/opt/bloody-code/bloody-code" }
+}

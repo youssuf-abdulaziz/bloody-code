@@ -7,8 +7,8 @@
 
 | Item | Version / pin | License | Evidence and notes |
 |---|---|---|---|
-| Blood toolchain | `0.0.26` (`#2be6ca2d`, store vintage `#33f2e756`); archive SHA-256 `99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb` | MIT, Copyright (c) 2026 Anomaly | `C:\Users\Youssuf\AppData\Local\Programs\Blood\LICENSE`, `.blood-install-manifest.json`. Pin is enforced by `workspace.blood`. |
-| Blood first-party packages in this repo | `ide_text 0.0.1`, `ide_editor 0.0.1` | Project license not yet chosen | First-party Blood source in `pkg/`. Choose and add a repo `LICENSE` before public distribution. |
+| Blood toolchain | `0.0.26` (`#2be6ca2d`, store vintage `#33f2e756`); archive SHA-256 `99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb` | MIT, Copyright (c) 2026 Anomaly | `C:\Users\me\AppData\Local\Programs\Blood\LICENSE`, `.blood-install-manifest.json`. Pin is enforced by `workspace.blood`. |
+| Blood first-party packages in this repo | `ide_text 0.0.1`, `ide_editor 0.0.1` | MIT, chosen on 2026-12-31 | First-party Blood source in `pkg/`. See the `LICENSE` of the repository. |
 | Disposable spikes | `s1_shell`, `s2_editor`, `s3_collab`, `s4_ext_host` (`0.0.1`) | Same as project | Not product code; do not ship as first-party libraries. |
 
 The installed toolchain ships `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt`. Notices summarized at Phase 0: Unicode License V3; Apache-2.0 (notcurses, Project Wycheproof, Dragonbox with LLVM exception or Boost-1.0, 1BRC, Zoekt); BSD (Zstandard, jsdiff 3-clause); MIT (libdeflate, Ghostty, musl, Brotli, image-rs dual MIT/Apache-2.0, tree-sitter-javascript, OpenCode, OpenTUI, wayland-protocols); `LicenseRef-FDLIBM` (FDLIBM); HPND-sell-variant (wlr-protocols). The installed notices file is the authoritative list for the toolchain; re-check it at every toolchain bump.
@@ -74,6 +74,8 @@ Upstream license URLs checked on 2026-12-30:
 The artifacts are unsigned Phase 0 spikes built from `spikes/s1_shell`; they are not distributable products.
 
 ## 5. Open items before any public release
+
+Since the first release, what is shipped and its licenses are in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md). Items 1, 2 and 6 are done.
 
 1. Choose a license for this repository and add its `LICENSE` plus third-party notices file.
 2. Add `ui.terminal` (and its transitive packages) to the lock and inventory when Phase 1 imports it.

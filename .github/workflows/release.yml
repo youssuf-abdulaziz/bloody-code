@@ -1,0 +1,136 @@
+name: Release
+
+# A tag such as v0.1.0 builds the packages for both systems and puts them into a draft release. A person looks at
+# the draft and publishes it, see docs/releasing.md. Started by hand, it only builds.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood 0.0.26, LLVM and NSIS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'install-blood.ps1'
+          $root = Join-Path $env:RUNNER_TEMP 'blood'
+          Invoke-WebRequest -Uri 'https://blood-lang.org/install.ps1' -OutFile $installer
+          pwsh -NoProfile -File $installer -Version '0.0.26' -InstallRoot $root -NoPathUpdate -SkipDoctor
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $root 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          if (-not (Get-Command clang.exe, lld-link.exe -ErrorAction SilentlyContinue)) {
+            choco install llvm --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            'C:\Program Files\LLVM\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+            choco install nsis --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Check and package
+        shell: pwsh
+        run: |
+          blood check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tools\windows\package.ps1
+
+      - name: Install it, ask for the version, and remove it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-Item dist\*-setup.exe).FullName
+          $done = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($done.ExitCode -ne 0) { throw "The setup program ended with $($done.ExitCode)." }
+          $to = Join-Path $env:LOCALAPPDATA 'Programs\Bloody Code'
+          $says = & "$to\bin\bloody-code.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'The command does not work.' }
+          if ($says -ne (Get-Content "$to\version.txt")) { throw "The command says $says, which is not the version of the app." }
+          if (-not [Environment]::GetEnvironmentVariable('Path', 'User').Contains("$to\bin")) { throw 'The command is not in PATH.' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$to\uninstall.ps1"
+          if ($LASTEXITCODE -ne 0 -or (Test-Path $to)) { throw 'It was not removed.' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/*.zip
+            dist/*.exe
+            dist/*.sha256
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood 0.0.26 and the tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-19 lld-19 librsvg2-bin
+          curl -fsSL https://blood-lang.org/install.sh -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.26 --root "$HOME/.blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          # Ubuntu 24.04 does not let everyone make namespaces, which package.sh needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Check and package
+        run: |
+          set -euo pipefail
+          blood check
+          tools/linux/package.sh
+
+      - name: Install it, ask for the version, and remove it
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq ./dist/*.deb
+          [ "$(bloody-code --version)" = "$(cat /usr/lib/bloody-code/version.txt)" ]
+          sudo apt-get remove -y -qq bloody-code
+          tar xzf dist/bloody-code-*-linux-x64.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP"/bloody-code-*-linux-x64/install.sh
+          [ "$(~/.local/bin/bloody-code --version)" = "$(cat ~/.local/lib/bloody-code/version.txt)" ]
+          ~/.local/lib/bloody-code/uninstall.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.sha256
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          [ "$(sed -n 's/^const APP_VERSION: str = "\(.*\)"$/\1/p' apps/ide/diary.blood)" = "$version" ]
+          # What the changelog says about this version.
+          awk -v v="$version" '/^## /{on = index($0, "## " v " ") == 1; next} on' CHANGELOG.md > notes.md
+          { echo; echo "How to install, update and remove it: [docs/install.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/install.md)"; } >> notes.md
+          gh release create "$GITHUB_REF_NAME" files/* --draft --verify-tag --title "Bloody Code $version" --notes-file notes.md

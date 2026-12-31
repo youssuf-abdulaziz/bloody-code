@@ -1,0 +1,28 @@
+namespace ide
+
+fn landed(place: str) -> (u64, u64) { let l = landing(place, "/x") ?? return (99u64, 99u64); (l.line, l.column) }
+
+test "a place on the command line is counted from 1" {
+    assert landed("12:5") == (11u64, 4u64)
+    assert landed("1:1") == (0u64, 0u64)
+    assert landed("0:0") == (0u64, 0u64)
+    assert landed("12") == (99u64, 99u64)
+    assert landed("a:b") == (99u64, 99u64)
+}
+
+test "a file opened at a place shows it, and the start of the line" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let lines: Vec<str> = []
+        for i in 0u64..300u64 { lines.push("    line ${i}") }
+        std.sys.Fs.write("/long", std.bytes.of_str(std.text.join(lines, "\n")))?
+        for line in [5u64, 200u64, 299u64] {
+            let s = App.new([])
+            s.open_all(["/long"])
+            s.go_to_column("/long", line, 4u64, true)
+            let _ = s.resize(800.0, 600.0)
+            let vp = s.docs[0].vp
+            assert s.docs[0].caret == pos(line, 4u64) && vp.scroll_x == 0.0
+            assert line >= vp.first_line && line < vp.first_line + vp.rows
+        }
+    }
+}
