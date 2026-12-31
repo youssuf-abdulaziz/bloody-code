@@ -38,6 +38,8 @@ pub enum Event {
     Problems { uri: str, version: Option<u64>, problems: Vec<Problem> }
     /// It asks something. `id` is written as it came.
     Asks { id: str, method: str }
+    /// A line it wrote beside its messages, which is where servers say what went wrong.
+    Complains { text: str }
     /// Not for us.
     Other
     /// The server is gone.

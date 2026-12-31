@@ -80,12 +80,14 @@ test "a server runs beside us, and its end is told" {
     provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host } {
         let asks: std.sync.Channel<Ask> = std.sync.Channel.new(0u64)
         let answers: std.sync.Channel<Answer> = std.sync.Channel.new(0u64)
-        let script = "read a; read b; printf 'Content-Length: 22\\r\\n\\r\\n{\"id\":5,\"result\":null}'; head -c 0"
+        let script = "read a; read b; printf 'caf\\303' >&2; sleep 0.1; printf '\\251\\nno\\nmore' >&2; printf 'Content-Length: 22\\r\\n\\r\\n{\"id\":5,\"result\":null}'; head -c 0"
         scope {
             let t = fork { serve(asks, answers) }
             let _ = asks.send(.Start { run: 1, program: "/bin/sh", args: ["-c", script], folder: "/" })
             let _ = asks.send(.Say { run: 1, body: "{}" })
+            for line in ["café", "no"] { assert heard(answers).event is .Complains { text } && text == line }
             assert heard(answers).event is .Nothing { id: 5u64 }
+            assert heard(answers).event is .Complains { text } && text == "more"
             assert heard(answers).event is .Stopped { .. }
             let _ = asks.send(.Start { run: 2, program: "/no/such/program", args: [], folder: "/" })
             let last = heard(answers)
