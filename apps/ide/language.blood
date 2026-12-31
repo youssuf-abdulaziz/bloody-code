@@ -120,6 +120,7 @@ struct Language {
     /// Questions that wait for an answer.
     help: Option<Asked> = .None
     jump: Option<Asked> = .None
+    symbols: Option<SymbolsAsked> = .None
 }
 
 /// Whether two paths name the same file, whatever separators and capitals they use.
@@ -225,6 +226,7 @@ fn App.follow_document(mut s: App, i: u64) {
     let .Some(edits) = s.docs[i].buffer.take_touched() else { return }
     if s.docs[i].path.len() == 0u64 { return }
     let lines = s.docs[i].buffer.line_count()
+    s.docs[i].symbols.follow(edits, lines)
     // A command that runs now looks at the text from before, and says so later.
     for k in 0u64..s.logs.len() { if s.logs[k].running { s.logs[k].edits.push(Edited { path: s.docs[i].path.clone(), edits, lines }) } }
     for k in 0u64..s.logs.len() { for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, s.docs[i].path) { follow_edits(mut s.logs[k].found[f].marks, edits, lines) } } }
@@ -300,6 +302,7 @@ fn App.restart_language(mut s: App) {
     s.language.told.clear()
     s.language.help = .None
     s.language.jump = .None
+    s.language.symbols = .None
     s.drop_marks(.None)
     s.language.out.push(.Stop)
     s.language.warned = false
@@ -578,8 +581,9 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             if s.language.help is .Some(q) && q.id == id { s.language.help = .None; if fits { s.show_help(q.at, text) } }
         }
         .Places { id, places } => {
-            // An empty list can also be the answer about folding.
+            // An empty list can also be the answer about folding, or about a file without symbols.
             s.end_check(id)
+            if s.asked_symbols(id) { s.take_symbols([]) }
             // Whoever has gone on to something else stays there.
             let stayed = s.focus == .Editor && s.pick is .None && s.question is .None && s.language.jump is .Some(q) && q.caret == s.docs[s.active].caret
             let fits = stayed && s.answers(s.language.jump, id)
@@ -591,8 +595,10 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
                 }
             }
         }
+        .Symbols { id, symbols } => { if s.asked_symbols(id) { s.take_symbols(move symbols) } }
         .Nothing { id } => {
             s.end_check(id)
+            if s.asked_symbols(id) { s.take_symbols([]) }
             if s.language.help is .Some(q) && q.id == id { s.language.help = .None }
             if s.language.jump is .Some(q) && q.id == id { s.language.jump = .None; s.status = "No definition found" }
         }
@@ -620,6 +626,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             s.language.told.clear()
             s.language.help = .None
             s.language.jump = .None
+            s.language.symbols = .None
             s.drop_marks(.None)
             if steady { s.restart_language() } else { s.status = "The Blood language server stopped: ${reason}. Run \"Blood: Restart Language Server\" to try again." }
         }
@@ -637,7 +644,7 @@ fn App.show_help(mut s: App, at: ide_text.Position, text: str) {
 fn App.tend_language(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
     let status = s.status.clone()
     s.choose_language()
-    if s.language.phase == .Ready { s.tell_files() }
+    if s.language.phase == .Ready { s.tell_files(); s.want_symbols() }
     s.want_help() || status != s.status
 }
 
@@ -653,7 +660,7 @@ fn App.swap_language(mut s: App, asks: std.sync.Channel<ide_lsp.Ask>, answers: s
 /// Whether the user waits for the server.
 fn App.waits_for_language(s: App) -> bool {
     for asked in [s.language.help, s.language.jump] { if asked is .Some(q) && now() - q.since < EAGER_NS { return true } }
-    false
+    if s.language.symbols is .Some(q) { now() - q.since < EAGER_NS } else { false }
 }
 
 /// Opens a file at a place the server named.

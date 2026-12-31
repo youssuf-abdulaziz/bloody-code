@@ -1,0 +1,148 @@
+namespace ide
+
+fn declared(name: str, detail: str, kind: u64, line: u64, last: u64, col: u64) -> ide_lsp.Symbol {
+    ide_lsp.Symbol { name: name.clone(), detail: detail.clone(), kind, depth: 0, start: ide_lsp.Spot { line, character: 0 }, end: ide_lsp.Spot { line: last, character: 1 }, at: ide_lsp.Spot { line, character: col } }
+}
+
+fn one_and_two() -> Vec<ide_lsp.Symbol> { [declared("two", "pub fn m.two(a: str) -> bool", 12, 2, 5, 3), declared("one", "fn m.one()", 12, 0, 0, 3)] }
+
+/// The answer to the question about symbols, once the server has looked at the file.
+fn Bench.declares(mut b: Bench, move symbols: Vec<ide_lsp.Symbol>) {
+    if b.s.language.fence != 0u64 { b.hear(.Nothing { id: b.fence() }) }
+    b.s.want_symbols()
+    let id = if b.s.language.symbols is .Some(q) { q.id } else { 0u64 }
+    assert id > 0u64
+    b.hear(if symbols.len() == 0u64 { .Places { id, places: [] } } else { .Symbols { id, symbols } })
+    b.frame()
+}
+
+fn Bench.known(b: Bench) -> str {
+    let out = ""
+    for m in b.s.docs[b.s.active].symbols.list { out.push("${m.word} ${m.name}${m.tail} ${m.top}-${m.end}; ") }
+    out
+}
+
+fn Bench.outlined(b: Bench) -> str {
+    let out = ""
+    for r in 0u64..b.s.outline.rows.len() {
+        if r == b.s.outline.at { out.push("*") }
+        out.push("${b.s.docs[b.s.active].symbols.list[b.s.outline.rows[r]].name} ")
+    }
+    out
+}
+
+fn outline_part(key: str) -> ui.Id { ui.key("window").child("root").child("middle").child("sidebar").child(OUTLINE_KEY).child(key) }
+
+const CTRL_SHIFT: ui.Mods = ui.Mods { cmd: true, shift: true }
+
+test "symbols are asked for after each look at the file, and only then" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        let _ = b.sent()
+        b.s.want_symbols()
+        assert b.sent() == "" && b.s.symbols_message().contains("reading")
+        b.declares(one_and_two())
+        assert b.sent().contains("documentSymbol")
+        assert b.known() == "fn one() 0-0; fn two(a: str) -> bool 2-5; "
+        b.s.want_symbols()
+        assert b.sent() == "" && b.s.language.symbols is .None
+        // An answer about a text that has changed since is dropped.
+        b.s.language.ended_at += 1u64
+        b.s.want_symbols()
+        let id = b.s.language.last_id
+        b.key(.Enter, ui.Mods {})
+        b.hear(.Places { id, places: [] })
+        assert b.known() == "fn one() 1-1; fn two(a: str) -> bool 3-6; "
+    }
+}
+
+test "a mistake does not take a symbol away, but deleting it does" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.declares(one_and_two())
+        b.hear(.Problems { uri: "file:///w/app/m.blood", version: .None, problems: [problem(4, 4, 7, "wrong")] })
+        b.s.language.ended_at += 1u64
+        b.declares([declared("one", "fn m.one()", 12, 0, 0, 3)])
+        assert b.known() == "fn one() 0-0; fn two(a: str) -> bool 2-5; "
+        b.hear(.Problems { uri: "file:///w/app/m.blood", version: .None, problems: [] })
+        b.s.language.ended_at += 1u64
+        b.declares([])
+        assert b.known() == "" && b.s.symbols_message() == "No symbols in this file"
+    }
+}
+
+test "Ctrl+Shift+O searches the symbols and goes to one" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.click(5.0, 3.0, false)
+        b.key(.Char { ch: 'o' }, CTRL_SHIFT)
+        b.refocus()
+        assert b.shown() == "" && b.s.pick is .Some(p) && b.s.pick_message(p).contains("reading")
+        // The answer comes while the box is open.
+        b.declares(one_and_two())
+        assert b.shown() == "one (fn()); two (fn(a: str) -> bool); "
+        b.tap(.Escape)
+        b.key(.Char { ch: 'o' }, CTRL_SHIFT)
+        b.refocus()
+        // It starts where the caret is.
+        assert b.s.pick is .Some(p) && p.at == 1u64
+        b.write_name("on")
+        assert b.shown() == "one (fn()); "
+        b.tap(.Enter)
+        assert b.s.pick is .None && b.caret() == (0u64, 3u64) && b.s.focus == .Editor
+        b.key(.Left, ui.Mods { opt: true })
+        b.act()
+        assert b.caret() == (3u64, 5u64)
+        b.key(.Char { ch: 'o' }, CTRL_SHIFT)
+        b.refocus()
+        b.write_name("zz")
+        assert b.s.pick is .Some(p) && b.s.pick_message(p) == "No matching symbols"
+    }
+}
+
+test "the outline follows the caret, filters, and goes to a symbol" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.declares(one_and_two())
+        b.s.set_sidebar(true)
+        let before = b.s.tree_rows()
+        b.frame()
+        b.click_id(outline_part("head"))
+        assert b.s.outline.open && b.s.focus == .Editor && b.s.tree_rows() < before
+        assert b.outlined() == "*one two "
+        b.click(5.0, 3.0, false)
+        assert b.outlined() == "one *two "
+        b.s.run = .Some(Command.ShowOutline.message())
+        if std.mem.take(mut b.s.run) is .Some(msg) { editor_input(mut b.s, msg) }
+        b.act()
+        assert b.s.focus == .Outline
+        b.tap(.Up)
+        assert b.outlined() == "*one two "
+        b.write_name("tw")
+        assert b.outlined() == "*two "
+        b.tap(.Escape)
+        assert b.outlined() == "*one two " && b.s.focus == .Outline
+        b.tap(.Down)
+        b.tap(.Enter)
+        assert b.s.focus == .Editor && b.caret() == (2u64, 3u64)
+        b.click_id(outline_part("rows").index(0u64))
+        assert b.s.focus == .Editor && b.caret() == (0u64, 3u64)
+        b.click_id(outline_part("head"))
+        assert !b.s.outline.open && b.s.tree_rows() == before
+        // Another file has its own, and one that is not Blood has none.
+        b.s.set_outline(true)
+        b.s.add_document(Document.new("/w/a.txt", "x"))
+        b.s.settle()
+        assert b.outlined() == "" && b.s.symbols_message().contains("Blood files")
+        b.s.select_tab(0u64)
+        b.s.settle()
+        assert b.outlined() == "*one two "
+    }
+}
+
+test "what follows a name is told apart from the namespace before it" {
+    assert symbol_tail(declared("m", "fn m.m(a: str)", 12, 0, 0, 0)) == "(a: str)"
+    assert symbol_tail(declared("MAX", "const s.MAX: u64", 14, 0, 0, 0)) == ": u64"
+    assert symbol_tail(declared("x", "", 12, 0, 0, 0)) == "" && symbol_word(declared("x", "", 23, 0, 0, 0)) == "struct"
+    assert symbol_word(declared("é a", "test s.é a", 12, 0, 0, 0)) == "test" && symbol_word(declared("S", "pub struct s.S", 23, 0, 0, 0)) == "struct"
+}

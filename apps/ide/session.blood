@@ -30,6 +30,7 @@ struct Space {
     shown: str
     sidebar: bool
     terminal: bool
+    outline: bool = false
 }
 
 /// The whole file. The window that was used last comes first.
@@ -88,7 +89,7 @@ fn App.space(s: App) -> Space {
         for o in files { if o.path == f.path { open = true } }
         if !open { files.push(f.clone()) }
     }
-    Space { folder: s.tree.root.clone(), files, shown: s.docs[s.active].path.clone(), sidebar: s.sidebar_open, terminal: s.panel == .Terminal }
+    Space { folder: s.tree.root.clone(), files, shown: s.docs[s.active].path.clone(), sidebar: s.sidebar_open, terminal: s.panel == .Terminal, outline: s.outline.open }
 }
 
 /// Has what is open now written down when it changed. With `at_once` in any case, because another window
@@ -132,6 +133,7 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
     for i in 0u64..s.docs.len() { if s.docs[i].id > first && i != s.active { s.docs[i].unseen = true } }
     // This one is drawn first, which can go wrong too.
     if space.shown.len() > 0u64 { std.sys.Fs.write(s.opening_mark(), std.bytes.of_str(s.docs[s.active].path)) ?? () }
+    s.outline.open = space.outline
     s.set_sidebar(space.sidebar)
     if s.panel == .Closed || s.panel == .Terminal { s.panel = if space.terminal { .Terminal } else { .Closed } }
     s.focus = if s.welcome() && s.tree.root.len() > 0u64 && s.sidebar_open { .Tree } else { .Editor }

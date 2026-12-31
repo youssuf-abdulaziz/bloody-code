@@ -211,7 +211,7 @@ fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Ter
                 let .Some(text) = move got else { continue }
                 match pane {
                     .Editor => s.paste_text(if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text })
-                    .Tree | .Find | .Problems | .Output => {}
+                    .Tree | .Outline | .Find | .Problems | .Output => {}
                     .Terminal => {
                         if text.len() > 0u64 { feed(mut s, mut term, s.panel == .Program, ui.terminal.PaneInput.Paste(text), mut out) }
                     }
@@ -237,7 +237,7 @@ fn App.see_cursor(mut s: App, t: ide_terminal.Session) { if t.pane.snap.cursor i
 
 /// Where the caret is in the window, for the input method's own windows.
 fn ime_cursor(mut s: App, term: Terminals) -> ui.ImeCursor {
-    if s.pick is .Some(_) || s.focus == .Tree || s.focus == .Find || s.focus == .Problems || s.focus == .Output { return ui.ImeCursor.inactive() }
+    if s.pick is .Some(_) || s.focus == .Tree || s.focus == .Outline || s.focus == .Find || s.focus == .Problems || s.focus == .Output { return ui.ImeCursor.inactive() }
     let left = s.sidebar_width()
     if s.focus == .Editor {
         let d = s.docs[s.active]
@@ -263,7 +263,7 @@ fn place_ime(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, term: Terminals
     let cancel = s.ime_cancel
     s.ime_cancel = false
     // Text fields tell the input method themselves.
-    let naming = s.pick is .Some(_) || s.focus == .Find || (s.focus == .Tree && s.tree.edit is .Some(_))
+    let naming = s.pick is .Some(_) || s.focus == .Find || s.focus == .Outline || (s.focus == .Tree && s.tree.edit is .Some(_))
     let _ = r.with_window(ui.app.MAIN) { mut sh =>
         if cancel { let _ = sh.set_ime_cursor(ui.ImeCursor.inactive()) }
         if !naming { let _ = sh.set_ime_cursor(at) }

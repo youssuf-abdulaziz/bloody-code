@@ -1,0 +1,359 @@
+namespace ide
+
+// What the shown file declares, from the language server: the list below the file tree, and what
+// `Ctrl+Shift+O` searches.
+
+const OUTLINE_KEY: str = "outline"
+const OUTLINE_HEAD_H: f32 = 26.0
+const OUTLINE_FIELD_H: f32 = 30.0
+const OUTLINE_ROW_H: f32 = 20.0
+/// The part of the side bar below its buttons that an open outline takes.
+const OUTLINE_SHARE: f32 = 0.45
+
+struct Symbol {
+    name: str
+    /// What it is, such as `fn` or `struct`.
+    word: str
+    /// What follows its name, such as `(a: str) -> bool`.
+    tail: str
+    depth: u64
+    /// The first and the last line, and where its name is.
+    top: u64
+    end: u64
+    at: ide_text.Position
+}
+
+/// The symbols of one document.
+struct Symbols {
+    list: Vec<Symbol> = []
+    /// The question that `list` answers, or 0 before the first answer.
+    id: u64 = 0
+    /// The text and the check of the server that it belongs to.
+    revision: u64 = 0
+    check: u64 = 0
+}
+
+@derive(Copy)
+struct SymbolsAsked {
+    id: u64
+    doc: u64
+    revision: u64
+    check: u64
+    since: u64
+}
+
+enum OutlineAct {
+    /// Opens or closes it.
+    Toggle
+    /// Opens it and moves the keyboard to it.
+    Show
+    Typed { change: ui.FieldChange }
+    Up
+    Down
+    PageUp
+    PageDown
+    Enter
+    Take { index: u64 }
+    Wheel { dy: f32, precise: bool }
+    /// `Escape`: clears what is typed, and then goes back to the text.
+    Leave
+}
+
+/// What the rows were made for.
+@derive(Eq)
+struct OutlineKey {
+    doc: u64 = 0
+    /// The answer that the symbols are from.
+    id: u64 = 0
+    text: str = ""
+}
+
+struct Outline {
+    open: bool = false
+    field: ui.TextField = ui.TextField {}
+    /// Places in `Symbols.list` that fit what is typed.
+    rows: Vec<u64> = []
+    at: u64 = 0
+    first: u64 = 0
+    made_for: OutlineKey = OutlineKey {}
+    /// The symbol the caret was in.
+    here: u64 = 0
+}
+
+fn outline_field_id() -> ui.Id { ui.key("window").child("root").child("middle").child("sidebar").child(OUTLINE_KEY).child("field") }
+
+/// Where a line is after an edit. `lines` is how many the text has now.
+fn moved_line(line: u64, edits: ide_text.TouchedLines, lines: u64) -> u64 {
+    if line < edits.first { return line }
+    if line + edits.rest >= edits.count { return line + lines - edits.count }
+    std.num.min<u64>(line, lines - 1u64)
+}
+
+/// Keeps symbols at their lines until the server has read the new text.
+fn Symbols.follow(mut l: Symbols, edits: ide_text.TouchedLines, lines: u64) {
+    for i in 0u64..l.list.len() {
+        l.list[i].top = moved_line(l.list[i].top, edits, lines)
+        l.list[i].end = moved_line(l.list[i].end, edits, lines)
+        l.list[i].at.line = moved_line(l.list[i].at.line, edits, lines)
+    }
+}
+
+const WORDS: Vec<str> = ["fn", "test", "const", "struct", "enum", "trait", "service", "op", "type", "refined"]
+
+/// The word for what a symbol is. Blood's own is in front of the detail, and other servers only send a number.
+fn symbol_word(m: ide_lsp.Symbol) -> str {
+    for word in m.detail.split(" ") {
+        if word == "pub" || word == "priv" { continue }
+        if WORDS.contains(word) { return word.clone() }
+        break
+    }
+    match m.kind { 6 | 9 | 12 => "fn", 5 => "class", 7 | 8 => "field", 10 => "enum", 22 => "case", 11 => "trait", 13 => "let", 14 => "const", 23 => "struct", 26 => "type", 1 | 2 | 3 | 4 => "module", _ => "" }
+}
+
+/// What follows the name in the detail.
+fn symbol_tail(m: ide_lsp.Symbol) -> str {
+    let n = m.name.len()
+    if n == 0u64 { return "" }
+    let at = 0u64
+    while at + n <= m.detail.len() {
+        if m.detail[at..].starts_with(m.name) {
+            // The namespace in front can have the same name.
+            let rest = m.detail[at + n..].clone()
+            if !rest.starts_with(".") { return first_line(rest) }
+        }
+        at += 1u64
+        while at < m.detail.len() && is_inside_char(m.detail.byte(at)) { at += 1u64 }
+    }
+    ""
+}
+
+/// Asks what the shown file declares, once the server has looked at the text as it is.
+fn App.want_symbols(mut s: App) {
+    let i = s.active
+    if !s.docs[i].is_blood() { if s.docs[i].symbols.id != 0u64 { s.docs[i].symbols = Symbols {} }; return }
+    if s.language.symbols is .Some(_) || s.language.sent_at != 0u64 || !s.language.checked { return }
+    let .Some(k) = s.language.told_at(s.docs[i].id) else { return }
+    let revision = s.docs[i].buffer.revision()
+    let check = s.language.ended_at
+    let last = s.docs[i].symbols
+    if s.language.told[k].revision != revision || (last.id != 0u64 && last.revision == revision && last.check == check) { return }
+    s.language.last_id += 1u64
+    let id = s.language.last_id
+    s.language.say(ide_lsp.symbols(id, s.language.told[k].uri))
+    s.language.symbols = .Some(SymbolsAsked { id, doc: s.docs[i].id, revision, check, since: now() })
+}
+
+fn App.asked_symbols(s: App, id: u64) -> bool { if s.language.symbols is .Some(q) { q.id == id } else { false } }
+
+/// Whether the server knows less about a file than is in it: it leaves out what has a mistake.
+fn App.is_half_read(s: App, path: str) -> bool {
+    if s.language.trouble.len() > 0u64 { return true }
+    let .Some(k) = s.language.marks_of(path) else { return false }
+    for m in s.language.files[k].marks { if m.severity == .Error { return true } }
+    false
+}
+
+/// Takes the answer to the question that waits.
+fn App.take_symbols(mut s: App, move found: Vec<ide_lsp.Symbol>) {
+    let .Some(q) = std.mem.take(mut s.language.symbols) else { return }
+    let .Some(i) = s.index_of(q.doc) else { return }
+    // The places are wrong by now, and the next version is asked about anyway.
+    if s.docs[i].buffer.revision() != q.revision { return }
+    let list: Vec<Symbol> = []
+    for m in found {
+        let at = s.language.place_in(s.docs[i], m.at)
+        list.push(Symbol { name: first_line(m.name), word: symbol_word(m), tail: symbol_tail(m), depth: m.depth, top: s.language.place_in(s.docs[i], m.start).line, end: s.language.place_in(s.docs[i], m.end).line, at })
+    }
+    // What the user is typing in does not disappear because it has a mistake for the moment.
+    if s.is_half_read(s.docs[i].path) {
+        let kept: Vec<Symbol> = []
+        for old in s.docs[i].symbols.list {
+            let known = for m in list { if m.name == old.name && m.word == old.word { break true } } else { false }
+            if !known && s.docs[i].buffer.line(old.at.line).contains(old.name) { kept.push(old.clone()) }
+        }
+        for m in move kept { list.push(move m) }
+    }
+    list.sort_by(|a, b| if before(a.at, b.at) { .Less } else if before(b.at, a.at) { .Greater } else { .Equal })
+    s.docs[i].symbols = Symbols { list, id: q.id, revision: q.revision, check: q.check }
+    if i == s.active && s.pick is .Some(p) && p.field.value.starts_with("@") { s.refresh_pick() }
+}
+
+/// The symbol that the caret is in, or else the one before it.
+fn App.symbol_here(s: App) -> u64 {
+    let d = s.docs[s.active]
+    let found = 0u64
+    for i in 0u64..d.symbols.list.len() { if d.symbols.list[i].top <= d.caret.line { found = i } }
+    found
+}
+
+fn App.outline_height(s: App) -> f32 {
+    if !s.outline.open { return OUTLINE_HEAD_H }
+    OUTLINE_HEAD_H + std.f32.max((s.height - TREE_TOP - STATUS_H) * OUTLINE_SHARE, OUTLINE_FIELD_H)
+}
+
+/// Rows of the outline that fit.
+fn App.outline_rows(s: App) -> u64 { std.num.max<u64>(((s.outline_height() - OUTLINE_HEAD_H - OUTLINE_FIELD_H) / OUTLINE_ROW_H).to_u64(), 1u64) }
+
+/// Moves the choice, and scrolls to it.
+fn App.choose_symbol(mut s: App, to: i64) {
+    let n = s.outline.rows.len()
+    let rows = s.outline_rows()
+    s.outline.at = if to < 0i64 || n == 0u64 { 0u64 } else { std.num.min<u64>(to.to_u64(), n - 1u64) }
+    if s.outline.at < s.outline.first { s.outline.first = s.outline.at }
+    if s.outline.at >= s.outline.first + rows { s.outline.first = s.outline.at + 1u64 - rows }
+    s.outline.first = std.num.min<u64>(s.outline.first, if n > rows { n - rows } else { 0u64 })
+}
+
+/// Makes the rows again when the file, its symbols or the typed text changed, and follows the caret.
+fn App.fill_outline(mut s: App) {
+    if !s.outline.open { return }
+    let d = s.docs[s.active]
+    let id = d.symbols.id
+    let doc = d.id
+    let text = s.outline.field.value.clone()
+    let words = pick_words(text.lower())
+    let here = s.symbol_here()
+    let old = s.outline.made_for
+    let same_text = old.doc == doc && old.text == text
+    let same = same_text && old.id == id
+    if !same {
+        let rows: Vec<u64> = []
+        for i in 0u64..s.docs[s.active].symbols.list.len() {
+            let name = s.docs[s.active].symbols.list[i].name.lower()
+            let fits = true
+            for w in words { if !name.contains(w) { fits = false } }
+            if fits { rows.push(i) }
+        }
+        s.outline.rows = move rows
+        s.outline.made_for = OutlineKey { doc, id, text }
+        // A new answer about the same file leaves the list where it was.
+        if same_text { s.choose_symbol(s.outline.at.to_i64()) } else { s.outline.first = 0u64; s.choose_symbol(0i64) }
+    }
+    // While something is searched the choice belongs to the keyboard.
+    if words.len() == 0u64 && s.focus != .Outline && (!same || here != s.outline.here) { s.choose_symbol(here.to_i64()) }
+    s.outline.here = here
+}
+
+/// Goes to a symbol of the shown file.
+fn App.go_to_symbol(mut s: App, at: ide_text.Position) {
+    s.finish_composing()
+    s.find.jump = .None
+    let i = s.active
+    let to = s.docs[i].clamped(at)
+    s.show_line(to.line, 0u64)
+    s.docs[i].move_to(to, false)
+    s.trail.jumped = true
+    s.reveal_caret()
+    s.focus = .Editor
+    s.refocus = true
+}
+
+fn App.set_outline(mut s: App, open: bool) {
+    s.outline.open = open
+    if !open && s.focus == .Outline { s.focus = .Editor }
+    s.outline.made_for = OutlineKey {}
+    s.tree.clamp(s.tree_rows())
+    s.refocus = true
+}
+
+fn App.outline_act(mut s: App, act: OutlineAct) {
+    let at = s.outline.at.to_i64()
+    let page = s.outline_rows().to_i64()
+    match act {
+        .Toggle => { s.end_edit(false); s.set_outline(!s.outline.open) }
+        .Show => {
+            s.finish_composing()
+            s.set_sidebar(true)
+            if !s.outline.open { s.set_outline(true) }
+            // It starts at the symbol that the caret is in.
+            s.fill_outline()
+            s.focus = .Outline
+            s.refocus = true
+        }
+        .Typed { change } => { let _ = s.outline.field.apply_change(change) }
+        .Up => s.choose_symbol(at - 1i64)
+        .Down => s.choose_symbol(at + 1i64)
+        .PageUp => s.choose_symbol(at - page)
+        .PageDown => s.choose_symbol(at + page)
+        .Enter => s.use_symbol(s.outline.at)
+        .Take { index } => { s.choose_symbol(index.to_i64()); s.use_symbol(index) }
+        .Wheel { dy, precise } => {
+            let want = s.outline.first.to_i64() + s.wheel_lines(dy, precise, OUTLINE_ROW_H, s.outline_rows())
+            let n = s.outline.rows.len()
+            let most = if n > s.outline_rows() { n - s.outline_rows() } else { 0u64 }
+            s.outline.first = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), most) }
+        }
+        .Leave => { if s.outline.field.value.len() > 0u64 { s.outline.field.set("") } else { s.focus = .Editor; s.refocus = true } }
+    }
+}
+
+fn App.use_symbol(mut s: App, row: u64) {
+    if row >= s.outline.rows.len() { return }
+    let list = s.docs[s.active].symbols.list
+    let i = s.outline.rows[row]
+    if i < list.len() { let at = list[i].at; s.go_to_symbol(at) }
+}
+
+/// What to say in place of a list of symbols.
+fn App.symbols_message(s: App) -> str {
+    let d = s.docs[s.active]
+    if d.symbols.list.len() > 0u64 { return "No matching symbols" }
+    if !d.is_blood() { return "Symbols show for Blood files so far" }
+    let known = s.language.told_at(d.id) is .Some(_)
+    match s.language.phase {
+        .Off => "This file is in no Blood project"
+        .Failed => "The Blood language server does not run"
+        .Starting => "Blood is reading the file…"
+        .Ready => if s.language.trouble.len() > 0u64 { "Blood could not check this project" } else if !known { "The Blood language server does not know this file" } else if d.symbols.id == 0u64 { "Blood is reading the file…" } else { "No symbols in this file" }
+    }
+}
+
+fn send_outline(move change: ui.FieldChange) -> Msg { .Outline { act: .Typed { change: move change } } }
+
+/// The part of the side bar below the tree.
+fn draw_outline(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let o = s.outline
+    let side = v.style(ui.Style { bg: .Some(color(t.surface)), clip_children: true })
+    let line = v.style(ui.Style { bg: .Some(color(t.border_subtle)) })
+    let head = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_secondary)), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), pad: ui.Insets { left: 6.0, top: 5.0, right: 6.0, bottom: 5.0 } })
+    v.col(OUTLINE_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.outline_height() }, style: side }) { mut v =>
+        v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+        v.button_box("head", if o.open { "▾  OUTLINE" } else { "▸  OUTLINE" }, .Fill, .Fixed { pt: OUTLINE_HEAD_H - 1.0 }, head, .Outline { act: .Toggle })
+        if !o.open { return }
+        let field = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if o.field.value.len() == 0u64 { t.text_muted } else { t.text_primary })), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 3.0, pad: ui.Insets.xy(6.0, 3.0) })
+        v.text_field("field", "Filter", o.field, ui.FieldSpec { h: .Fixed { pt: OUTLINE_FIELD_H - 6.0 }, style: field }, send_outline)
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { if e.kind is .Focus { .Send(.TookFocus { pane: .Outline }) } else { .Pass } })
+        v.on_key(.Enter, ui.Mods {}, .Outline { act: .Enter })
+        v.on_key(.Escape, ui.Mods {}, .Outline { act: .Leave })
+        v.on_key(.Up, ui.Mods {}, .Outline { act: .Up })
+        v.on_key(.Down, ui.Mods {}, .Outline { act: .Down })
+        v.on_key(.PageUp, ui.Mods {}, .Outline { act: .PageUp })
+        v.on_key(.PageDown, ui.Mods {}, .Outline { act: .PageDown })
+        v.col("rows", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 }, style: side }) { mut v =>
+            let list = s.docs[s.active].symbols.list
+            if o.rows.len() == 0u64 {
+                let look = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_muted)), pad: ui.Insets.xy(12.0, 2.0) })
+                v.text_box("none", s.symbols_message(), .Fill, .Hug, look)
+            }
+            for row in o.first..std.num.min<u64>(o.first + s.outline_rows() + 1u64, o.rows.len()) {
+                if o.rows[row] < list.len() { draw_symbol(s, list[o.rows[row]], row, t, mut v) }
+            }
+        }
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { if e.kind is .Wheel { dy, precise, .. } { .Send(.Outline { act: .Wheel { dy, precise } }) } else { bar_reply(s, e) } })
+    }
+}
+
+fn draw_symbol(s: App, m: Symbol, row: u64, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let on = row == s.outline.at
+    let look = v.style(ui.Style { bg: .Some(if on { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(color(if on { t.active } else { t.hover })), clip_children: true })
+    let mark = v.style(ui.Style { bg: .Some(if on && s.focus == .Outline { color(t.accent_fg) } else { ui.Color.clear() }) })
+    let word = v.style(ui.Style { font: ui.Font.sized(11.0, 0u8), color: .Some(color(t.text_muted)), pad: ui.Insets.xy(0.0, 2.0) })
+    let name = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if on { t.text_primary } else { t.text_secondary })), pad: ui.Insets.xy(0.0, 2.0) })
+    v.row_ix(row, ui.Box { w: .Fill, h: .Fixed { pt: OUTLINE_ROW_H }, align: .Center, style: look }) { mut v =>
+        v.on_click(.Outline { act: .Take { index: row } })
+        v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: mark })
+        v.rect("indent", ui.Box { w: .Fixed { pt: 10.0 + 12.0 * m.depth.to_f32() }, h: .Fill })
+        v.text_box("word", m.word, .Fixed { pt: 42.0 }, .Hug, word)
+        v.text("name", m.name, name)
+    }
+}

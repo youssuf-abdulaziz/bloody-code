@@ -23,6 +23,22 @@ pub struct Problem {
     pub code: str
 }
 
+/// Something a file declares, such as a function or a type.
+@derive(Eq, Show)
+pub struct Symbol {
+    pub name: str
+    /// More about it, such as how a function is called.
+    pub detail: str
+    /// The protocol's number for what it is: 12 is a function, 23 a struct.
+    pub kind: u64
+    /// How many others it is inside of.
+    pub depth: u64
+    /// All of it, and its name.
+    pub start: Spot
+    pub end: Spot
+    pub at: Spot
+}
+
 /// What a server said.
 @derive(Show)
 pub enum Event {
@@ -32,6 +48,8 @@ pub enum Event {
     Hover { id: u64, text: str }
     /// Where something is defined.
     Places { id: u64, places: Vec<Place> }
+    /// What a file declares, each before what is inside of it. A file with nothing gives no `Places`.
+    Symbols { id: u64, symbols: Vec<Symbol> }
     /// The answer to a question it knows nothing about, or could not answer.
     Nothing { id: u64 }
     /// All problems of one file, in place of those before.
@@ -48,6 +66,10 @@ pub enum Event {
 
 pub const INITIALIZE_ID: u64 = 1
 
+/// Symbols read from one answer, and how deep they may be inside each other.
+const MAX_SYMBOLS: u64 = 10_000u64
+const MAX_DEPTH: u64 = 16u64
+
 priv fn quoted(text: str) -> str { std.json.encode(text) }
 
 priv fn note(method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"${method}\",\"params\":${params}}" }
@@ -57,7 +79,7 @@ priv fn request(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\
 /// The first message. The server stops by itself when `process` ends.
 pub fn initialize(root: str, process: u64) -> str {
     let uri = quoted(uri_of(root))
-    let can = "{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"publishDiagnostics\":{\"versionSupport\":true}}}"
+    let can = "{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"publishDiagnostics\":{\"versionSupport\":true}}}"
     request(INITIALIZE_ID, "initialize", "{\"processId\":${process},\"clientInfo\":{\"name\":\"Bloody Code\"},\"rootUri\":${uri},\"workspaceFolders\":[{\"uri\":${uri},\"name\":\"root\"}],\"capabilities\":${can}}")
 }
 
@@ -84,6 +106,9 @@ pub fn definition(id: u64, uri: str, at: Spot) -> str { request(id, "textDocumen
 
 /// Asks which parts of a file can be folded.
 pub fn folding(id: u64, uri: str) -> str { request(id, "textDocument/foldingRange", "{\"textDocument\":{\"uri\":${quoted(uri)}}}") }
+
+/// Asks what a file declares.
+pub fn symbols(id: u64, uri: str) -> str { request(id, "textDocument/documentSymbol", "{\"textDocument\":{\"uri\":${quoted(uri)}}}") }
 
 pub fn cancel(id: u64) -> str { note("$/cancelRequest", "{\"id\":${id}}") }
 
@@ -121,12 +146,36 @@ priv fn read_marked(c: std.json.Cursor, mut out: str) fails { std.json.Bad } {
     }
 }
 
+/// Reads a list of symbols and those inside of them.
+priv fn read_symbols(list: std.json.Cursor, depth: u64, mut out: Vec<Symbol>) fails { std.json.Bad } {
+    let rest = list
+    while rest.next_elem()? is .Some(one) {
+        if out.len() >= MAX_SYMBOLS { return }
+        let range = one.field("range")?
+        out.push(Symbol {
+            name: one.str_or("name", "")?
+            detail: one.str_or("detail", "")?
+            kind: one.u64_or("kind", 0u64)?
+            depth
+            start: read_spot(range.field("start")?)?
+            end: read_spot(range.field("end")?)?
+            at: read_spot(one.field("selectionRange")?.field("start")?)?
+        })
+        if depth < MAX_DEPTH && one.opt_field("children")? is .Some(inside) { read_symbols(inside, depth + 1u64, mut out)? }
+    }
+}
+
 priv fn read_result(id: u64, c: std.json.Cursor) -> Event fails { std.json.Bad } {
     let kind = c.kind()?
     if kind is .Array {
         let places: Vec<Place> = []
         let list = c
         while list.next_elem()? is .Some(one) {
+            if one.opt_field("selectionRange")? is .Some(_) {
+                let symbols: Vec<Symbol> = []
+                read_symbols(c, 0u64, mut symbols)?
+                return .Symbols { id, symbols }
+            }
             // Not a list of places, but of something we have no use for.
             if one.opt_field("uri")? is .None && one.opt_field("targetUri")? is .None { return .Nothing { id } }
             places.push(read_place(one)?)
