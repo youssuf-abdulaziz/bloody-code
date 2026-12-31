@@ -9,6 +9,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 |---|---|
 | This page | What was built, what is left, what was decided on the way |
 | [conformance.md](conformance.md) | Each demand of the MVP, the roadmap and the architecture, and whether the app meets it |
+| [measurements.md](measurements.md) | How fast the app is, against the budgets of the MVP |
 | [apps/ide/README.md](../../apps/ide/README.md) | How to use the app, and what its files are for |
 
 ## What was built
@@ -32,6 +33,8 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Word at the caret, line endings, light and dark of Windows | [#26](https://github.com/youssuf-abdulaziz/bloody-code/pull/26), [#28](https://github.com/youssuf-abdulaziz/bloody-code/pull/28) |
 | Save All, IDs of the commands, files used before | [#39](https://github.com/youssuf-abdulaziz/bloody-code/pull/39) |
 | Many tabs, dragging text, dropping files | [#29](https://github.com/youssuf-abdulaziz/bloody-code/pull/29), [#30](https://github.com/youssuf-abdulaziz/bloody-code/pull/30), [#32](https://github.com/youssuf-abdulaziz/bloody-code/pull/32) |
+| Pasted lines, limit of undo, restart button, version of Blood | [#40](https://github.com/youssuf-abdulaziz/bloody-code/pull/40) |
+| Measuring all budgets, faster typing in huge files | [#41](https://github.com/youssuf-abdulaziz/bloody-code/pull/41) |
 | Names for screen readers | [#34](https://github.com/youssuf-abdulaziz/bloody-code/pull/34) |
 
 ## What is left
@@ -39,7 +42,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 In the order in which it is planned. Every single gap is in [conformance.md](conformance.md).
 
 1. **Small gaps in the app:** a test for renaming only capitals.
-2. **Measurements:** the budgets that nothing measures yet (start, a folder with 10,000 files, word completion, memory, the longest wait of the window), typing once more with everything on screen, and the drill of killing the app 20 times. What holds the window longer than 50 ms then moves to a thread of its own.
+2. **Measurements on a slower computer** like the one the MVP names. On the fast laptop [all budgets but the cold start are measured](measurements.md).
 3. **Pictures to compare with** (golden frames) for the main views.
 4. **Log files,** with times for each step and a line for settings that are not known, and notifications.
 5. **Window size and position.** Blood's window library does not tell where the window is or whether it is maximized. The size alone may be possible; the rest needs a change in Blood or our own Windows code.

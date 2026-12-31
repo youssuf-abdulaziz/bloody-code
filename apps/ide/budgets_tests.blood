@@ -1,0 +1,36 @@
+namespace ide
+
+test "what a measured app says is read, and nothing else" {
+    let lines: Vec<str> = ["key 5", "ready 12", "ready 13", "memory x"]
+    assert said_number(lines, "ready") == .Some(12u64)
+    assert said_number(lines, "memory") is .None && said_number(lines, "gone") is .None
+}
+
+test "a wait of exactly the limit is allowed" {
+    let w = Waits {}
+    for ns in [3u64, MAX_WAIT_NS, MAX_WAIT_NS + 1u64, 7u64] { w.note(ns) }
+    assert w.turns == 4u64 && w.over == 1u64 && w.longest == MAX_WAIT_NS + 1u64
+}
+
+test "the lines typed for the measurement end with Enter" {
+    let n = TYPED.len()
+    assert typed_key(0u64) == 'l' && typed_key(n) == '\n' && typed_key(n + 1u64) == 'l' && typed_key(n + 2u64) == 'e'
+}
+
+test "a percentile is one of the times" {
+    let times: Vec<u64> = []
+    for i in 1u64..21u64 { times.push(i) }
+    assert percentile(times, 50u64) == 10u64 && percentile(times, 95u64) == 19u64 && percentile(times, 100u64) == 20u64
+    assert percentile([], 95u64) == 0u64
+}
+
+test "a start without its tabs, its memory or a good end does not pass" {
+    let good: Vec<str> = ["ready 5", "tabs 3", "memory 100", "ended well"]
+    assert start_problem(good, 3u64, 100u64) == "" && start_problem(good, 3u64, 99u64).contains("memory")
+    assert start_problem(good, 10u64, 100u64).contains("tabs")
+    for at in 1u64..4u64 {
+        let less: Vec<str> = []
+        for i in 0u64..4u64 { if i != at { less.push(good[i].clone()) } }
+        assert start_problem(less, 3u64, 100u64) != ""
+    }
+}

@@ -18,8 +18,8 @@ pub struct Found {
 @derive(Eq, Show)
 pub struct SearchError { pub why: str }
 
-/// One pass over a document, from the top. It works in short steps, so a window can draw in between, and
-/// must start over when the text changes.
+/// One pass over a document, from the top. It works in short steps, so a window can draw in between. When the
+/// text changes, `follow` goes on with it, or it must start over.
 pub struct Search {
     priv matcher: regex.PcreMatcher
     priv scratch: regex.PcreScratch
@@ -138,6 +138,51 @@ pub fn Search.step(mut s: Search, b: ide_text.TextBuffer, for_ns: u64, mut out: 
     }
     s.spent += std.perf.now_ns() - start
     if !s.done && s.spent > MAX_SEARCH_NS { fail SearchError { why: TOO_SLOW } }
+}
+
+/// Searches these lines alone, for about `for_ns`. `.None` when that is not enough, or when a match can go
+/// over the end of a line.
+pub fn find_in_lines(q: Query, b: ide_text.TextBuffer, first: u64, end: u64, for_ns: u64) -> Option<Vec<Found>> fails { SearchError } {
+    let s = Search.new(q)?
+    if s.across { return .None }
+    let out: Vec<Found> = []
+    let until = std.perf.now_ns() + for_ns
+    for line in first..end {
+        let text = b.line(line)
+        let at = 0u64
+        while at <= text.len() {
+            let .Some((lo, hi)) = s.next(text, mut at)? else { break }
+            out.push(Found { start: ide_text.Position { line, col: lo }, end: ide_text.Position { line, col: hi } })
+            if std.perf.now_ns() > until { return .None }
+        }
+        if std.perf.now_ns() > until { return .None }
+    }
+    .Some(move out)
+}
+
+/// What an edit means for the matches found so far.
+@derive(Copy, Eq, Show)
+pub enum Followed {
+    /// The search must start over.
+    Over
+    /// The search has not been there yet.
+    Ahead
+    /// The search was in the middle of it and goes back to its first line. Matches from there on are void.
+    Back
+    /// The search was through. The lines that changed need `find_in_lines`, and the matches below them move.
+    Behind
+}
+
+/// Goes on with a text that was edited.
+pub fn Search.follow(mut s: Search, b: ide_text.TextBuffer, edits: ide_text.TouchedLines) -> Followed {
+    if s.across { return .Over }
+    if s.line < edits.first { return .Ahead }
+    let old_end = edits.count - edits.rest
+    if s.line >= old_end { s.line = s.line - old_end + b.line_count() - edits.rest; return .Behind }
+    s.line = edits.first
+    s.at = 0u64
+    s.text = .None
+    .Back
 }
 
 /// Position of a byte of the whole text. Only goes forward.

@@ -93,17 +93,51 @@ fn App.forget_matches(mut s: App) {
     s.find.search = .None
 }
 
-/// Searches for as long as a frame allows, starting over when the text or the search term changed.
+/// Brings the matches in line with an edit without searching the rest of the text again, so that typing in a
+/// huge file stays smooth. False when the search must start over.
+fn App.follow_edit(mut s: App, i: u64) -> bool {
+    let edits = s.docs[i].buffer.take_changed(s.find.revision)
+    let had = s.docs[i].decorations.matches.len()
+    if s.find.doc != s.docs[i].id || s.find.error.len() > 0u64 || s.find.query != s.find.wanted() || s.find.query.text.len() == 0u64 || had >= MAX_MATCHES { return false }
+    let .Some(e) = edits else { return false }
+    let old_end = e.count - e.rest
+    let new_end = s.docs[i].buffer.line_count() - e.rest
+    if std.mem.take(mut s.find.search) is .Some(going) {
+        let how = going.follow(s.docs[i].buffer, e)
+        s.find.search = .Some(move going)
+        match how {
+            .Over => return false
+            .Ahead => return true
+            .Back => { let kept = s.docs[i].decorations.first_match_from(e.first); s.docs[i].decorations.matches.truncate(kept); return true }
+            .Behind => {}
+        }
+    }
+    let found = try { ide_search.find_in_lines(s.find.query, s.docs[i].buffer, e.first, new_end, FIND_BUDGET_NS)? } catch { ide_search.SearchError { .. } => return false }
+    let .Some(there) = found else { return false }
+    let new: Vec<ide_editor.Range> = []
+    for m in there { new.push(ide_editor.Range { start: m.start, end: m.end }) }
+    s.docs[i].decorations.renew_matches(e.first, old_end, new_end, new)
+    true
+}
+
+/// Searches for as long as a frame allows, starting over when the search term changed.
 fn App.find_work(mut s: App) {
     if !s.find_due() { s.do_jump(true); return }
     let i = s.active
     // A jump belongs to the file it started in.
     if s.find.doc != 0u64 && s.find.doc != s.docs[i].id { s.find.jump = .None }
     let query = s.find.wanted()
+    if s.find.doc == s.docs[i].id && s.find.revision != s.docs[i].buffer.revision() && s.follow_edit(i) {
+        s.find.revision = s.docs[i].buffer.revision()
+        s.docs[i].decorations.current_match = .None
+        if s.find.search is .None { s.do_jump(true); return }
+    }
     if s.find.doc != s.docs[i].id || s.find.revision != s.docs[i].buffer.revision() || s.find.query != query {
         s.forget_matches()
         s.find.doc = s.docs[i].id
         s.find.revision = s.docs[i].buffer.revision()
+        // From here on the edits are counted for `follow_edit`.
+        let _ = s.docs[i].buffer.take_changed(s.find.revision)
         s.find.error = ""
         s.find.query = move query
         if s.find.query.text.len() == 0u64 { s.find.jump = .None; return }

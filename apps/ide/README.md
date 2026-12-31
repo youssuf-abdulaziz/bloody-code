@@ -138,16 +138,23 @@ down; the text is then offered at the next start too. The file dialogs work on W
 across files yet, and a screen reader gets the text line by line, not as one document:
 it says the line, letter or word the caret moves to, the chosen row of a list, what was selected or deleted, a problem at the caret, the count of a search and the messages of the app.
 
-## Measuring typing
+## Measuring
 
     bloody-code.exe --measure-typing [SCREENSHOT.png] | Out-Host
+    bloody-code.exe --measure-budgets | Out-Host
 
-The pipe matters in PowerShell: the app has no console of its own, so without it nothing is printed.
+The pipe matters in PowerShell: the app has no console of its own, so without it nothing is printed. Both
+exit with 1 when something is over its [budget](../../docs/mvp.md#performance-budgets). They keep everything in a new folder under the
+temporary one, which is removed at the end, and do not touch your settings or open files. Leave their windows alone.
 
-This opens a window, types 250 characters at 25 per second into 10k, 100k and 1M line files, and
-prints the time from when each key was due in the event queue to the GPU finishing the frame (on Linux,
-to handing the frame over). It checks that every frame was drawn and no character was lost or reordered and exits 1 when over budget. The time does not include the
-keyboard, the operating system's input handling or the display. Leave the window alone while it runs.
+**Typing** goes into files of 10k, 100k and 1M lines, 250 keys at 25 per second, with matches of the find bar and problems
+on screen. It prints the time from when each key was due in the event queue to the GPU finishing the frame (on Linux,
+to handing the frame over), and checks that every frame was drawn and no character was lost or reordered.
+The time does not include the keyboard, the operating system's input handling or the display.
+
+**Budgets** starts the app 60 times, kills it 20 times while it types and looks at what can be recovered, and then opens
+folders and files, scrolls, finds, replaces, completes words and switches tabs in one window. It also prints how long the
+window was busy at most without looking at new input. It writes about 70,000 small files.
 
 ## Files
 
@@ -163,4 +170,4 @@ keyboard, the operating system's input handling or the display. Leave the window
 - `disk.blood`: noticing files that other programs change.
 - `files.blood`: opening, saving and closing files.
 - `view.blood`: what is drawn. `terminal_input.blood`: window events as terminal input.
-- `measure.blood`: `--measure-typing`.
+- `measure.blood`: `--measure-typing`. `budgets.blood` and `budgets_window.blood`: `--measure-budgets`, outside and inside the window.
