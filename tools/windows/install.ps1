@@ -12,13 +12,14 @@ $ErrorActionPreference = 'Stop'
 $from = Join-Path $PSScriptRoot 'bloody-code.exe'
 if (-not (Test-Path -LiteralPath $from)) { throw 'bloody-code.exe is missing. Unpack everything first.' }
 $version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'version.txt') -TotalCount 1).Trim()
+if (Test-Path -LiteralPath $Target -PathType Leaf) { throw "$Target is a file. Move it elsewhere first. Nothing was changed." }
 New-Item -ItemType Directory -Force -Path $Target | Out-Null
 $exe = Join-Path $Target 'bloody-code.exe'
 
 # A program that runs cannot be replaced, but it can be renamed. Open windows go on with the old one.
 function Remove-Old([string]$Program) {
     $folder = Split-Path -Parent $Program
-    if (Test-Path -LiteralPath $folder) { Get-ChildItem -LiteralPath $folder -Filter 'bloody-code.exe.old*' -File | Remove-Item -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $folder -PathType Container) { Get-ChildItem -LiteralPath $folder -Filter 'bloody-code.exe.old*' -File | Remove-Item -Force -ErrorAction SilentlyContinue }
 }
 function Copy-Program([string]$Source, [string]$Program) {
     Remove-Old $Program
