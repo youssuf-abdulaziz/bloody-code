@@ -242,6 +242,54 @@ fn App.take_dropped(mut s: App) -> bool needs { ide_dialogs.Dialogs } {
     true
 }
 
+/// Where text may be dropped on the window: left, top, right and bottom. Below the bar for finding and beside the
+/// messages in the corner, and nowhere while something else lies on top of the text.
+fn App.text_room(s: App) -> (f32, f32, f32, f32) {
+    if s.question is .Some(_) || s.closing is .Some(_) || s.prefs is .Some(_) || s.pick is .Some(_) || s.bar is .Some(_) || s.keys_shown || s.tree.menu is .Some(_) || s.suggest.open || s.help.shown is .Some(_) { return (0.0, 0.0, 0.0, 0.0) }
+    let top = MAIN_TOP + s.banner_height()
+    let free = top + (if s.find.open { FIND_TOP + s.find_height() } else { 0.0 })
+    let right = s.width - (if s.notices.len() > 0u64 { NOTICE_W + NOTICE_RIGHT } else { 0.0 })
+    let bottom = top + s.editor_height()
+    if right <= s.main_left() || bottom <= free { (0.0, 0.0, 0.0, 0.0) } else { (s.main_left(), free, right, bottom) }
+}
+
+/// Closes the suggestions when the user goes to another program, maybe to drag something from there. Returns
+/// whether they were open.
+fn App.goes_behind(mut s: App, in_front: bool) -> bool {
+    let left = s.in_front && !in_front
+    s.in_front = in_front
+    if !left { return false }
+    let open = s.suggest.open
+    s.close_suggest()
+    open
+}
+
+/// Pastes text that was dragged here from another program where it was dropped. Returns whether there was any.
+fn App.take_dropped_text(mut s: App, scale: f32) -> bool needs { ide_dialogs.Dialogs } {
+    let room = s.text_room()
+    ide_dialogs.Dialogs.take_text_in(ide_dialogs.Room { left: (room.0 * scale).to_i64(), top: (room.1 * scale).to_i64(), right: (room.2 * scale).to_i64(), bottom: (room.3 * scale).to_i64() })
+    // What was pasted before comes first.
+    if s.pasting() { return false }
+    let .Some(got) = ide_dialogs.Dialogs.dropped_text() else { return false }
+    // Something came in front of it meanwhile.
+    if room.2 <= room.0 || scale <= 0.0 { return false }
+    let i = s.active
+    let seen = (s.docs[i].vp.first_line, s.docs[i].vp.scroll_x)
+    s.finish_composing()
+    // That may have scrolled to the caret, and the text was dropped on what was seen before.
+    s.docs[i].vp.first_line = seen.0
+    s.docs[i].vp.scroll_x = seen.1
+    s.end_edit(false)
+    s.focus = .Editor
+    s.refocus = true
+    s.status = ""
+    let at = s.position_at(got.x.to_f32() / scale - s.main_left(), got.y.to_f32() / scale - MAIN_TOP - s.banner_height())
+    s.docs[i].move_to(at, false)
+    s.type_text(s.docs[i].fitted(if got.text.contains("\r\n") { got.text.replace("\r\n", "\n") } else { got.text }))
+    s.settle()
+    true
+}
+
 fn App.open_dropped(mut s: App, paths: Vec<str>) needs { std.sys.Fs } {
     s.refocus = true
     if paths.len() == 1u64 && is_folder(paths[0u64]) { s.switch_folder(paths[0u64]) } else {

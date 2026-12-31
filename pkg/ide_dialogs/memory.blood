@@ -11,6 +11,8 @@ pub service DialogScript {
     fn turn_still(still: bool)
     /// Files the user lets go over the window.
     fn drop(paths: Vec<str>)
+    /// Text the user lets go there. Nothing comes when it is no place for text.
+    fn drop_text(x: i64, y: i64, text: str)
     /// Files with rules of their own from now on, and whether another file can have the same.
     fn guard(paths: Vec<str>, copies: bool)
     /// What was moved to the trash or shown in the file manager, and which files were made with the rules of another.
@@ -24,6 +26,8 @@ pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     let look: Shared<Mutex<Option<bool>>> = Shared.new_mutex(.None)
     let still_now: Shared<Mutex<bool>> = Shared.new_mutex(false)
     let held: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+    let room: Shared<Mutex<Room>> = Shared.new_mutex(Room {})
+    let words: Shared<Mutex<Option<DroppedText>>> = Shared.new_mutex(.None)
     let place: Shared<Mutex<Option<Place>>> = Shared.new_mutex(.None)
     let guarded: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
     let copying: Shared<Mutex<bool>> = Shared.new_mutex(true)
@@ -50,6 +54,12 @@ pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     fn prefers_still() -> bool { still_now.with_mutex { mut n => n } }
     fn drop(paths: Vec<str>) { held.with_mutex { mut h => h = paths.clone() } }
     fn dropped() -> Vec<str> { held.with_mutex { mut h => std.mem.take(mut h) } }
+    fn take_text_in(to: Room) { room.with_mutex { mut r => r = to } }
+    fn drop_text(x: i64, y: i64, text: str) {
+        let r: Room = room.with_mutex { mut r => r }
+        if x >= r.left && y >= r.top && x < r.right && y < r.bottom { words.with_mutex { mut w => w = .Some(DroppedText { x, y, text: text.clone() }) } }
+    }
+    fn dropped_text() -> Option<DroppedText> { words.with_mutex { mut w => std.mem.take(mut w) } }
     fn window_place() -> Option<Place> { place.with_mutex { mut p => p } }
     fn put_window(to: Place) -> bool { place.with_mutex { mut p => p = .Some(to) }; true }
     fn guard(paths: Vec<str>, copies: bool) { guarded.with_mutex { mut g => g = paths.clone() }; copying.with_mutex { mut c => c = copies } }
