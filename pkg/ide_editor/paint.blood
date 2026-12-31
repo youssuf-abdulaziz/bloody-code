@@ -176,7 +176,7 @@ priv fn paint_fold_mark<Msg>(mut v: ui.View<Msg>, b: ide_text.TextBuffer, folds:
     let _ = v.paint_text(if folded { "▸" } else { "▾" }, ui.PaintText {
         at: ui.Rect.new(x.to_f32(), y.to_f32(), FOLD_W.to_f32(), look.metrics.line_height.to_f32()),
         color: paint_color(if folded { look.theme.text_primary } else { look.theme.text_muted }),
-        font: ui.Font.aligned(11.0, 0u8, .Center),
+        font: ui.Font.aligned(18.0, 0u8, .Center),
     })
 }
 

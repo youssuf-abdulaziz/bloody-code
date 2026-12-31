@@ -77,20 +77,22 @@ fn Document.scroll_to(mut d: Document, line: u64) {
 }
 
 /// Where a step of the caret ends: a folded part is passed as if it was not there.
-fn Document.past_folds(d: Document, to: ide_text.Position) -> ide_text.Position {
+fn Document.past_folds(d: Document, to: ide_text.Position, mods: ui.Mods) -> ide_text.Position {
     let folds = d.decorations.folds
     if folds.shown_line(to.line) == to.line { return to }
     if before(to, d.caret) { let line = folds.shown_line(to.line); return pos(line, d.buffer.line_len(line)) }
     let next = folds.next_line(to.line)
-    if next < d.buffer.line_count() { pos(next, 0u64) } else { let line = folds.shown_line(d.caret.line); if line == d.caret.line { d.caret } else { pos(line, d.buffer.line_len(line)) } }
+    if next < d.buffer.line_count() { pos(next, 0u64) } else { let line = folds.shown_line(d.caret.line); if line == d.caret.line || mods.shift { d.caret } else { pos(line, d.buffer.line_len(line)) } }
 }
 
 /// The folded lines in a part of the text that is about to be replaced, to find them in the new text.
 struct FoldedText {
     /// What the lines say, each once and in order.
     heads: Vec<str> = []
-    /// Of each fold, which of the heads it has, and how many lines that say the same are before it.
-    folds: Vec<(u64, u64)> = []
+    /// Of each fold, its line, which of the heads it has, and how many lines that say the same are before it.
+    folds: Vec<(u64, u64, u64)> = []
+    /// Lines of the whole text.
+    lines: u64 = 0
     /// How many lines say the same as each of the heads.
     counts: Vec<u64> = []
 }
@@ -111,7 +113,7 @@ fn head_at(heads: Vec<str>, text: str) -> Option<u64> {
 }
 
 fn Document.folded_text(d: Document, first: u64, last: u64) -> FoldedText {
-    let out = FoldedText {}
+    let out = FoldedText { lines: d.buffer.line_count() }
     let lines: Vec<u64> = []
     let texts: Vec<str> = []
     for f in d.decorations.folds.list() { if f.line >= first && f.line <= last { lines.push(f.line); texts.push(d.buffer.line(f.line).clone()) } }
@@ -121,21 +123,21 @@ fn Document.folded_text(d: Document, first: u64, last: u64) -> FoldedText {
     let found = lines_like(d.buffer, first, last, out.heads)
     for h in 0u64..found.len() {
         out.counts.push(found[h].len())
-        for k in 0u64..found[h].len() { if d.decorations.folds.has(found[h][k]) { out.folds.push((h, k)) } }
+        for k in 0u64..found[h].len() { if d.decorations.folds.has(found[h][k]) { out.folds.push((found[h][k], h, k)) } }
     }
     move out
 }
 
 /// Folds in the new text, from `first` to `last`, what was folded in the old one. A line that is there
-/// more or fewer times than before stays open, because it can be any of them.
+/// more or fewer times than before stays open, because it can be any of them. One that says something else
+/// now is known by its number when no lines came or went.
 fn Document.fold_again(mut d: Document, was: FoldedText, first: u64, last: u64) {
     if was.folds.len() == 0u64 { return }
     let list: Vec<ide_editor.Fold> = []
     for f in d.decorations.folds.list() { if f.line < first || f.line > last { list.push(f) } }
     let found = lines_like(d.buffer, first, last, was.heads)
-    for (h, k) in was.folds {
-        if found[h].len() != was.counts[h] { continue }
-        let line = found[h][k]
+    for (old, h, k) in was.folds {
+        let line = if found[h].len() == was.counts[h] { found[h][k] } else if found[h].len() == 0u64 && d.buffer.line_count() == was.lines { old } else { continue }
         if ide_editor.fold_end(d.buffer, line, d.tab_size) is .Some(end) { list.push(ide_editor.Fold { line, last: end }) }
     }
     d.set_folds(move list)

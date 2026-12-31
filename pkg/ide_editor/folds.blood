@@ -157,13 +157,16 @@ priv fn only_empty(b: ide_text.TextBuffer, first: u64, end: u64) -> bool {
 }
 
 /// The same folds after an edit. One whose text was touched is measured again, and goes when there is
-/// nothing to fold anymore, or when its line can be another one now.
+/// nothing to fold anymore, when more would be hidden after its end, or when its line can be another one now.
 pub fn Folds.after(f: Folds, edits: ide_text.TouchedLines, b: ide_text.TextBuffer, tab_size: u64) -> Folds {
     let lines = b.line_count()
     let kept: Vec<Fold> = []
     for one in f.folded {
-        // Text right after it can belong to it now.
-        if one.last < edits.first && !only_empty(b, one.last + 1u64, edits.first) { kept.push(one); continue }
+        if one.last < edits.first {
+            // Text right after it can belong to it now. It opens then, because that text was in view.
+            if !only_empty(b, one.last + 1u64, edits.first) || fold_end(b, one.line, tab_size) == .Some(one.last) { kept.push(one) }
+            continue
+        }
         if one.line + edits.rest >= edits.count { kept.push(Fold { line: one.line + lines - edits.count, last: one.last + lines - edits.count }); continue }
         if one.line >= edits.first && lines != edits.count { continue }
         if fold_end(b, one.line, tab_size) is .Some(last) { kept.push(Fold { line: one.line, last }) }

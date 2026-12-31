@@ -418,8 +418,8 @@ fn editor_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         .Space => s.docs[i].type_plain(" ")
         .Backspace => { if word { let to = s.docs[i].word_cut(true); s.docs[i].erase_word(to) } else { s.docs[i].backspace() } }
         .Delete => { if word { let to = s.docs[i].word_cut(false); s.docs[i].erase_word(to) } else { let to = s.docs[i].step_right(); s.docs[i].erase(to) } }
-        .Left => { let to = if word { s.docs[i].word_left() } else if mods.cmd { s.docs[i].line_home() } else { s.docs[i].step_left() }; to = s.docs[i].past_folds(to); s.docs[i].move_to(to, mods.shift) }
-        .Right => { let to = if word { s.docs[i].word_right() } else if mods.cmd { pos(at.line, s.docs[i].buffer.line_len(at.line)) } else { s.docs[i].step_right() }; to = s.docs[i].past_folds(to); s.docs[i].move_to(to, mods.shift) }
+        .Left => { let to = if word { s.docs[i].word_left() } else if mods.cmd { s.docs[i].line_home() } else { s.docs[i].step_left() }; to = s.docs[i].past_folds(to, mods); s.docs[i].move_to(to, mods.shift) }
+        .Right => { let to = if word { s.docs[i].word_right() } else if mods.cmd { pos(at.line, s.docs[i].buffer.line_len(at.line)) } else { s.docs[i].step_right() }; to = s.docs[i].past_folds(to, mods); if to != at || !mods.shift { s.docs[i].move_to(to, mods.shift) } }
         .Up => s.docs[i].move_lines(-1i64, mods.shift)
         .Down => s.docs[i].move_lines(1i64, mods.shift)
         .PageUp => s.docs[i].move_lines(-rows, mods.shift)
