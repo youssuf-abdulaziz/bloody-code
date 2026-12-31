@@ -67,7 +67,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Cold start 1.5 s, warm start 0.8 s | Partly | 237 ms at most, warm. A first start after switching the computer on is open |
 | Folder with 10,000 files: 1 s | Partly | 25 ms |
 | Memory: 250 MB, 500 MB with terminal and server | Partly | 207 MB, 331 MB |
-| At most 2 s of typing lost, 20 of 20 | Partly | 1,263 ms at most, 20 of 20, on Linux |
+| At most 2 s of typing lost, 20 of 20 | Partly | 1,261 ms at most, 20 of 20 |
 | No wait over 50 ms | Partly | 26 ms at most |
 
 ### Tests ([plan](../mvp.md#quality-bar-and-test-plan))
