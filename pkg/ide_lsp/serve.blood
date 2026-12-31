@@ -135,18 +135,20 @@ priv fn run_server(words: std.sync.Channel<str>, untold: std.sync.Atomic<u64>, e
             while frames.next()? is .Some(body) {
                 // One message that cannot be read does not make the rest useless.
                 let event: Event = try { Event.read(body)? } catch { std.json.Bad { .. } => .Other }
+                // The app goes on without a server that refuses to start.
+                if event is .Stopped { ended.store(true, .Release) }
                 let _ = answers.send(Answer { run, event, body })
             }
         } catch { NotFramed { why } => { failed = "it answered with ${why}"; break } }
     }
     if failed.len() > 0u64 {
-        if ended.swap(true, .AcqRel) { child.abort(); return }
+        let told = ended.swap(true, .AcqRel)
         // Its last words may say why.
         if talks { let _ = read_complaints(mut child, answers, run, mut rest) }
         let last = std.text.from_utf8_lossy(rest.view_of()).trim().clone()
         if last.len() > 0u64 { tell(answers, run, .Complains { text: last }) }
         child.abort()
-        tell(answers, run, .Stopped { why: failed })
+        if !told { tell(answers, run, .Stopped { why: failed }) }
         return
     }
     let left = try {

@@ -136,7 +136,7 @@ test "a server that takes nothing is ended before too much waits" {
         let answers: std.sync.Channel<Answer> = std.sync.Channel.new(0u64)
         scope {
             let t = fork { serve_within(asks, answers, 1_000_000u64) }
-            let _ = asks.send(.Start { run: 1, program: "/bin/sh", args: ["-c", "sleep 60"], folder: "/" })
+            let _ = asks.send(.Start { run: 1, program: "/bin/sh", args: ["-c", "sleep 0.2; echo busy >&2; sleep 60"], folder: "/" })
             let _ = asks.send(.Say { run: 1, body: "x".repeat(300_000u64) })
             // Time to get stuck in writing.
             assert answers.recv_timeout(300_000_000u64) is .Err(_)
@@ -144,6 +144,7 @@ test "a server that takes nothing is ended before too much waits" {
             assert heard(answers).event is .Stopped { why } && why == "it does not take what it is told"
             // Its end is told once, and the next one gets its turn.
             let _ = asks.send(.Start { run: 2, program: "/no/such/program", args: [], folder: "/" })
+            assert heard(answers).event is .Complains { text } && text == "busy"
             assert heard(answers).run == 2u64
             asks.close()
             t.join_ok()

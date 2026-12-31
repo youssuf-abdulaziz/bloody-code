@@ -121,7 +121,8 @@ fn step(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     if s.swap_tools(l.checks, l.tests, l.says) { r.invalidate(ui.app.MAIN) }
     if s.swap_lists(l.list_asks, l.lists, l.latest) { r.invalidate(ui.app.MAIN) }
     // The rest is for the next turn, which should not wait for a key.
-    if l.says.len() > 0u64 || l.replies.len() > 0u64 { r.wake_now() }
+    // While a command runs, turns are short anyway, and an endless one must not take a whole core.
+    if l.replies.len() > 0u64 || (l.says.len() > 0u64 && !s.runs_tool()) { r.wake_now() }
     true
 }
 
