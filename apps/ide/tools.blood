@@ -310,7 +310,7 @@ fn App.start_tool(mut s: App, log: Log) needs { std.sys.Fs, std.sys.Env } {
     s.logs[k] = LogView { run: s.logs[k].run + 1u64, running: true, since: now(), folder: folder.clone(), found: std.mem.take(mut s.logs[k].found) }
     s.log(log, ["> blood ${log.verb()}   (in ${folder})"])
     s.tool_asks.push((log, .Start { run: s.logs[k].run, program, args: [log.verb(), "--no-color"], folder }))
-    s.status = ""
+    s.status = if log == .Tests { "Blood runs the tests…" } else { "Blood checks the project…" }
     s.show_log(log)
 }
 

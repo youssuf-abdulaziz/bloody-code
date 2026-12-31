@@ -253,6 +253,8 @@ fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
         return
     }
     s.log(.Server, ["> blood lsp   (in ${root})"])
+    // A start is no news.
+    s.logs[Log.Server.index()].unread = false
     s.language.phase = .Starting
     s.language.out.push(.Start { run: s.language.run, program, args: ["lsp"], folder: root.clone() })
     s.language.say(ide_lsp.initialize(root, s.language.process))

@@ -63,7 +63,7 @@ enum LogAct {
     Show { log: Log }
 }
 
-fn Log.title(l: Log) -> str { match l { .Check => "Blood", .Tests => "Blood Tests", .Server => "Blood Language Server" } }
+fn Log.title(l: Log) -> str { match l { .Check => "Check", .Tests => "Tests", .Server => "Language Server" } }
 
 /// Rows of a line, `columns` cells wide.
 fn wrap_line(text: str, line: u64, columns: u64, mut rows: Vec<LogRow>) {
@@ -100,7 +100,13 @@ fn LogView.row_of(l: LogView, line: u64) -> u64 {
 
 fn App.log_rows(s: App) -> u64 { ((PANEL_H - PANEL_HEAD_H) / LOG_ROW_H).to_u64() }
 
-fn App.log_columns(s: App) -> u64 { std.num.max<u64>((std.f32.max(s.main_width() - 2.0 * LOG_PAD, 0.0) / s.cells.cell_w).to_u64(), 20u64) }
+/// The output is never larger than its rows allow.
+fn App.log_points(s: App) -> f32 { std.f32.min(s.font_points(), 13.0) }
+
+fn App.log_columns(s: App) -> u64 {
+    let cell = s.cells.cell_w * s.log_points() / s.font_points()
+    std.num.max<u64>((std.f32.max(s.main_width() - 2.0 * LOG_PAD, 0.0) / cell).to_u64(), 20u64)
+}
 
 fn App.wrap_logs(mut s: App) {
     let columns = s.log_columns()
@@ -244,7 +250,7 @@ fn output_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
 
 fn draw_output(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let l = s.logs[s.shown_log.index()]
-    let font = ui.Font.sized(std.f32.min(s.font_points(), 13.0), ui.FACE_MONO)
+    let font = ui.Font.sized(s.log_points(), ui.FACE_MONO)
     let side = v.style(ui.Style { clip_children: true })
     let dim = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_muted)), pad: ui.Insets.xy(0.0, 2.0) })
     let plain = v.style(ui.Style { font, color: .Some(color(t.text_primary)) })
