@@ -442,8 +442,8 @@ test "saving keeps the rules of a file that has its own, or says that they are l
 
 /// What a program of Windows says about a file, without the name of the file in it.
 fn windows_says(program: str, args: Vec<str>, path: str) -> str needs { std.sys.Process } {
-    let cmd = std.sys.command(program.clone())
-    for a in args { std.sys.arg(mut cmd, a.clone()) }
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
     try {
         let out = std.sys.Process.run_status(cmd)?
         if out.status is .Code(0) { out.stdout.replace(path, "") } else { "failed: ${out.stdout}${out.stderr}" }
