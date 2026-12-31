@@ -28,6 +28,15 @@ fn carry_out(plan: Plan, shot: str, mut r: ui.app.Runner<ui.app.Main, Msg>, mut 
             let posted = 0u64
             let next = now()
             let every = endless_interval(folder_of(s.yours.path))
+            // In the slower half no turn is without a key, which is when a copy could wait forever.
+            while every > KEY_INTERVAL_NS {
+                while now() < next {}
+                let _ = post_char(handle, endless_key(seen))
+                next = now() + every
+                while s.docs[s.active].caret.col == seen { if !step(mut r, mut s, mut term, mut b, l, IDLE_WAIT_MS) { return true } }
+                seen += 1u64
+                say("key ${now()}")
+            }
             while step(mut r, mut s, mut term, mut b, l, 1u64) {
                 if posted == seen && now() >= next { let _ = post_char(handle, endless_key(posted)); posted += 1u64; next = now() + every }
                 if s.docs[s.active].caret.col > seen { seen += 1u64; say("key ${now()}") }
