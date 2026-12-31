@@ -47,7 +47,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 In the order in which it is planned. Every single gap is in [conformance.md](conformance.md).
 
 1. **The acceptance script and the measurements on a clean, slower computer** like the one the MVP names. On the fast laptop [all budgets that were measured pass](measurements.md).
-2. **By hand on Windows,** because a program can't show it: an input method for Japanese or Chinese, a screen reader, pasting into PowerShell, the clipboard, and resizing at several scalings. Also 100 tabs, a full disk and a folder without permission.
+2. **By hand on Windows,** because a program can't show it: an input method for Japanese or Chinese, a screen reader, pasting into PowerShell, the clipboard, and resizing at several scalings. Also a full disk. 100 tabs and a folder without permission work.
 3. **The check** in [conformance.md](conformance.md) once more, on the released version 0.1.0.
 
 Not planned and not in 0.1.0, still to be decided: text dropped from other programs, limits for the queues, less motion, and the 2 seconds for an error to show.

@@ -505,10 +505,12 @@ test "Windows still has its own rules and the hidden flag of a file after saving
             if before.0 != after.0 || before.1 != after.1 { wrong.push("${i}: ${before.0}${before.1} became ${after.0}${after.1}") }
             let text = std.sys.Fs.read_text(path) ?? "unreadable"
             // Without the right to delete, it depends on the folder whether the new one can take its place.
-            if text != (if ended == "new" { "new" } else { "old" }) || (ended != "new" && i != 2u64) { wrong.push("${i}: ${ended}, ${text}. ") }
+            if text != (if ended == "new" { "new" } else { "old" }) || ended == "rules lost" || (ended != "new" && i != 2u64) { wrong.push("${i}: ${ended}, ${text}. ") }
+            // So that it can be deleted.
+            wrong.push(failure_in(windows_says("icacls", [path.clone(), "/reset"], path)))
         }
         let left = std.sys.Fs.list(folder)?.len()
-        std.sys.Fs.remove_tree(folder) ?? ()
+        std.sys.Fs.remove_tree(folder)?
         all_same(if wrong.len() == 0u64 { [] } else { [wrong] })
         assert left == 4u64
     }

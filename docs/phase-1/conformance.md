@@ -10,9 +10,9 @@ What stands between this and the end of the phase, all of it explained below:
 | Someone new builds, tests and packages it with the README alone | Youssef, or one of the ten |
 | The script and the budgets on a clean computer like the one the MVP names | Whoever has such a computer |
 | A real keyboard for Japanese or Chinese, a screen reader, the clipboard, resizing at several scalings | A person at the computer |
-| Tests by hand: 100 tabs, a full disk, a folder without permission | Claude, for the most part |
+| A test by hand on Windows with a full disk | Whoever may set up a small disk there |
 | Agreement to the three [architecture decisions](../adr/) | Youssef |
-| Budgets measured on every change | Needs a computer that does it by itself. GitHub's checks are off since 2026-12-31, and before that they only ran the speed check of Phase 0 |
+| Budgets measured on every change | Needs a computer that does it by itself. GitHub's checks only run the speed check of Phase 0 |
 | Gaps in the app that nobody has decided on yet | [Listed on the page of the phase](README.md#what-is-left) |
 
 The rows still have to be checked again on the released version 0.1.0. No later phase starts before that.
@@ -93,7 +93,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Language server and output of `blood` | Met | |
 | Views without a window | Met | |
 | Whole script against the packaged app | Tried | On Windows, for `8ce7578`. It does not run by itself |
-| By hand: two weeks of use, 100 tabs, full disk, no permission | Open | |
+| By hand: two weeks of use, 100 tabs, full disk, no permission | Partly | On Windows on 2026-12-31, with [#47](https://github.com/youssuf-abdulaziz/bloody-code/pull/47): 100 files opened as tabs, moved through and all there after a restart. In a folder and for a file that may not be written, the app says "Permission denied", the disk stays as it was and the text stays in the editor. A full disk was only tried on Linux, with the function that saves and not in the app. Two weeks of use are open |
 | All budgets on every change | Partly | `--measure-budgets` and `--measure-typing` measure all but the memory with a terminal and the first start after switching the computer on, with one command each, but nobody runs them for every change by itself |
 
 ## 2. The roadmap

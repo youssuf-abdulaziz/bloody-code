@@ -364,6 +364,14 @@ int64_t ide_dialog_own_rules(const uint8_t *path, uint64_t path_len) {
     return own;
 }
 
+/* Whether another file may be put in the place of `path`, or it may be deleted, which needs the same right. */
+static BOOL replaceable(const wchar_t *path) {
+    HANDLE h = CreateFileW(path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() != ERROR_ACCESS_DENIED;
+    CloseHandle(h);
+    return TRUE;
+}
+
 /* The last error of Windows, as a code for dialogs.blood. */
 static int64_t last_error(void) {
     switch (GetLastError()) {
@@ -386,13 +394,16 @@ int64_t ide_dialog_make_alike(const uint8_t *from, uint64_t from_len, const uint
     if (old != NULL && bits == INVALID_FILE_ATTRIBUTES) result = last_error();
     if (file != NULL && bits != INVALID_FILE_ATTRIBUTES) {
         BOOL ruled = disk_has_rules(old);
+        BOOL can = replaceable(old);
         PSECURITY_DESCRIPTOR held = ruled ? read_rules(old) : NULL;
         SECURITY_ATTRIBUTES made = { sizeof made, held, FALSE };
         DWORD hide = (bits & HIDDEN_BITS) != 0 ? bits & HIDDEN_BITS : FILE_ATTRIBUTE_NORMAL;
         /* Nobody else can open it before its rules are right. DELETE, so that it can always be taken away. */
-        HANDLE h = ruled && held == NULL ? INVALID_HANDLE_VALUE
+        HANDLE h = !can || (ruled && held == NULL) ? INVALID_HANDLE_VALUE
                  : CreateFileW(file, GENERIC_WRITE | DELETE, 0, held == NULL ? NULL : &made, CREATE_NEW, hide, NULL);
-        if (h == INVALID_HANDLE_VALUE) result = ruled && held == NULL ? RULES_CODE : last_error();
+        /* Without its rules it could not be replaced either, so there is nothing to ask. */
+        if (!can) result = ERRNO_CODE - 13; /* EACCES */
+        else if (h == INVALID_HANDLE_VALUE) result = ruled && held == NULL ? RULES_CODE : last_error();
         else {
             BOOL ok = TRUE;
             result = RULES_CODE;
