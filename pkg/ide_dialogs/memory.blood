@@ -52,6 +52,7 @@ pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     fn prefers_light() -> Option<bool> { look.with_mutex { mut l => l } }
     fn turn_still(still: bool) { still_now.with_mutex { mut n => n = still } }
     fn prefers_still() -> bool { still_now.with_mutex { mut n => n } }
+    fn show_icon() {}
     fn drop(paths: Vec<str>) { held.with_mutex { mut h => h = paths.clone() } }
     fn dropped() -> Vec<str> { held.with_mutex { mut h => std.mem.take(mut h) } }
     fn take_text_in(to: Room) { room.with_mutex { mut r => r = to } }

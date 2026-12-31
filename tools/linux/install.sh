@@ -38,7 +38,7 @@ rm -rf "${new:?}"
 # The whole path, because ~/.local/bin can itself be a link to another place.
 ln -sfn "$to/bin/bloody-code" "$prefix/bin/bloody-code"
 
-for size in 48 128 256; do
+for size in 16 24 32 48 64 128 256; do
     mkdir -p "$prefix/share/icons/hicolor/${size}x$size/apps"
     cp "$from/share/bloody-code-$size.png" "$prefix/share/icons/hicolor/${size}x$size/apps/bloody-code.png"
 done
