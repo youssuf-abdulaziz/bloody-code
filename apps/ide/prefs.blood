@@ -368,7 +368,7 @@ fn App.own_settings(s: App) -> Settings {
 }
 
 /// Writes one value into the user's settings file, and uses it.
-fn App.write_setting(mut s: App, key: str, to: PrefChange) needs { std.sys.Fs } {
+fn App.write_setting(mut s: App, key: str, to: PrefChange) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     let before = s.own_settings()
     let value = ""
     let was: Option<str> = .None
@@ -400,7 +400,7 @@ fn App.write_setting(mut s: App, key: str, to: PrefChange) needs { std.sys.Fs } 
 }
 
 /// Returns what went wrong, or an empty string.
-fn App.try_setting(mut s: App, key: str, value: str, was: Option<str>) -> str needs { std.sys.Fs } {
+fn App.try_setting(mut s: App, key: str, value: str, was: Option<str>) -> str needs { std.sys.Fs, ide_dialogs.Dialogs } {
     let path = s.yours.path.clone()
     if path.len() == 0u64 { return "The system does not say where settings go." }
     if s.tab_of(path) is .Some(i) { if s.docs[i].holds_unsaved() { return "${SETTINGS_NAME} is open with changes, or its file is gone. Save that tab first." } }
@@ -418,7 +418,7 @@ fn App.try_setting(mut s: App, key: str, value: str, was: Option<str>) -> str ne
         if new != old || now is .None {
             if now is .None { std.sys.Fs.make_dir_all(folder_of(path))? }
             if look_up(path)?.1 != now { return "${SETTINGS_NAME} is just being written. Try again." }
-            let stamp = write_file(real, now is .Some(_), new)?
+            let stamp = write_file(real, new, if now is .None { .New } else { .Alike })?
             // The tab with the file shows it at once, or it would seem that another program wrote it.
             if s.tab_of(path) is .Some(i) && stamp is .Some(st) {
                 s.docs[i].take(new, Version { stamp: st, digest: Digest.of(new) })
@@ -431,6 +431,7 @@ fn App.try_setting(mut s: App, key: str, value: str, was: Option<str>) -> str ne
     } catch {
         std.sys.IoError { kind, .. } => "Could not write ${SETTINGS_NAME}: ${kind.message()}"
         std.Malformed { .. } => "${SETTINGS_NAME} is not a text file."
+        RulesLost { .. } => "${SETTINGS_NAME} has its own access rules or is hidden, and would lose that. Change it in the file."
     }
 }
 

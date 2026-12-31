@@ -15,6 +15,9 @@
 
 #define FAILED_CODE (-2)
 #define NO_TRASH_CODE (-3)
+#define RULES_CODE (-4)
+/* Below it stands an error number as `errno` has them. */
+#define ERRNO_CODE (-100)
 /* Room for many long paths chosen at once. */
 #define FILE_CHARS 65536u
 
@@ -247,6 +250,204 @@ int64_t ide_dialog_light(void) {
     if (got == ERROR_FILE_NOT_FOUND) return 1;
     if (got != ERROR_SUCCESS) return -1;
     return light != 0 ? 1 : 0;
+}
+
+#define HIDDEN_BITS (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)
+
+/* A full path, with what Windows wants in front of a long one. */
+static wchar_t *long_path(const uint8_t *path, uint64_t len) {
+    wchar_t *wide = to_wide(path, len);
+    wchar_t *full = same_path(wide);
+    free(wide);
+    if (full == NULL || wcslen(full) < MAX_PATH || wcsncmp(full, L"\\\\?\\", 4) == 0 || wcsncmp(full, L"\\\\.\\", 4) == 0) return full;
+    BOOL share = wcsncmp(full, L"\\\\", 2) == 0;
+    wchar_t *any = calloc(wcslen(full) + 9u, sizeof *any);
+    if (any != NULL) {
+        wcscpy(any, share ? L"\\\\?\\UNC\\" : L"\\\\?\\");
+        wcscat(any, share ? full + 2 : full);
+    }
+    free(full);
+    return any;
+}
+
+/* Who may use a file. Must be freed with `free`. NULL when Windows does not say. */
+static PSECURITY_DESCRIPTOR read_rules(const wchar_t *path) {
+    DWORD need = 0;
+    GetFileSecurityW(path, DACL_SECURITY_INFORMATION, NULL, 0, &need);
+    if (need == 0) return NULL;
+    PSECURITY_DESCRIPTOR held = calloc(1, need);
+    if (held != NULL && !GetFileSecurityW(path, DACL_SECURITY_INFORMATION, held, need, &need)) { free(held); return NULL; }
+    return held;
+}
+
+/* Whether files on the disk or share of `path` can have rules at all. Most USB sticks have none. */
+static BOOL disk_has_rules(const wchar_t *path) {
+    size_t n = wcslen(path) + 2u;
+    wchar_t *root = calloc(n, sizeof *root);
+    DWORD can = FILE_PERSISTENT_ACLS;
+    if (root != NULL && GetVolumePathNameW(path, root, (DWORD)n)) GetVolumeInformationW(root, NULL, 0, NULL, NULL, &can, NULL, 0);
+    free(root);
+    return (can & FILE_PERSISTENT_ACLS) != 0;
+}
+
+static BOOL parts_of(PSECURITY_DESCRIPTOR held, PACL *rules, SECURITY_DESCRIPTOR_CONTROL *control) {
+    BOOL there = FALSE;
+    BOOL usual = FALSE;
+    DWORD revision = 0;
+    *rules = NULL;
+    return GetSecurityDescriptorControl(held, control, &revision) && GetSecurityDescriptorDacl(held, &there, rules, &usual);
+}
+
+/* `but` are flags of a rule that may differ. */
+static BOOL same_rules(PSECURITY_DESCRIPTOR a, PSECURITY_DESCRIPTOR b, BYTE but) {
+    PACL x, y;
+    SECURITY_DESCRIPTOR_CONTROL p, q;
+    if (!parts_of(a, &x, &p) || !parts_of(b, &y, &q) || ((p ^ q) & SE_DACL_PROTECTED) != 0) return FALSE;
+    /* No list lets everybody in, and an empty one nobody. */
+    if (x == NULL || y == NULL) return x == y;
+    if (x->AceCount != y->AceCount) return FALSE;
+    for (DWORD i = 0; i < x->AceCount; i++) {
+        void *r, *s;
+        if (!GetAce(x, i, &r) || !GetAce(y, i, &s)) return FALSE;
+        ACE_HEADER *g = r, *h = s;
+        if (g->AceType != h->AceType || g->AceSize != h->AceSize || ((g->AceFlags ^ h->AceFlags) & ~but) != 0) return FALSE;
+        if (memcmp(g + 1, h + 1, g->AceSize - sizeof *g) != 0) return FALSE;
+    }
+    return TRUE;
+}
+
+/* Whether `held`, the rules of `path`, are what any new file in its folder gets. Not every rule from a folder is
+ * marked as inherited: in a folder that was never marked itself, as on many second disks, none is. */
+static BOOL rules_of_folder(const wchar_t *path, PSECURITY_DESCRIPTOR held) {
+    const wchar_t *cut = wcsrchr(path, L'\\');
+    wchar_t *folder = cut == NULL ? NULL : calloc((size_t)(cut - path) + 2u, sizeof *folder);
+    if (folder == NULL) return FALSE;
+    /* With the backslash, which the root of a disk needs. */
+    memcpy(folder, path, ((size_t)(cut - path) + 1u) * sizeof *folder);
+    PSECURITY_DESCRIPTOR above = read_rules(folder);
+    PSECURITY_DESCRIPTOR fresh = NULL;
+    HANDLE me = NULL;
+    GENERIC_MAPPING rights = { FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS };
+    BOOL same = above != NULL && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &me)
+             && CreatePrivateObjectSecurityEx(above, NULL, &fresh, NULL, FALSE, SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_CHECK, me, &rights)
+             && same_rules(held, fresh, INHERITED_ACE);
+    if (fresh != NULL) DestroyPrivateObjectSecurity(&fresh);
+    if (me != NULL) CloseHandle(me);
+    free(above);
+    free(folder);
+    return same;
+}
+
+/* 1 when the file is hidden, or when it has other rules about who may use it than its folder gives. */
+int64_t ide_dialog_own_rules(const uint8_t *path, uint64_t path_len) {
+    wchar_t *file = long_path(path, path_len);
+    int64_t own = FAILED_CODE;
+    if (file == NULL) return own;
+    DWORD bits = GetFileAttributesW(file);
+    if (bits != INVALID_FILE_ATTRIBUTES && (bits & HIDDEN_BITS) != 0) own = 1;
+    else if (bits != INVALID_FILE_ATTRIBUTES && !disk_has_rules(file)) own = 0;
+    else if (bits != INVALID_FILE_ATTRIBUTES) {
+        PSECURITY_DESCRIPTOR held = read_rules(file);
+        PACL rules;
+        SECURITY_DESCRIPTOR_CONTROL control;
+        if (held != NULL && parts_of(held, &rules, &control)) {
+            own = rules == NULL || (control & SE_DACL_PROTECTED) != 0 ? 1 : 0;
+            for (DWORD i = 0; own == 0 && i < rules->AceCount; i++) {
+                void *rule;
+                if (!GetAce(rules, i, &rule) || (((ACE_HEADER *)rule)->AceFlags & INHERITED_ACE) == 0) own = 1;
+            }
+            if (own == 1 && rules != NULL && (control & SE_DACL_PROTECTED) == 0 && rules_of_folder(file, held)) own = 0;
+        }
+        free(held);
+    }
+    free(file);
+    return own;
+}
+
+/* Whether another file may be put in the place of `path`, or it may be deleted, which needs the same right. */
+static BOOL replaceable(const wchar_t *path) {
+    HANDLE h = CreateFileW(path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() != ERROR_ACCESS_DENIED;
+    CloseHandle(h);
+    return TRUE;
+}
+
+/* The last error of Windows, as a code for dialogs.blood. */
+static int64_t last_error(void) {
+    switch (GetLastError()) {
+    case ERROR_ACCESS_DENIED: case ERROR_WRITE_PROTECT: case ERROR_NETWORK_ACCESS_DENIED: return ERRNO_CODE - 13; /* EACCES */
+    case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_BAD_NETPATH: return ERRNO_CODE - 2; /* ENOENT */
+    case ERROR_SHARING_VIOLATION: case ERROR_LOCK_VIOLATION: return ERRNO_CODE - 16; /* EBUSY */
+    case ERROR_DISK_FULL: case ERROR_HANDLE_DISK_FULL: case ERROR_DISK_QUOTA_EXCEEDED: return ERRNO_CODE - 28; /* ENOSPC */
+    default: return ERRNO_CODE - 5; /* EIO */
+    }
+}
+
+/* Makes the empty file `to`, which must not exist, with exactly the rules and the hidden bits of `from`.
+ * Leaves nothing behind when that does not work. RULES_CODE means that it can't have these rules, or could
+ * not be put in the place of another file with them. */
+int64_t ide_dialog_make_alike(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len) {
+    wchar_t *old = long_path(from, from_len);
+    wchar_t *file = long_path(to, to_len);
+    int64_t result = ERRNO_CODE - 5;
+    DWORD bits = old == NULL ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(old);
+    if (old != NULL && bits == INVALID_FILE_ATTRIBUTES) result = last_error();
+    if (file != NULL && bits != INVALID_FILE_ATTRIBUTES) {
+        BOOL ruled = disk_has_rules(old);
+        BOOL can = replaceable(old);
+        PSECURITY_DESCRIPTOR held = ruled ? read_rules(old) : NULL;
+        SECURITY_ATTRIBUTES made = { sizeof made, held, FALSE };
+        DWORD hide = (bits & HIDDEN_BITS) != 0 ? bits & HIDDEN_BITS : FILE_ATTRIBUTE_NORMAL;
+        /* Nobody else can open it before its rules are right. DELETE, so that it can always be taken away. */
+        HANDLE h = !can || (ruled && held == NULL) ? INVALID_HANDLE_VALUE
+                 : CreateFileW(file, GENERIC_WRITE | DELETE, 0, held == NULL ? NULL : &made, CREATE_NEW, hide, NULL);
+        /* Without its rules it could not be replaced either, so there is nothing to ask. */
+        if (!can) result = ERRNO_CODE - 13; /* EACCES */
+        else if (h == INVALID_HANDLE_VALUE) result = ruled && held == NULL ? RULES_CODE : last_error();
+        else {
+            BOOL ok = TRUE;
+            result = RULES_CODE;
+            if (ruled) {
+                PACL rules;
+                SECURITY_DESCRIPTOR_CONTROL control = 0;
+                /* Making a file marks its rules anew; this writes them as they were. */
+                if (parts_of(held, &rules, &control) && (control & SE_DACL_AUTO_INHERITED) != 0) SetSecurityDescriptorControl(held, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ);
+                SetFileSecurityW(file, DACL_SECURITY_INFORMATION, held);
+                PSECURITY_DESCRIPTOR now = read_rules(file);
+                ok = now != NULL && same_rules(held, now, 0);
+                free(now);
+            }
+            if (ok) ok = (GetFileAttributesW(file) & HIDDEN_BITS) == (bits & HIDDEN_BITS);
+            if (!ok) {
+                FILE_DISPOSITION_INFO gone = { TRUE };
+                SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof gone);
+            }
+            CloseHandle(h);
+            /* It must be possible to put it in the old one's place, or to take it away again. */
+            if (ok) {
+                /* A virus scanner may look at a new file for a moment. */
+                for (int i = 0; i < 5; i++) {
+                    h = CreateFileW(file, GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+                    if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+                    Sleep(8);
+                }
+                if (h == INVALID_HANDLE_VALUE && GetLastError() != ERROR_ACCESS_DENIED) result = last_error();
+                if (h != INVALID_HANDLE_VALUE) {
+                    CloseHandle(h);
+                    result = 0;
+                } else {
+                    /* The one who made a file may always change its rules, here to none, which lets everybody in. */
+                    SECURITY_DESCRIPTOR open;
+                    if (InitializeSecurityDescriptor(&open, SECURITY_DESCRIPTOR_REVISION) && SetSecurityDescriptorDacl(&open, TRUE, NULL, FALSE)) SetFileSecurityW(file, DACL_SECURITY_INFORMATION, &open);
+                    DeleteFileW(file);
+                }
+            }
+        }
+        free(held);
+    }
+    free(file);
+    free(old);
+    return result;
 }
 
 /* Files dropped on the window. The window library does not know WM_DROPFILES, so its window procedure is

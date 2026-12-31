@@ -38,6 +38,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Log file, messages in the corner, pictures to compare with | [#42](https://github.com/youssuf-abdulaziz/bloody-code/pull/42) |
 | Window size and position, package to install | [#43](https://github.com/youssuf-abdulaziz/bloody-code/pull/43) |
 | Fields on the settings page for fonts, lists and paths | [#44](https://github.com/youssuf-abdulaziz/bloody-code/pull/44) |
+| Access rules and the hidden flag of a file on saving | [#47](https://github.com/youssuf-abdulaziz/bloody-code/pull/47) |
 | Setup program, portable version, packages for Linux, command `bloody-code`, icon | [#48](https://github.com/youssuf-abdulaziz/bloody-code/pull/48) |
 | New logo: icon, welcome screen, setup program | [#53](https://github.com/youssuf-abdulaziz/bloody-code/pull/53) |
 | Names for screen readers | [#34](https://github.com/youssuf-abdulaziz/bloody-code/pull/34) |
@@ -47,10 +48,10 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 In the order in which it is planned. Every single gap is in [conformance.md](conformance.md).
 
 1. **The acceptance script and the measurements on a clean, slower computer** like the one the MVP names. On the fast laptop [all budgets that were measured pass](measurements.md).
-2. **By hand on Windows,** because a program can't show it: an input method for Japanese or Chinese, a screen reader, pasting into PowerShell, the clipboard, and resizing at several scalings. Also 100 tabs, a full disk and a folder without permission.
+2. **By hand on Windows,** because a program can't show it: an input method for Japanese or Chinese, a screen reader, pasting into PowerShell, the clipboard, and resizing at several scalings. Also a full disk. 100 tabs and a folder without permission work.
 3. **The check** in [conformance.md](conformance.md) once more, on the released version 0.1.0.
 
-Not planned and not in 0.1.0, still to be decided: text dropped from other programs, hard links and access rules on saving, limits for the queues, less motion, and the 2 seconds for an error to show.
+Not planned and not in 0.1.0, still to be decided: text dropped from other programs, limits for the queues, less motion, and the 2 seconds for an error to show.
 
 The packages are not signed yet. The license is MIT. Two things need Youssef, not code: agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
 
@@ -61,6 +62,7 @@ The packages are not signed yet. The license is MIT. Two things need Youssef, no
 - The command `bloody-code` is a program of its own, `apps/cli`: the app has no console on Windows, and on Linux it would hold the terminal. This was planned for Phase 3; `--goto` and `--wait` are there, and the shim named `code` is not.
 - The setup program lists the app under "Open with" and never makes it the one that opens a file type.
 - A folder opens where the window was when it was last open. Changing to another folder in the same window does not move it. After a change of the scaling the window can come back too small or too large once. A window that was moved away with a screen that is gone opens where a new one would.
+- Saving a file with several names (hard links) replaces it under one of them. Keeping them would mean writing into the old file, and the MVP forbids that, because a crash could then destroy it.
 - Folding goes by indentation, not by `blood lsp`, whose answers are about the last text without mistakes.
 - Several targets of a definition need no list, because `blood lsp` 0.0.26 always answers with one.
 - The marks for folding stay characters of the font. They look like the drawn icons, and the editor draws them with every picture.

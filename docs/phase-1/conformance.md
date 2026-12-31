@@ -10,9 +10,9 @@ What stands between this and the end of the phase, all of it explained below:
 | Someone new builds, tests and packages it with the README alone | Youssef, or one of the ten |
 | The script and the budgets on a clean computer like the one the MVP names | Whoever has such a computer |
 | A real keyboard for Japanese or Chinese, a screen reader, the clipboard, resizing at several scalings | A person at the computer |
-| Tests by hand: 100 tabs, a full disk, a folder without permission | Claude, for the most part |
+| A test by hand on Windows with a full disk | Whoever may set up a small disk there |
 | Agreement to the three [architecture decisions](../adr/) | Youssef |
-| Budgets measured on every change | Needs a computer that does it by itself. GitHub's checks are off since 2026-12-31, and before that they only ran the speed check of Phase 0 |
+| Budgets measured on every change | Needs a computer that does it by itself. GitHub's checks only run the speed check of Phase 0 |
 | Gaps in the app that nobody has decided on yet | [Listed on the page of the phase](README.md#what-is-left) |
 
 The rows still have to be checked again on the released version 0.1.0. No later phase starts before that.
@@ -41,7 +41,7 @@ The rows still have to be checked again on the released version 0.1.0. No later 
 | 7. Terminal | Partly | Pasting into PowerShell is open. After a clean `exit` the panel closes, as in VS Code, instead of keeping the last screen as the MVP says |
 | 8. Command palette, quick open | Met | |
 | 9. Settings, themes, keys | Partly | Every setting has a control on the settings page (`prefs_tests`). A list with a comment, a condition or a second value for the same name in it is only changed in the file. A setting that changed in the file while it was typed is not overwritten. `files.autoSave` is not on the page, and only `"off"` is accepted, as the MVP says |
-| 10. Saved state, recovery, changes on disk | Partly | Saving does not keep hard links or, on Windows, the hidden flag and the file's own access rules |
+| 10. Saved state, recovery, changes on disk | Met | `files_tests`, `disk_tests`, `recovery_tests`. What saving does not keep is in the [README of the app](../../apps/ide/README.md); hard links are [decided](README.md#decided-on-the-way) |
 | 11. Nothing blocks the window | Partly | Opening and saving files run on the window's thread, see [the architecture](#3-the-architecture). With 10 MB that takes 26 ms at most on a fast laptop, within the 50 ms |
 | 12. Keyboard, screen readers, platform | Partly | Names and roles are tested without a window. A real screen reader and less motion are open |
 | [Shortcuts](../mvp.md#commands-and-default-shortcuts-mvp) | Partly | All are bound as listed on Windows. `commands_tests` compares every shortcut that is shown with what it does. Three differ on macOS (Replace, Back, Forward) |
@@ -93,7 +93,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Language server and output of `blood` | Met | |
 | Views without a window | Met | |
 | Whole script against the packaged app | Tried | On Windows, for `8ce7578`. It does not run by itself |
-| By hand: two weeks of use, 100 tabs, full disk, no permission | Open | |
+| By hand: two weeks of use, 100 tabs, full disk, no permission | Partly | On Windows on 2026-12-31, with [#47](https://github.com/youssuf-abdulaziz/bloody-code/pull/47): 100 files opened as tabs, moved through and all there after a restart. In a folder and for a file that may not be written, the app says "Permission denied", the disk stays as it was and the text stays in the editor. A full disk was only tried on Linux, with the function that saves and not in the app. Two weeks of use are open |
 | All budgets on every change | Partly | `--measure-budgets` and `--measure-typing` measure all but the memory with a terminal and the first start after switching the computer on, with one command each, but nobody runs them for every change by itself |
 
 ## 2. The roadmap
@@ -121,7 +121,7 @@ Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel,
 | First-party code is Blood | Met | C only as a thin layer to Windows, in `pkg/ide_dialogs` |
 | Slow work never on the window's thread | **Differs** | Folders, the list of names, the server, the commands and the recovery copies have their own threads. Opening, saving, looking at open files, copying the text for recovery, ranking in quick open, Replace All and ending a terminal run on the window's thread |
 | Queues have a limit ([§3.3](../architecture.md#33-backpressure)) | **Differs** | Only the one for recovery copies |
-| Atomic saves, own copies after a crash, changes on disk | Partly | [§8.2](../architecture.md#82-atomic-writes-and-self-write-suppression), [§11.3](../architecture.md#113-recovery-journal). The checksum and damage at every byte are tested. Hard links and, on Windows, the hidden flag and own access rules are lost on saving |
+| Atomic saves, own copies after a crash, changes on disk | Partly | [§8.2](../architecture.md#82-atomic-writes-and-self-write-suppression), [§11.3](../architecture.md#113-recovery-journal). The checksum and damage at every byte are tested. A file of Windows keeps its hidden flag and its own access rules, with the exceptions in the [README of the app](../../apps/ide/README.md). Hard links are not kept, which is [decided](README.md#decided-on-the-way) |
 | A project can't choose which programs run | Met | `blood.lsp.path` and the shell only count from the user's own settings |
 | Old answers are dropped | Met | Server, index, folders, search |
 | Text knows nothing of windows; the editor builds on it | Met | `ide_text`, `ide_editor` |

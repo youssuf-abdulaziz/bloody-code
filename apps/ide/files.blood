@@ -52,12 +52,42 @@ fn open_document(path: str, lossy: bool) -> Document needs { std.sys.Fs } fails 
     d
 }
 
+/// The file is hidden or has rules of its own, and no other file could be made like it.
+@derive(Copy)
+struct RulesLost {}
+
+/// A file that is not there yet, one that keeps its rules, or one that gets those of its folder.
+@derive(Copy, Eq, Show)
+enum Put { New, Alike, Plain }
+
+/// Puts the text in the place of a file that is hidden or has rules of its own, and keeps both. The new file
+/// has the rules before it has the text. When this fails, the old file is as it was.
+fn replace_alike(real: str, text: str) needs { std.sys.Fs, ide_dialogs.Dialogs } fails { std.sys.IoError, RulesLost } {
+    let beside = join_path(folder_of(real), "~${now()}.tmp")
+    match ide_dialogs.Dialogs.make_alike(real, beside) {
+        .Made => {}
+        .Rules => fail RulesLost {}
+        .Failed { errno } => fail std.sys.IoError { kind: if errno == 13i32 { .Denied } else { .Other { code: errno } }, path: real.clone() }
+    }
+    let made: Result<(), std.sys.IoError> = try {
+        let fd = std.sys.Fs.open(beside, .WriteOnly)?
+        let wrote: Result<(), std.sys.IoError> = try { std.sys.Fs.write_all(fd, std.bytes.of_str(text))?; std.sys.Fs.sync(fd, .Stable)? }
+        std.sys.Fs.close(move fd)?
+        if wrote is .Err(e) { fail e }
+        std.sys.Fs.rename(beside, real)?
+    }
+    if made is .Err(e) {
+        std.sys.Fs.remove(beside) ?? ()
+        fail e
+    }
+}
+
 /// Replaces a file in one step, so a crash or a full disk leaves the old contents whole.
-fn write_file(real: str, exists: bool, text: str) -> Option<Stamp> needs { std.sys.Fs } fails { std.sys.IoError } {
-    if exists {
+fn write_file(real: str, text: str, how: Put) -> Option<Stamp> needs { std.sys.Fs, ide_dialogs.Dialogs } fails { std.sys.IoError, RulesLost } {
+    if how != .New {
         // Replacing a file needs no permission to write to it, so a read-only one has to be asked about.
         std.sys.Fs.close(std.sys.Fs.open(real, .WriteOnly)?)?
-        std.sys.Fs.write(real, std.bytes.of_str(text))?
+        if how == .Alike && ide_dialogs.Dialogs.has_own_rules(real) { replace_alike(real, text)? } else { std.sys.Fs.write(real, std.bytes.of_str(text))? }
     } else {
         // `write` would let only this user read a new file.
         std.sys.Fs.write_durable(real, text, .Stable)?
@@ -72,25 +102,28 @@ fn holds(real: str, digest: Digest) -> bool needs { std.sys.Fs } {
 }
 
 /// Writes a document to `path` and says so in the status bar. Returns false when it is still unsaved.
-fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.sys.Fs } {
+/// `how` says what the user has agreed to: `Replace` what another program wrote, or `Unruled`.
+fn App.store(mut s: App, i: u64, path: str, how: SaveHow) -> bool needs { std.sys.Fs, ide_dialogs.Dialogs } {
     let name = file_name(path)
     let began = now()
     try {
         let (real, now) = look_up(path)?
-        if !replace && now is .Some(_) && now != s.docs[i].stamp && !holds(real, s.docs[i].disk) {
+        if how != .Replace && now is .Some(_) && now != s.docs[i].stamp && !holds(real, s.docs[i].disk) {
             // One question at a time: the first one stays.
             if s.question is .Some(.Replace { .. }) {
                 s.warn("${name} was not saved: another program changed it")
                 return false
             }
-            s.question = .Some(.Replace { id: s.docs[i].id })
+            s.question = .Some(.Replace { id: s.docs[i].id, rules: false })
             s.refocus = true
             return false
         }
         let c = s.settings
         s.docs[i].tidy(c)
         let text = s.docs[i].format.encode(s.docs[i].buffer.text())
-        s.docs[i].stamp = write_file(real, now is .Some(_), text)?
+        // The version that was agreed to be replaced is not asked about again.
+        if how == .Replace && path == s.docs[i].path { s.docs[i].stamp = now }
+        s.docs[i].stamp = write_file(real, text, if now is .None { .New } else if how == .Unruled { .Plain } else { .Alike })?
         s.docs[i].disk = Digest.of(text)
         s.docs[i].one_line = s.docs[i].one_line && s.docs[i].buffer.line_count() == 1u64
         s.docs[i].gone = false
@@ -110,6 +143,16 @@ fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.s
             s.warn("Could not save ${name}: ${kind.message()}")
             false
         }
+        RulesLost { .. } => {
+            // Only one question at a time, and about the file that the tab has.
+            if path != s.docs[i].path || s.question is .Some(.Replace { .. }) {
+                s.warn("${name} was not saved: its own access rules or its hidden flag would be lost")
+                return false
+            }
+            s.question = .Some(.Replace { id: s.docs[i].id, rules: true })
+            s.refocus = true
+            false
+        }
     }
 }
 
@@ -121,7 +164,7 @@ fn dialog_failed(mut s: App, e: ide_dialogs.DialogError) {
 /// Saves a document, asking for a name when it has none or is getting another.
 fn App.save(mut s: App, i: u64, how: SaveHow) -> bool needs { std.sys.Fs, ide_dialogs.Dialogs } {
     let old = s.docs[i].path.clone()
-    if old.len() > 0u64 && how != .Rename { return s.store(i, old, how == .Replace) }
+    if old.len() > 0u64 && how != .Rename { return s.store(i, old, how) }
     let name = s.docs[i].name()
     let folder = old[..old.len() - (if old.len() > 0u64 { name.len() } else { 0u64 })].clone()
     s.refocus = true
@@ -135,7 +178,7 @@ fn App.save(mut s: App, i: u64, how: SaveHow) -> bool needs { std.sys.Fs, ide_di
             return false
         }
         // The dialog has already asked about replacing an existing file.
-        s.store(i, path, true)
+        s.store(i, path, .Replace)
     } catch {
         e => { dialog_failed(mut s, e); false }
     }
@@ -244,8 +287,9 @@ enum Closing {
 enum Question {
     /// Whether to save before `App.closing`.
     Unsaved
-    /// Whether to replace the version another program wrote.
-    Replace { id: u64 }
+    /// Whether to replace the version another program wrote, or with `rules`, a file whose own access rules or
+    /// hidden flag that would cost.
+    Replace { id: u64, rules: bool }
     /// Whether to delete `App.deleting`.
     Delete { folder: bool }
     /// Whether to open the first of `App.waiting`, although it is large or, with `lossy`, not all of it is UTF-8.
@@ -281,7 +325,7 @@ fn App.save_all(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
         let i = s.index_of(id) ?? continue
         if s.save(i, .Plain) { done += 1u64 } else if failed.len() == 0u64 { failed = s.status.clone() }
     }
-    if s.question is .Some(.Replace { id }) {
+    if s.question is .Some(.Replace { id, .. }) {
         s.saving_all = .Some(id)
         // A tab that was to be closed next waits for the answer.
         s.closing = .None
@@ -339,9 +383,9 @@ fn App.remove_document(mut s: App, id: u64) {
 
 fn App.answer(mut s: App, a: Answer) {
     s.refocus = true
-    if s.question is .Some(.Replace { id }) {
+    if s.question is .Some(.Replace { id, rules }) {
         s.question = .None
-        if a == .Save { s.requests.push(.Save { id, how: .Replace, closing: false }) } else { s.saving_all = .None }
+        if a == .Save { s.requests.push(.Save { id, how: if rules { .Unruled } else { .Replace }, closing: false }) } else { s.saving_all = .None }
         return
     }
     if s.question is .Some(.Delete { .. }) {
@@ -388,9 +432,13 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
             if closing && s.closing is .None { return }
             let i = s.index_of(id) ?? return
             // One that could not be written ends Save All, so that the reason stays to be read.
-            let on = how == .Replace && s.saving_all == .Some(id)
+            let on = (how == .Replace || how == .Unruled) && s.saving_all == .Some(id)
             s.saving_all = .None
-            if !s.save(i, how) { if closing || s.question is .Some(.Replace { .. }) { s.closing = .None } } else if on {
+            if !s.save(i, how) { 
+                if closing || s.question is .Some(.Replace { .. }) { s.closing = .None }
+                // A second question about the same file.
+                if on && s.question is .Some(.Replace { id: asked, .. }) && asked == id { s.saving_all = .Some(id) }
+            } else if on {
                 let name = s.docs[i].name()
                 s.save_all()
                 if s.status.len() == 0u64 && s.question is .None { s.status = "Saved ${name}" }

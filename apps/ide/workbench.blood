@@ -128,7 +128,7 @@ enum Msg {
 }
 
 @derive(Copy, Eq, Show)
-enum SaveHow { Plain, Rename, Replace }
+enum SaveHow { Plain, Rename, Replace, Unruled }
 
 /// Something `update` wants from the outside world. The app loop serves these in order.
 enum Request {
