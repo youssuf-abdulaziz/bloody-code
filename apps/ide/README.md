@@ -9,7 +9,7 @@ The Bloody Code app: a file tree, tabs, the editor, the integrated terminal and 
 
 `Ctrl+S` saves, `Ctrl+Shift+S` saves under another name, `Ctrl+N` and `Ctrl+O` start and open files, and
 `Ctrl+W` or a middle click closes a tab. Closing something with unsaved changes asks first.
-When the tabs don't fit, the mouse wheel moves them, and the button beside them lists every open file.
+On Windows, files dropped on the window open in tabs, and a folder becomes the open folder. When the tabs don't fit, the mouse wheel moves them, and the button beside them lists every open file.
 
 `Ctrl+B` shows and hides the file tree, and `Ctrl+Shift+E` goes to it. Arrow keys, `Home`, `End`, `Page Up`
 and `Page Down` move through it. A click or `Space` opens a file as a preview, which the next preview

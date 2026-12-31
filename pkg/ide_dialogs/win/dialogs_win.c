@@ -248,3 +248,73 @@ int64_t ide_dialog_light(void) {
     if (got != ERROR_SUCCESS) return -1;
     return light != 0 ? 1 : 0;
 }
+
+/* Files dropped on the window. The window library does not know WM_DROPFILES, so its window procedure is
+ * wrapped. Everything here runs on the thread that owns the window. */
+static HWND drop_window;
+static WNDPROC drop_next;
+static uint8_t *drop_paths;
+static uint64_t drop_used;
+
+static void keep_dropped(HDROP drop) {
+    UINT count = DragQueryFileW(drop, 0xFFFFFFFFu, NULL, 0);
+    for (UINT i = 0; i < count; i++) {
+        UINT chars = DragQueryFileW(drop, i, NULL, 0);
+        wchar_t *path = calloc((size_t)chars + 1u, sizeof *path);
+        if (path == NULL) return;
+        if (DragQueryFileW(drop, i, path, chars + 1u) > 0) {
+            /* A UTF-16 unit takes at most three bytes. */
+            uint64_t cap = drop_used + (uint64_t)chars * 3u + 1u;
+            uint8_t *more = realloc(drop_paths, (size_t)cap);
+            if (more != NULL) {
+                drop_paths = more;
+                put_path(drop_paths, cap, &drop_used, NULL, path);
+            }
+        }
+        free(path);
+    }
+}
+
+static LRESULT CALLBACK drop_proc(HWND window, UINT message, WPARAM wide, LPARAM low) {
+    WNDPROC next = drop_next;
+    if (message == WM_DROPFILES) {
+        keep_dropped((HDROP)wide);
+        DragFinish((HDROP)wide);
+        SetForegroundWindow(window);
+        return 0;
+    }
+    if (message == WM_NCDESTROY) {
+        drop_window = NULL;
+        SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)next);
+    }
+    return CallWindowProcW(next, window, message, wide, low);
+}
+
+static BOOL CALLBACK find_main(HWND window, LPARAM found) {
+    wchar_t name[32];
+    if (GetClassNameW(window, name, 32) == 0 || wcscmp(name, L"BloodUiWindowClass") != 0) return TRUE;
+    if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) != NULL) return TRUE;
+    *(HWND *)found = window;
+    return FALSE;
+}
+
+/* Paths dropped since the last call, each followed by a NUL. With too little room in `out` nothing is
+ * taken, and the room that is needed comes back. The first call with a window on screen lets files in. */
+int64_t ide_dialog_dropped(uint8_t *out, uint64_t out_cap) {
+    if (drop_window == NULL) {
+        HWND window = NULL;
+        EnumThreadWindows(GetCurrentThreadId(), find_main, (LPARAM)&window);
+        if (window == NULL) return 0;
+        drop_next = (WNDPROC)GetWindowLongPtrW(window, GWLP_WNDPROC);
+        if (drop_next == NULL || SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)drop_proc) == 0) return FAILED_CODE;
+        drop_window = window;
+        DragAcceptFiles(window, TRUE);
+    }
+    uint64_t used = drop_used;
+    if (used == 0 || used > out_cap) return (int64_t)used;
+    memcpy(out, drop_paths, (size_t)used);
+    free(drop_paths);
+    drop_paths = NULL;
+    drop_used = 0;
+    return (int64_t)used;
+}

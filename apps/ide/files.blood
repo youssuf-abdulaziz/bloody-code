@@ -168,6 +168,28 @@ fn App.open_files(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     } catch { e => dialog_failed(mut s, e) }
 }
 
+/// Opens what was dropped on the window. One folder becomes the open folder, and among files a folder
+/// does nothing. Returns whether there was anything.
+fn App.take_dropped(mut s: App) -> bool needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    let paths = ide_dialogs.Dialogs.dropped()
+    // A question comes first.
+    if paths.len() == 0u64 || s.question is .Some(_) { return false }
+    s.finish_composing()
+    s.end_edit(false)
+    s.pick = .None
+    s.prefs = .None
+    s.bar = .None
+    s.keys_shown = false
+    s.refocus = true
+    s.status = ""
+    if paths.len() == 1u64 && is_folder(paths[0u64]) { s.switch_folder(paths[0u64]) } else {
+        s.focus = .Editor
+        for path in paths { if !is_folder(path) { s.open_path(path) } }
+    }
+    s.settle()
+    true
+}
+
 /// Opens a tab at the end and shows it. An untouched empty one makes way for it.
 fn App.add_document(mut s: App, move d: Document) {
     let first = s.docs[0]
