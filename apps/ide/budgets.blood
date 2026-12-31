@@ -40,6 +40,7 @@ const MAX_LOST_NS: u64 = 2_000_000_000u64
 const PATIENCE_NS: u64 = 30_000_000_000u64
 
 /// How long the window was busy without looking at new input.
+@derive(Copy)
 struct Waits {
     turns: u64 = 0
     longest: u64 = 0
