@@ -28,10 +28,9 @@ The Windows programs are not signed yet, so Windows may warn before it starts th
 ## Use
 
 ```sh
-bloody-code .                        # open this folder
-bloody-code --goto src/main.blood:12 # open a file at a line
-git config --global core.editor "bloody-code --wait"
-```
+bcode .                        # open this folder (alias for bloody-code)
+bcode --goto src/main.blood:12 # open a file at a line
+git config --global core.editor "bcode --wait"
 
 The [user guide](docs/user-guide.md) covers the editor, its shortcuts and its settings.
 

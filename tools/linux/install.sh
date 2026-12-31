@@ -1,6 +1,5 @@
 #!/bin/sh
-# Installs Bloody Code for the current user, without root: the program in ~/.local/lib/bloody-code, the command
-# bloody-code in ~/.local/bin, and an entry in the menu. Running it again brings a newer version.
+# Installs Bloody Code for the current user, without root: the program in ~/.local/lib/bloody-code, the commands bloody-code and bcode, and an entry in the menu. Running it again brings a newer version.
 #
 #   ./install.sh [--prefix FOLDER]
 set -eu
@@ -16,6 +15,11 @@ to=$prefix/lib/bloody-code
 if [ -e "$prefix/bin/bloody-code" ] && [ ! -L "$prefix/bin/bloody-code" ]; then
     echo "$prefix/bin/bloody-code is there already and is not from this installer. Nothing was changed." >&2; exit 1
 fi
+
+if [ -e "$prefix/bin/bcode" ] && [ ! -L "$prefix/bin/bcode" ]; then
+    echo "$prefix/bin/bcode is there already and is not from this installer. Nothing was changed." >&2; exit 1
+fi
+
 if [ -e "$to" ] && [ ! -e "$to/version.txt" ]; then
     echo "$to is there already and is not from this installer. Nothing was changed." >&2; exit 1
 fi
@@ -37,6 +41,7 @@ mv "$new/new" "$to"
 rm -rf "${new:?}"
 # The whole path, because ~/.local/bin can itself be a link to another place.
 ln -sfn "$to/bin/bloody-code" "$prefix/bin/bloody-code"
+ln -sfn "$to/bin/bloody-code" "$prefix/bin/bcode"
 
 for size in 48 128 256; do
     mkdir -p "$prefix/share/icons/hicolor/${size}x$size/apps"
@@ -49,7 +54,7 @@ program=$(printf '%s' "$to/bloody-code" | sed 's/[\\"`$]/\\\\&/g; s/%/%%/g; s/[&
 sed "s|@PROGRAM@|$program|" "$from/share/bloody-code.desktop" > "$prefix/share/applications/bloody-code.desktop"
 if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q "$prefix/share/applications" || true; fi
 
-echo "Bloody Code $(cat "$to/version.txt") is installed. It is in the menu, and in a terminal it is: bloody-code"
+echo "Bloody Code $(cat "$to/version.txt") is installed. It is in the menu, and in a terminal it is: bloody-code (or bcode)"
 missing=$(ldd "$to/bloody-code" 2>/dev/null | sed -n 's/^[[:space:]]*\(.*\) => not found$/  \1/p')
 if [ -n "$missing" ]; then echo "It does not start yet, because these libraries are missing:"; echo "$missing"; fi
 case ":$PATH:" in
