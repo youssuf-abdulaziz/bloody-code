@@ -14,6 +14,8 @@ enum Msg {
     EditorDown { x: f32, y: f32, clicks: u32, extend: bool }
     EditorDrag { x: f32, y: f32 }
     EditorUp
+    /// The mouse let go of the selected text.
+    EditorDrop { copy: bool }
     /// The mouse passes over the text without a button down.
     EditorHover { x: f32, y: f32 }
     /// It left the text.
@@ -257,6 +259,8 @@ struct App {
     terminal_asks: bool = false
     /// The left button went down in the editor and is still held.
     dragging: bool = false
+    /// The press was on the selected text.
+    carry: Option<Carry> = .None
     /// The keyboard must move to `focus_id` after the next frame.
     refocus: bool = false
     status: str = ""
@@ -625,6 +629,7 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
     s.docs[i].vp.first_line = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), top) }
     let step = if precise { dx.to_f64() } else { (dx / wheel_points()).to_f64() * s.metrics.char_width }
     s.docs[i].vp.scroll_x = std.f64.max(s.docs[i].vp.scroll_x + step, 0.0)
+    s.carry_on()
 }
 
 /// Handles one message, and leaves the document ready to draw: the window may draw right after this.
@@ -705,7 +710,7 @@ fn App.pasting(s: App) -> bool {
 }
 
 fn is_editor_input(msg: Msg) -> bool {
-    msg is .EditorKey { .. } || msg is .EditorText { .. } || msg is .EditorDown { .. } || msg is .EditorDrag { .. } || msg is .EditorUp || msg is .EditorComposing { .. } || msg is .EditorBlur
+    msg is .EditorKey { .. } || msg is .EditorText { .. } || msg is .EditorDown { .. } || msg is .EditorDrag { .. } || msg is .EditorDrop { .. } || msg is .EditorUp || msg is .EditorComposing { .. } || msg is .EditorBlur
 }
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
@@ -727,6 +732,8 @@ fn is_blur(msg: Msg) -> bool {
 fn editor_input(mut s: App, msg: Msg) {
     // It may have waited for a paste, together with the keys before it.
     if !(msg is .CycleTab { .. } || msg is .EditorBlur) { s.cycle = .None }
+    // Anything but the mouse going on lets go of the text it holds.
+    if s.carry is .Some(_) && !(msg is .EditorDrag { .. } || msg is .EditorDrop { .. }) { s.carry = .None; s.dragging = false }
     // Going on in the editor calls off a search that has not got to its match yet.
     if msg is .EditorKey { .. } || msg is .EditorDown { .. } { s.find.jump = .None }
     match msg {
@@ -829,6 +836,12 @@ fn editor_input(mut s: App, msg: Msg) {
             }
             let at = s.position_at(x, y)
             let i = s.active
+            if clicks == 1u32 && !extend && s.on_selection(x, y) {
+                s.carry = .Some(Carry { doc: s.docs[i].id, revision: s.docs[i].buffer.revision(), from: at, x, y })
+                s.focus = .Editor
+                s.dragging = true
+                return
+            }
             s.docs[i].move_to(at, extend)
             if clicks == 2u32 {
                 let word = s.docs[i].word_at(at)
@@ -845,6 +858,8 @@ fn editor_input(mut s: App, msg: Msg) {
             s.dragging = clicks < 2u32
         }
         .EditorUp => { s.dragging = false }
+        .EditorDrop { copy } => s.drop_carried(copy)
+        .EditorDrag { x, y } if s.carry is .Some(_) => s.carry_to(x, y)
         .EditorDrag { x, y } => {
             let at = s.drag_position(x, y)
             let i = s.active

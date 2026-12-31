@@ -513,6 +513,20 @@ pub fn TextBuffer.history_anchor(b: TextBuffer) -> Position { b.history_anchor }
 /// place it took text from.
 pub fn TextBuffer.history_caret(b: TextBuffer) -> Position { b.history_caret }
 
+/// The first and the last line of what the next `undo` or `redo` puts in another order: as much text with
+/// as many line breaks goes in as comes out. `.None` for any other step.
+pub fn TextBuffer.next_reorder(b: TextBuffer, redo: bool) -> Option<(u64, u64)> {
+    let n = if redo { b.redo.len() } else { b.undo.len() }
+    if n == 0u64 { return .None }
+    if redo { b.redo[n - 1u64].reordered() } else { b.undo[n - 1u64].reordered() }
+}
+
+fn Edit.reordered(e: Edit) -> Option<(u64, u64)> {
+    if e.removed.len() != e.inserted.len() { return .None }
+    let breaks = newlines(e.removed)
+    if breaks > 0u64 && breaks == newlines(e.inserted) { .Some((e.line, e.line + breaks)) } else { .None }
+}
+
 pub fn TextBuffer.undo(mut b: TextBuffer) -> bool {
     b.typing = false
     if b.undo.len() == 0 {

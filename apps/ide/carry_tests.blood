@@ -1,0 +1,143 @@
+namespace ide
+
+/// Drags from one cell to another.
+fn Bench.carry(mut b: Bench, from: (f64, f64), to: (f64, f64), mods: ui.Mods) {
+    b.click(from.0, from.1, true)
+    let (x, y) = b.at_cell(to.0, to.1)
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.frame()
+    // Only an event of the window itself says which keys are held.
+    let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, mods: ui.mods_to_bits(mods).to_u32(), a: 0, b: 0, t_ns: 1u64 }
+    let _ = ui.engine.dispatch_host_event_with(up, mut b.w, mut b.s, no_terminal, on)
+    b.frame()
+}
+
+fn Bench.selected(b: Bench) -> str { b.s.docs[b.s.active].selected_text() }
+
+test "selected text is dragged to another place, and one undo brings it back" {
+    let b = bench("one two three\nfour\n")
+    b.s.docs[0].select(pos(0, 0), pos(0, 4))
+    b.carry((1.0, 0.0), (8.0, 0.0), ui.Mods {})
+    assert b.text() == "two one three\nfour\n" && b.selected() == "one " && b.caret() == (0u64, 8u64)
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.text() == "one two three\nfour\n" && b.selected() == "one "
+    // Up, over a line break.
+    b.s.docs[0].select(pos(0, 8), pos(1, 2))
+    b.carry((9.0, 0.0), (0.0, 0.0), ui.Mods {})
+    assert b.text() == "three\nfoone two ur\n" && b.selected() == "three\nfo"
+    b.key(.Char { ch: 'z' }, CTRL)
+    b.key(.Char { ch: 'y' }, CTRL)
+    assert b.text() == "three\nfoone two ur\n" && b.selected() == "three\nfo"
+}
+
+test "with Ctrl held at the end the text is copied" {
+    let b = bench("one two\n")
+    b.s.docs[0].select(pos(0, 0), pos(0, 3))
+    b.carry((1.0, 0.0), (7.0, 0.0), CTRL)
+    assert b.text() == "one twoone\n" && b.selected() == "one"
+}
+
+test "a click on the selection puts the caret there, and a drop on itself changes nothing" {
+    let b = bench("one two three\n")
+    b.s.docs[0].select(pos(0, 0), pos(0, 7))
+    b.click(2.0, 0.0, false)
+    assert b.caret() == (0u64, 2u64) && b.selected() == "" && !b.s.dragging
+    b.s.docs[0].select(pos(0, 0), pos(0, 7))
+    b.carry((1.0, 0.0), (5.0, 0.0), ui.Mods {})
+    b.carry((3.0, 0.0), (7.0, 0.0), ui.Mods {})
+    assert b.text() == "one two three\n" && b.selected() == "one two" && !b.s.docs[0].buffer.is_modified()
+    // Beside the selection a drag selects as before.
+    b.carry((9.0, 0.0), (11.0, 0.0), ui.Mods {})
+    assert b.selected() == "hr"
+}
+
+test "Escape or typing lets go of what is dragged" {
+    let b = bench("one two three\n")
+    b.s.docs[0].select(pos(0, 0), pos(0, 3))
+    b.click(1.0, 0.0, true)
+    let (x, y) = b.at_cell(10.0, 0.0)
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.frame()
+    assert b.s.drawn_caret() == pos(0, 10) && b.caret() == (0u64, 3u64)
+    b.key(.Escape, ui.Mods {})
+    assert b.s.drawn_caret() == pos(0, 3)
+    b.w.input_with(mut b.s, .Move { x: x + 9.0, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+    assert b.text() == "one two three\n" && b.selected() == "one"
+}
+
+test "only the selected characters can be held, not the line numbers or the space after a line" {
+    let b = bench("one two three\nfour\nfive\n")
+    b.s.docs[0].select(pos(0, 4), pos(0, 7))
+    let half = b.s.metrics.char_width.to_f32() / 2.0
+    let (x, y) = b.at_cell(4.0, 0.0)
+    assert !b.s.on_selection(x - b.s.main_left() - half, y - MAIN_TOP) && b.s.on_selection(x - b.s.main_left(), y - MAIN_TOP)
+    let (end, _) = b.at_cell(7.0, 0.0)
+    assert b.s.on_selection(end - b.s.main_left() - 3.0, y - MAIN_TOP) && !b.s.on_selection(end - b.s.main_left(), y - MAIN_TOP)
+    // Whole lines are selected, and the mouse presses on a number and beside the text.
+    b.s.docs[0].select(pos(0, 0), pos(2, 0))
+    b.carry((-3.0, 0.0), (0.0, 2.0), ui.Mods {})
+    assert b.text() == "one two three\nfour\nfive\n" && b.selected() == "one two three\nfour\n"
+    b.carry((9.0, 1.0), (2.0, 2.0), ui.Mods {})
+    assert b.text() == "one two three\nfour\nfive\n" && b.selected() == "\nfi"
+}
+
+test "the wheel moves the place to drop at, and a click stays where it was" {
+    let b = bench(numbered(200))
+    b.s.docs[0].select(pos(0, 0), pos(0, 4))
+    b.click(1.0, 0.0, true)
+    let (x, y) = b.at_cell(0.0, 5.0)
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Wheel { x, y, dy: wheel_points() * 30.0 }, no_terminal, on)
+    b.frame()
+    assert b.s.docs[0].vp.first_line > 0u64 && b.s.drawn_caret().line == b.s.docs[0].vp.first_line + 5u64
+    b.key(.Escape, ui.Mods {})
+    b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+    b.s.docs[0].vp.first_line = 0u64
+    b.frame()
+    b.click(2.0, 0.0, true)
+    b.w.input_with(mut b.s, .Wheel { x, y, dy: wheel_points() * 3.0 }, no_terminal, on)
+    b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+    assert b.caret() == (0u64, 2u64) && b.selected() == ""
+}
+
+test "folds go with their text when other text is dragged past them" {
+    let a = "fn a() {\n    x\n}\n"
+    let f = "fn b() {\n    y\n}\n"
+    let b = bench("${a}${f}end\n")
+    b.s.docs[0].close_folds([ide_editor.Fold { line: 3, last: 4 }])
+    assert b.folded() == [3u64]
+    b.s.docs[0].select(pos(0, 0), pos(3, 0))
+    assert b.s.docs[0].drop_selection(pos(6, 0), false)
+    assert b.text() == "${f}${a}end\n" && b.folded() == [0u64]
+    // A folded block itself, up and down.
+    b.s.docs[0].select(pos(0, 0), pos(3, 0))
+    assert b.s.docs[0].drop_selection(pos(6, 0), false)
+    assert b.text() == "${a}${f}end\n" && b.folded() == [3u64]
+    b.s.docs[0].select(pos(6, 0), pos(7, 0))
+    assert b.s.docs[0].drop_selection(pos(0, 0), false)
+    assert b.text() == "end\n${a}${f}" && b.folded() == [4u64]
+}
+
+test "text that is dropped at the end of a folded block is shown" {
+    let b = bench("fn b() {\n    y\n}\n    x\nend\n")
+    b.s.docs[0].close_folds([ide_editor.Fold { line: 0, last: 1 }])
+    b.s.docs[0].select(pos(3, 0), pos(4, 0))
+    assert b.s.docs[0].drop_selection(pos(2, 0), false)
+    assert b.text() == "fn b() {\n    y\n    x\n}\nend\n" && b.folded().len() == 0u64 && b.selected() == "    x\n"
+}
+
+test "undo and redo of a move leave the same block folded" {
+    let a = "fn a() {\n    x\n}\n"
+    let f = "fn b() {\n    y\n}\n"
+    let c = "fn c() {\n    z\n}\n"
+    let b = bench("${a}${f}${c}")
+    b.s.docs[0].close_folds([ide_editor.Fold { line: 3, last: 4 }])
+    b.s.docs[0].select(pos(0, 0), pos(3, 0))
+    assert b.s.docs[0].drop_selection(pos(9, 0), false)
+    assert b.text() == "${f}${c}${a}" && b.folded() == [0u64]
+    b.s.docs[0].history(false)
+    assert b.text() == "${a}${f}${c}" && b.folded() == [3u64] && b.selected() == a
+    b.s.docs[0].history(true)
+    assert b.text() == "${f}${c}${a}" && b.folded() == [0u64] && b.selected() == a
+}
