@@ -95,6 +95,6 @@ pub layer Dialogs.Live: Dialogs needs { DialogSys } {
         if need <= 0i64 { return [] }
         let out: Vec<u8> = std.Vec.filled(need.to_u64(), 0u8)
         let n = DialogSys.dropped(mut out)
-        try { split_paths(out, n)? } catch { .Unsupported | .NoTrash | .Failed => [] }
+        try { split_paths(out, n)? } catch { DialogError.Unsupported => [], DialogError.NoTrash => [], DialogError.Failed => [] }
     }
 }
