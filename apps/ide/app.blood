@@ -297,8 +297,12 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
 {
     if s.quit {
         // Typed on the settings page just before the window closed.
+        s.prefs = .None
+        s.status = ""
         for q in move std.mem.take(mut s.requests) { if move q is .WriteSetting { key, to } { s.write_setting(key, to) } }
-        return false
+        // The window stays once to say that it could not be written.
+        if s.status.len() == 0u64 { return false }
+        s.quit = false
     }
     let began = now()
     s.diary.aside = 0u64

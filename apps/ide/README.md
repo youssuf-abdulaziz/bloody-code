@@ -64,7 +64,7 @@ The edge between the side bar and the text, and the top of the panel, can be dra
 size again, and dragging one shut closes it. The arrows in the head of the panel ("Maximize Panel") make it as high as it can be. "View:
 Increase Current View Size" and "Decrease" do the same from the keyboard. Each folder keeps its sizes.
 
-`Ctrl+,` opens the settings page. It has a search box and a control for each setting, and every change counts at once: `Up` and `Down` choose a row, and `Enter` and `Shift+Enter` change it. Fonts, lists of files and paths are typed: `Enter` opens the field and keeps what is in it, and `Escape` leaves it as it was. A list with a comment or a condition in it is only changed in the file. The
+`Ctrl+,` opens the settings page. It has a search box and a control for each setting, and every change counts at once: `Up` and `Down` choose a row, and `Enter` and `Shift+Enter` change it. Fonts, lists of files and paths are typed: `Enter` opens the field and keeps what is in it, and `Escape` leaves it as it was. A list with a comment, a condition or a second value for the same name in it is only changed in the file. The
 page writes your own `settings.json` and leaves comments and other settings in it alone; it says so when the open project
 uses another value. "Open settings.json" shows the file itself, which works as well: saving it changes the app at once. It is
 in `%APPDATA%\Bloody Code\User` on Windows, `~/Library/Application Support/Bloody Code/User` on macOS and

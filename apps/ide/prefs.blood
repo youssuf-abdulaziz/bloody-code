@@ -290,7 +290,7 @@ fn App.prefs_act(mut s: App, act: PrefAct) {
         }
         .TypeWords { change } => {
             let .Some(p) = std.mem.take(mut s.prefs) else { return }
-            if std.mem.take(mut p.edit) is .Some(e) { let _ = e.field.apply_change(change); p.edit = .Some(move e) }
+            if std.mem.take(mut p.edit) is .Some(e) { if !e.sent { let _ = e.field.apply_change(change) }; p.edit = .Some(move e) }
             s.prefs = .Some(move p)
         }
         .EndWords { keep } => { let _ = s.end_words(keep) }
@@ -326,12 +326,12 @@ fn App.prefs_act(mut s: App, act: PrefAct) {
             s.refocus = true
         }
         .Enter { back } => {
-            if s.end_words(true) is .Wrong { return }
-            let .Some(p) = s.prefs else { return }
-            let shown = prefs_for(p.field.value)
-            if p.at >= shown.len() { return }
-            let key = shown[p.at].key.clone()
-            if shown[p.at].control is .Typed { .. } { s.prefs_act(.EditWords { key }) } else { s.requests.push(.WriteSetting { key: shown[p.at].key.clone(), to: .Next { back } }) }
+            let .Some(q) = s.prefs else { return }
+            let at = q.at
+            let shown = prefs_for(q.field.value)
+            if at >= shown.len() { return }
+            let key = shown[at].key.clone()
+            if shown[at].control is .Typed { .. } { s.prefs_act(.EditWords { key }) } else if !(s.end_words(true) is .Wrong) { s.requests.push(.WriteSetting { key, to: .Next { back } }) }
         }
         .Change { key, to } => {
             if s.end_words(true) is .Wrong { return }
@@ -378,14 +378,18 @@ fn App.write_setting(mut s: App, key: str, to: PrefChange) needs { std.sys.Fs } 
     let why = if was is .None && value == before.value_of(key) { "" } else { s.try_setting(key, value, was) }
     let own = s.own_settings()
     let .Some(p) = std.mem.take(mut s.prefs) else { if why.len() > 0u64 { s.status = why }; return }
-    p.error = why.clone()
+    // What was wrong with a field that is still open stays to be read.
+    if !(why.len() == 0u64 && p.edit is .Some(o) && o.key != key && o.refused) { p.error = why.clone() }
     p.own = move own
     p.typed = s.typed_prefs()
     let next = ""
-    if p.edit is .Some(e) {
-        if e.key == key {
-            s.refocus = true
-            if why.len() == 0u64 { next = e.next.clone(); p.edit = .None } else { p.show_edit(s.prefs_rows()) }
+    if std.mem.take(mut p.edit) is .Some(e) {
+        let mine = e.key == key
+        if mine { s.refocus = true }
+        if mine && why.len() == 0u64 { next = e.next.clone() } else {
+            if mine { e.sent = false; e.refused = true; e.next = "" }
+            p.edit = .Some(move e)
+            if mine { p.show_edit(s.prefs_rows()) }
         }
     }
     s.prefs = .Some(move p)

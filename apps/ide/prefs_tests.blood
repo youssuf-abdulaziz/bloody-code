@@ -227,8 +227,8 @@ test "lists are typed with commas between, and what counts from the start is swi
     assert words_value("files.exclude", .Globs, "*.{js,ts, *.log", "") is .Err(_)
     // What the file says for no reason stays there, on lines of its own when it had them.
     assert words_value("files.exclude", .Globs, s.words("files.exclude"), "{ \"**/.git\": true, \"*.tmp\": false }") == .Ok("{ \"**/.git\": true, \"*.tmp\": false }")
-    let lines = words_value("files.exclude", .Globs, "${s.words("files.exclude")}, *.log", "{\n        \"**/.git\": true\n    }")
-    assert lines == .Ok("{\n        \"**/.git\": true,\n        \"*.log\": true\n    }")
+    let lines = words_value("files.exclude", .Globs, "${s.words("files.exclude")}, *.log", "{\n    \"**/.git\": true\n  }")
+    assert lines == .Ok("{\n    \"**/.git\": true,\n    \"*.log\": true\n  }")
 }
 
 fn Bench.type_setting(mut b: Bench, key: str, text: str) needs { std.sys.Fs, ide_dialogs.Dialogs } {
@@ -374,8 +374,40 @@ fn readable(text: str, key: str, kind: Words) -> bool {
     can_type(s, text, key, kind)
 }
 
+test "one edit is written once, and what is wrong with it stays to be read" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        // Enter twice before the first one is served, and Enter in the search field.
+        let b = setting_field("{}", "files.associations")?
+        b.put("*.inc: cpp")
+        b.s.prefs_act(.EndWords { keep: true })
+        b.s.prefs_act(.EndWords { keep: true })
+        b.serve()
+        assert b.s.prefs is .Some(p) && p.error == "" && p.edit is .None
+        let c = setting_field("{}", "files.associations")?
+        c.put("*.inc: cpp")
+        c.s.prefs_act(.Enter { back: false })
+        c.serve()
+        assert c.s.settings.languages == [("*.inc", "cpp")] && c.s.prefs is .Some(q) && q.error == ""
+        // Another setting goes into the file, but this one can't.
+        let d = setting_field("{}", "files.associations")?
+        d.put("*.inc: cpp")
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{ \"files.associations\": { \"*.x\": \"c\" } }"))?
+        d.wait()
+        d.s.prefs_act(.Change { key: "editor.insertSpaces", to: .To { value: "false" } })
+        d.serve()
+        assert d.file()?.contains("insertSpaces") && d.s.prefs is .Some(r) && r.edit is .Some(_) && r.error.contains("at the same time")
+        // The setting that was asked for next is forgotten when the first one stays.
+        d.s.prefs_act(.EditWords { key: "files.exclude" })
+        d.serve()
+        assert d.s.prefs is .Some(t) && t.edit is .Some(e) && e.key == "files.associations" && e.next == ""
+    }
+}
+
 test "only what fits one line can be typed" {
     assert readable("{ \"files.exclude\": { \"*.a\": true, }, }", "files.exclude", .Globs)
     assert !readable("{ \"files.exclude\": { \"a\\tb\": true } }", "files.exclude", .Globs)
+    assert !readable("{ \"files.exclude\": { \"a\\u2028b\": true } }", "files.exclude", .Globs)
+    assert !readable("{ \"files\\u002eexclude\": { \"a\": true } }", "files.exclude", .Globs)
+    assert readable("", "files.exclude", .Globs) && readable("{}", "files.exclude", .Globs)
     assert !readable("{ \"blood.lsp.path\": [\"x\"] }", "blood.lsp.path", .Text)
 }

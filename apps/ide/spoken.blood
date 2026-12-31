@@ -57,13 +57,13 @@ fn App.spoken_problem(s: App, row: u64) -> str {
     spoken_parts([severity_word(m.severity), first_line(m.message), s.short_path(path), "line ${m.range.start.line + 1u64}"])
 }
 
-fn Pref.spoken(p: Pref, own: Settings) -> str {
+fn Pref.spoken(p: Pref, own: Settings, typed: Vec<str>) -> str {
     let value = own.value_of(p.key)
     let said = match p.control {
         .Switch => if value == "true" { "on" } else { "off" }
         .Choice { options } => { let name = ""; for o in options { if o.1 == value { name = o.0.clone() } }; name }
         .Number { .. } => plain_number(p.number(own))
-        .Typed { .. } => own.words(p.key)
+        .Typed { .. } => if typed.contains(p.key) { own.words(p.key) } else { "Edit in ${SETTINGS_NAME}" }
     }
     spoken_parts(["${p.group}: ${p.name}", said, p.about.clone()])
 }
@@ -85,7 +85,7 @@ fn App.spoken_row(s: App) -> str {
     if s.keys_shown { return "" }
     if s.prefs is .Some(p) {
         let shown = prefs_for(p.field.value)
-        return if p.at < shown.len() { spoken_parts([shown[p.at].spoken(p.own), place_of(p.at, shown.len())]) } else { "No settings found" }
+        return if p.at < shown.len() { spoken_parts([shown[p.at].spoken(p.own, p.typed), place_of(p.at, shown.len())]) } else { "No settings found" }
     }
     if s.tree.menu is .Some(m) { return if m.at < m.acts.len() { spoken_parts([m.acts[m.at].label(), m.acts[m.at].shortcut()]) } else { "" } }
     match s.focus {
