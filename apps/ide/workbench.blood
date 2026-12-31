@@ -140,6 +140,7 @@ enum Request {
     WriteSetting { key: str, to: PrefChange }
     OpenSettings { project: bool }
     SwitchFolder { path: str }
+    OpenDropped { paths: Vec<str> }
     /// `keep` opens it for good and moves the keyboard to it. Otherwise it is a preview.
     OpenFromTree { path: str, keep: bool }
     OpenAnyway { file: Waiting }

@@ -18,6 +18,8 @@ pub service Dialogs {
     fn reveal(path: str) fails { DialogError }
     /// Whether the user chose light windows for the whole system. `.None` when the system does not say.
     fn prefers_light() -> Option<bool>
+    /// Files and folders dropped on the window since the last call. Cheap enough to ask all the time.
+    fn dropped() -> Vec<str>
 }
 
 @derive(Copy, Eq, Show)
@@ -37,6 +39,7 @@ pub extern service DialogSys {
     fn trash(path: [u8]) -> i64 = "ide_dialog_trash"
     fn reveal(path: [u8]) -> i64 = "ide_dialog_reveal"
     fn light() -> i64 = "ide_dialog_light"
+    fn dropped(mut out: [u8]) -> i64 = "ide_dialog_dropped"
 }
 
 /// Room for thousands of files at once. Every path carries its whole folder.
@@ -85,5 +88,13 @@ pub layer Dialogs.Live: Dialogs needs { DialogSys } {
     fn prefers_light() -> Option<bool> {
         let code = DialogSys.light()
         if code < 0i64 { .None } else { .Some(code == 1i64) }
+    }
+    fn dropped() -> Vec<str> {
+        let none: Vec<u8> = []
+        let need = DialogSys.dropped(mut none)
+        if need <= 0i64 { return [] }
+        let out: Vec<u8> = std.Vec.filled(need.to_u64(), 0u8)
+        let n = DialogSys.dropped(mut out)
+        try { split_paths(out, n)? } catch { DialogError.Unsupported => [], DialogError.NoTrash => [], DialogError.Failed => [] }
     }
 }

@@ -27,3 +27,8 @@ int64_t ide_dialog_reveal(const uint8_t *path, uint64_t path_len) {
 }
 
 int64_t ide_dialog_light(void) { return -1; }
+
+int64_t ide_dialog_dropped(uint8_t *out, uint64_t out_cap) {
+    (void)out; (void)out_cap;
+    return -1;
+}
