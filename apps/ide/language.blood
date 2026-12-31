@@ -494,7 +494,7 @@ fn App.want_help(mut s: App) -> bool {
     let .Some(at) = s.help.over else { return false }
     if s.help.asked || now() - s.help.since < HOVER_AFTER_NS || s.is_busy() { return false }
     s.help.asked = true
-    if s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.tree.menu is .Some(_) || at.line >= s.docs[s.active].buffer.line_count() { return false }
+    if s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown || s.tree.menu is .Some(_) || at.line >= s.docs[s.active].buffer.line_count() { return false }
     let word = s.docs[s.active].word_at(at)
     let problems: Vec<str> = []
     // Each problem that touches the name.
@@ -585,7 +585,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             s.end_check(id)
             if s.asked_symbols(id) { s.take_symbols([]) }
             // Whoever has gone on to something else stays there.
-            let stayed = s.focus == .Editor && s.pick is .None && s.prefs is .None && s.question is .None && s.language.jump is .Some(q) && q.caret == s.docs[s.active].caret
+            let stayed = s.focus == .Editor && s.pick is .None && s.prefs is .None && s.bar is .None && !s.keys_shown && s.question is .None && s.language.jump is .Some(q) && q.caret == s.docs[s.active].caret
             let fits = stayed && s.answers(s.language.jump, id)
             if s.language.jump is .Some(q) && q.id == id {
                 s.language.jump = .None

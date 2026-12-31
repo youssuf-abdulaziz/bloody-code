@@ -75,7 +75,7 @@ test "a click takes a word, and the editor keeps the keyboard" {
     let b = typing("apple apply\n|", "ap")
     assert b.pause()
     let x = b.s.sidebar_width() + b.s.gutter().to_f32() + 40.0
-    let y = TAB_BAR_H + (b.s.metrics.line_height * 2.0).to_f32() + 2.0 + 4.0 + SUGGEST_ROW_H * 1.5
+    let y = MAIN_TOP + (b.s.metrics.line_height * 2.0).to_f32() + 2.0 + 4.0 + SUGGEST_ROW_H * 1.5
     b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
     b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
     b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)

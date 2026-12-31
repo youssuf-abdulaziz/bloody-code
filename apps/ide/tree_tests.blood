@@ -79,7 +79,7 @@ test "folders open one level at a time, and clicks open files as previews" {
 
 fn Bench.click_editor(mut b: Bench) {
     let x = b.s.sidebar_width() + b.s.gutter().to_f32() + 20.0
-    let y = TAB_BAR_H + 5.0
+    let y = MAIN_TOP + 5.0
     b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
     b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
     b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
@@ -213,6 +213,9 @@ test "a double click opens the row that was clicked, also at the bottom and on a
         for i in 0u64..40u64 { put("/w/f${i}", "") }
         let b = opened(["/w"])
         b.read_tree()
+        // So that part of a row shows at the bottom.
+        b.s.resize(800.0, 590.0)
+        b.frame()
         let last = b.s.tree_rows()
         let name = b.s.tree.rows[last].path.clone()
         b.tree_click(last, 2u64)

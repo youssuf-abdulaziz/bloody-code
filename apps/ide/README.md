@@ -45,6 +45,14 @@ commands, the last used first, and `Ctrl+G` goes to a line, or to a line and a c
 at the start gives the commands and `:` a line. On macOS `Cmd` takes the place of `Ctrl`. `Ctrl+P`, `Ctrl+Shift+P` and
 `F1` also work while the keyboard is in the terminal, so the shell does not get them.
 
+The menus at the top of the window (File, Edit, Selection, View, Go, Run, Terminal, Help) hold the same commands with their
+shortcuts. `F10` opens the first one, and on Windows and Linux `Alt` with the first letter of a name opens that one; the
+arrow keys, `Enter` and `Escape` do the rest. While the keyboard is in the terminal, `Alt` and `F10` go to the shell.
+Help > Keyboard Shortcuts lists all shortcuts. `Ctrl+K` and then `Ctrl+O` opens a folder.
+
+`Ctrl+J` hides the panel at the bottom and shows it again. ``Ctrl+Shift+` `` starts a new terminal in place of one that has
+ended, and "Kill" in the head of the panel ends the one that runs.
+
 `Ctrl+,` opens the settings page. It has a search box and a control for each setting, and every change counts at once: `Up` and `Down` choose a row, and `Enter` and `Shift+Enter` change it. The
 page writes your own `settings.json` and leaves comments and other settings in it alone; it says so when the open project
 uses another value. "Open settings.json" shows the file itself, which works as well: saving it changes the app at once. It is

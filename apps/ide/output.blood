@@ -165,6 +165,7 @@ fn App.show_panel(mut s: App, panel: Panel) {
         if panel == .Terminal || panel == .Program { s.requests.push(.ToTerminal { input: .Focus(true), program: panel == .Program }) }
     }
     s.panel = panel
+    if panel != .Closed { s.last_panel = panel }
     s.relayout_around_caret(end)
     s.focus = match panel { .Closed => .Editor, .Problems => .Problems, .Output => .Output, .Terminal | .Program => .Terminal }
     if panel == .Output { let k = s.shown_log.index(); s.logs[k].unread = false }
@@ -321,6 +322,7 @@ fn draw_panel_head(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                 v.button_styled("remove", "Remove", off, .Tool { act: .RemoveProgram })
             }
         }
+        if s.panel == .Terminal && s.has_terminal { v.button_styled("kill", "Kill", off, .KillTerminal) }
         v.button_styled("close", "×", off, .ClosePanel)
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
