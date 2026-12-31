@@ -252,6 +252,13 @@ int64_t ide_dialog_light(void) {
     return light != 0 ? 1 : 0;
 }
 
+/* 1 when the user turned off animations, 0 when not, -1 when Windows does not say. */
+int64_t ide_dialog_still(void) {
+    BOOL moves = TRUE;
+    if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &moves, 0)) return -1;
+    return moves ? 0 : 1;
+}
+
 #define HIDDEN_BITS (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)
 
 /* A full path, with what Windows wants in front of a long one. */

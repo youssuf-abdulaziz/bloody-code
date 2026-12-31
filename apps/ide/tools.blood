@@ -781,8 +781,19 @@ fn App.forget_errors(mut s: App, k: u64, path: Option<str>) {
 /// Swaps messages with the threads of the commands. Returns true when something came.
 fn App.swap_tools(mut s: App, checks: std.sync.Channel<ToolAsk>, tests: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>) -> bool {
     let changed = false
-    while says.try_recv() is .Ok(said) { s.hear_tool(move said); changed = true }
-    for (log, ask) in move std.mem.take(mut s.tool_asks) { let _ = if log == .Check { checks.try_send(move ask) } else { tests.try_send(move ask) } }
+    // A program that never stops writing must not keep the window from drawing.
+    for _ in 0u64..MAX_WAITING {
+        let .Ok(said) = says.try_recv() else { break }
+        s.hear_tool(move said)
+        changed = true
+    }
+    let for_check: Vec<ToolAsk> = []
+    let for_tests: Vec<ToolAsk> = []
+    for (log, ask) in move std.mem.take(mut s.tool_asks) { if log == .Check { for_check.push(move ask) } else { for_tests.push(move ask) } }
+    let _ = hand_over(checks, mut for_check)
+    let _ = hand_over(tests, mut for_tests)
+    for ask in move for_check { s.tool_asks.push((.Check, move ask)) }
+    for ask in move for_tests { s.tool_asks.push((.Tests, move ask)) }
     changed
 }
 

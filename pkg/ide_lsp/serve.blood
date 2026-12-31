@@ -26,30 +26,39 @@ const PATIENCE_NS: u64 = 1_000_000_000u64
 const MAX_COMPLAINT: u64 = 1_000u64
 const MAX_LINES: u64 = 8u64
 const MAX_READS: u64 = 16u64
+/// How many bytes wait at most for a server that does not take them. One message may always be longer.
+const MAX_UNTOLD: u64 = 67_108_864u64
 
 /// Runs one server at a time until `asks` closes. Made for a thread of its own.
-pub fn serve(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>) needs { std.sys.Process, std.tasks.Tasks } {
+pub fn serve(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>) needs { std.sys.Process, std.tasks.Tasks } { serve_within(asks, answers, MAX_UNTOLD) }
+
+priv fn serve_within(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, limit: u64) needs { std.sys.Process, std.tasks.Tasks } {
     let next = next_ask(asks)
     while std.mem.take(mut next) is .Some(ask) {
         // What was meant for a server that is gone is dropped.
-        next = if ask is .Start { run, program, args, folder } { attend(asks, answers, run, program, args, folder) } else { next_ask(asks) }
+        next = if ask is .Start { run, program, args, folder } { attend(asks, answers, run, program, args, folder, limit) } else { next_ask(asks) }
     }
 }
 
 priv fn next_ask(asks: std.sync.Channel<Ask>) -> Option<Ask> { try { .Some(asks.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
 
 /// Runs a server on another thread and hands it what it is told. Writing to a server that does not read
-/// blocks, and this thread can still end it then. Returns what to do after it.
-priv fn attend(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str) -> Option<Ask> needs { std.sys.Process, std.tasks.Tasks } {
+/// blocks, and this thread can still end it then, which it also does when too much waits. Returns what to do after it.
+priv fn attend(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str, limit: u64) -> Option<Ask> needs { std.sys.Process, std.tasks.Tasks } {
     let words: std.sync.Channel<str> = std.sync.Channel.new(0u64)
     let gone: std.sync.Channel<bool> = std.sync.Channel.new(1u64)
+    // How many bytes wait in `words`.
+    let untold: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
     let next: Option<Ask> = .None
     scope {
-        let server = fork { run_server(words, answers, run, program, args, folder); let _ = gone.try_send(true) }
+        let server = fork { run_server(words, untold, answers, run, program, args, folder); let _ = gone.try_send(true) }
         loop {
             next = next_ask(asks)
             let .Some(.Say { run: whose, body }) = next else { break }
-            if whose == run { let _ = words.send(body.clone()) }
+            if whose != run { continue }
+            let before = untold.fetch_add(body.len(), .AcqRel)
+            if before > 0u64 && before + body.len() > limit { tell(answers, run, .Stopped { why: "it does not take what it is told" }); break }
+            let _ = words.send(body.clone())
         }
         // What waits does not matter anymore.
         while words.try_recv() is .Ok(_) {}
@@ -87,7 +96,7 @@ priv fn read_complaints(mut child: std.sys.IoChild, answers: std.sync.Channel<An
 }
 
 /// Runs one server until it ends or `words` closes.
-priv fn run_server(words: std.sync.Channel<str>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str) needs { std.sys.Process } {
+priv fn run_server(words: std.sync.Channel<str>, untold: std.sync.Atomic<u64>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str) needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
     cmd.cwd = folder.clone()
@@ -103,6 +112,7 @@ priv fn run_server(words: std.sync.Channel<str>, answers: std.sync.Channel<Answe
         match words.try_recv() {
             .Ok(body) => {
                 try { child.write_all(std.bytes.of_str(frame(body)))? } catch { std.sys.IoError { .. } => { failed = "it closed the connection"; break } }
+                let _ = untold.fetch_sub(body.len(), .AcqRel)
                 continue
             }
             .Err(why) => if why is .Closed { break }

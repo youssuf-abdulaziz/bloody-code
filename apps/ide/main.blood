@@ -25,6 +25,26 @@ fn App.open_all(mut s: App, paths: Vec<str>) needs { std.sys.Fs } {
     s.active = 0u64
 }
 
+/// How many messages wait at most between the window and a thread. A thread waits for room; the window never does,
+/// and keeps what has no room yet.
+const MAX_WAITING: u64 = 64u64
+
+/// Hands over as much as there is room for, in order, and keeps the rest. Returns how many went.
+fn hand_over<T: std.Portable + std.Storable>(to: std.sync.Channel<T>, mut waiting: Vec<T>) -> u64 {
+    let rest: Vec<T> = []
+    let went = 0u64
+    for item in move std.mem.take(mut waiting) {
+        if rest.len() > 0u64 { rest.push(move item); continue }
+        match to.try_send(move item) {
+            .Ok(_) => went += 1u64
+            .Err(.Full { item }) => rest.push(move item)
+            .Err(.Closed { item }) => { let _ = move item }
+        }
+    }
+    waiting = move rest
+    went
+}
+
 /// The threads that work beside the window, seen from it.
 struct Lines {
     jobs: std.sync.Channel<Job>
@@ -45,10 +65,10 @@ struct Lines {
 fn Lines.new() -> Lines {
     Lines {
         jobs: std.sync.Channel.new(1u64), failed: std.sync.Atomic.new(false),
-        asks: std.sync.Channel.new(0u64), answers: std.sync.Channel.new(0u64),
-        list_asks: std.sync.Channel.new(0u64), lists: std.sync.Channel.new(0u64), latest: std.sync.Atomic.new(0u64),
-        sayings: std.sync.Channel.new(0u64), replies: std.sync.Channel.new(0u64),
-        checks: std.sync.Channel.new(0u64), tests: std.sync.Channel.new(0u64), says: std.sync.Channel.new(0u64),
+        asks: std.sync.Channel.new(MAX_WAITING), answers: std.sync.Channel.new(MAX_WAITING),
+        list_asks: std.sync.Channel.new(1u64), lists: std.sync.Channel.new(1u64), latest: std.sync.Atomic.new(0u64),
+        sayings: std.sync.Channel.new(MAX_WAITING), replies: std.sync.Channel.new(MAX_WAITING),
+        checks: std.sync.Channel.new(MAX_WAITING), tests: std.sync.Channel.new(MAX_WAITING), says: std.sync.Channel.new(MAX_WAITING),
     }
 }
 
@@ -123,6 +143,11 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
             l.latest.store(0u64, .Relaxed)
             while l.list_asks.try_recv() is .Ok(_) {}
             l.list_asks.close()
+            // Nobody listens anymore, and a thread that waits for room would wait forever.
+            l.answers.close()
+            l.lists.close()
+            l.replies.close()
+            l.says.close()
             writer.join_ok()
             reader.join_ok()
             lister.join_ok()

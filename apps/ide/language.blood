@@ -720,11 +720,15 @@ fn shortened(body: str) -> str {
 /// Swaps messages with the thread of the server. Returns true when something came.
 fn App.swap_language(mut s: App, asks: std.sync.Channel<ide_lsp.Ask>, answers: std.sync.Channel<ide_lsp.Answer>) -> bool {
     let changed = false
-    while answers.try_recv() is .Ok(answer) { s.hear_server(move answer); changed = true }
-    for ask in move std.mem.take(mut s.language.out) {
-        if s.settings.trace != .Off && ask is .Say { run, body } && run == s.language.run { s.trace("Sent", body); changed = true }
-        let _ = asks.try_send(move ask)
+    for _ in 0u64..MAX_WAITING {
+        let .Ok(answer) = answers.try_recv() else { break }
+        s.hear_server(move answer)
+        changed = true
     }
+    let said: Vec<str> = []
+    if s.settings.trace != .Off { for ask in s.language.out { said.push(if ask is .Say { run, body } && run == s.language.run { body.clone() } else { "" }) } }
+    let went = hand_over(asks, mut s.language.out)
+    for i in 0u64..std.num.min<u64>(went, said.len()) { if said[i].len() > 0u64 { s.trace("Sent", said[i]); changed = true } }
     if changed { s.settle() }
     changed
 }

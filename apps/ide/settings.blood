@@ -452,14 +452,17 @@ fn App.is_light(s: App) -> bool { s.settings.light ?? s.system_light }
 
 const LOOK_FOR_LIGHT_NS: u64 = 1_000_000_000u64
 
-/// Looks about once a second whether the system went over to light or dark windows. Returns true when that changes the colors.
+/// Looks about once a second whether the system went over to light or dark windows, or to less motion. Returns true when that changes something.
 fn App.follow_system(mut s: App) -> bool needs { ide_dialogs.Dialogs } {
     let time = now()
     if time < s.next_light_look { return false }
     s.next_light_look = time + LOOK_FOR_LIGHT_NS
     let before = s.is_light()
     s.system_light = ide_dialogs.Dialogs.prefers_light() ?? false
-    if s.is_light() == before { return false }
+    let still = ide_dialogs.Dialogs.prefers_still()
+    let calmer = still != s.still
+    s.still = still
+    if s.is_light() == before { return calmer }
     // The window and the terminal get the colors when the font is measured.
     if s.scale != 0.0 { s.recolored = true }
     s.scale = 0.0

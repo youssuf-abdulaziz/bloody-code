@@ -127,3 +127,25 @@ test "a message is summed up without what is in it" {
     assert summary("{\"id\":3,\"error\":{\"message\":\"no\"}}") == "error (3)"
     assert summary("{\"id\":3,\"result\":[]}") == "answer (3)" && summary("{") == "something that is not a message"
 }
+
+test "a server that takes nothing is ended before too much waits" {
+    // Needs a shell.
+    if std.os.target() is .Windows { return }
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host } {
+        let asks: std.sync.Channel<Ask> = std.sync.Channel.new(0u64)
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.new(0u64)
+        scope {
+            let t = fork { serve_within(asks, answers, 1_000_000u64) }
+            let _ = asks.send(.Start { run: 1, program: "/bin/sh", args: ["-c", "sleep 60"], folder: "/" })
+            for _ in 0u64..5u64 { let _ = asks.send(.Say { run: 1, body: "x".repeat(300_000u64) }) }
+            assert heard(answers).event is .Stopped { why } && why == "it does not take what it is told"
+            // The next one gets its turn.
+            let _ = asks.send(.Start { run: 2, program: "/no/such/program", args: [], folder: "/" })
+            assert heard(answers).run == 2u64
+            asks.close()
+            t.join_ok()
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+    }
+}

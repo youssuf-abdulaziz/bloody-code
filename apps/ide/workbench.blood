@@ -265,6 +265,8 @@ struct App {
     waiting: Vec<Waiting> = []
     /// The system shows light windows.
     system_light: bool = false
+    /// Whether the system asks for less motion.
+    still: bool = false
     next_light_look: u64 = 0
     /// The font is only measured again for new colors.
     recolored: bool = false

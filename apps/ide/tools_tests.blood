@@ -490,3 +490,43 @@ test "the title of a test is read as Blood prints it" {
     assert test_title("test \"\\t\\u{e9}\\u{1F600} $$$$x\"") == .Some("    é😀 $$x")
     assert test_title("testing \"x\"") is .None && test_title("@tag(\"x\")") is .None && test_title("test \"open") is .None && test_title("test \"a \\u{\" {") is .None && test_title("test \"\\u{ e9}\"") is .None && test_title("test") is .None
 }
+
+fn taken(line: std.sync.Channel<u64>) -> u64 { if line.try_recv() is .Ok(n) { n } else { 0u64 } }
+
+test "what has no room waits, in order" {
+    let line: std.sync.Channel<u64> = std.sync.Channel.new(2u64)
+    let waiting: Vec<u64> = [1u64, 2u64, 3u64]
+    let went = hand_over(line, mut waiting)
+    let kept = waiting.clone()
+    let first = taken(line)
+    let more = hand_over(line, mut waiting)
+    let second = taken(line)
+    let third = taken(line)
+    std.sync.Channel.release(move line)
+    assert went == 2u64 && kept == [3u64] && more == 1u64 && waiting.len() == 0u64
+    assert first == 1u64 && second == 2u64 && third == 3u64
+}
+
+test "a program that never stops writing fills no memory, and closing the app ends it" {
+    if std.os.target() is .Windows { return () }
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host } {
+        let asks: std.sync.Channel<ToolAsk> = std.sync.Channel.new(MAX_WAITING)
+        let says: std.sync.Channel<ToolSays> = std.sync.Channel.new(MAX_WAITING)
+        let pause: std.sync.Channel<bool> = std.sync.Channel.new(1u64)
+        let start = now()
+        let most = 0u64
+        scope {
+            let runner = fork { run_tools(.Tests, asks, says) }
+            let _ = asks.send(.Start { run: 1u64, program: "/bin/sh", args: ["-c", "while :; do echo endless; done"], folder: "/" })
+            while says.len() < MAX_WAITING && now() - start < 10_000_000_000u64 { let _ = pause.recv_timeout(1_000_000u64) is .Ok(_) }
+            most = says.len()
+            asks.close()
+            says.close()
+            runner.join_ok()
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move says)
+        std.sync.Channel.release(move pause)
+        assert most == MAX_WAITING && now() - start < 10_000_000_000u64
+    }
+}
