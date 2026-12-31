@@ -14,23 +14,40 @@ New-Item -ItemType Directory -Force -Path $Target | Out-Null
 $exe = Join-Path $Target 'bloody-code.exe'
 
 # A program that runs cannot be replaced, but it can be renamed. Open windows go on with the old one.
-Get-ChildItem -LiteralPath $Target -Filter 'bloody-code.exe.old*' | Remove-Item -Force -ErrorAction SilentlyContinue
-# The copy is made first, so a full disk leaves the installed one as it is.
-$new = "$exe.new"
-Copy-Item -LiteralPath $from -Destination $new -Force
-$old = "$exe.old" + [DateTime]::Now.Ticks
-if (Test-Path -LiteralPath $exe) { Move-Item -LiteralPath $exe -Destination $old }
-try { Move-Item -LiteralPath $new -Destination $exe } catch {
-    if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination $exe }
-    throw
+Get-ChildItem -LiteralPath $Target -Filter 'bloody-code.exe.old*' -File | Remove-Item -Force -ErrorAction SilentlyContinue
+# Nothing to copy when the zip was unpacked into the place itself.
+if ((Get-Item -LiteralPath $Target).FullName.TrimEnd('\', '/') -ne (Get-Item -LiteralPath $PSScriptRoot).FullName.TrimEnd('\', '/')) {
+    # The copy is made first, so a full disk leaves the installed one as it is.
+    $new = "$exe.new"
+    if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
+    Copy-Item -LiteralPath $from -Destination $new
+    if ((Get-Item -LiteralPath $new).Length -ne (Get-Item -LiteralPath $from).Length) { throw "$new is not a whole copy." }
+    $old = "$exe.old" + [DateTime]::Now.Ticks
+    if (Test-Path -LiteralPath $exe) { Move-Item -LiteralPath $exe -Destination $old }
+    try { Move-Item -LiteralPath $new -Destination $exe } catch {
+        if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination $exe }
+        throw
+    }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') -Destination $Target -Force
 }
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') -Destination $Target -Force
-Get-ChildItem -LiteralPath $Target -Filter 'bloody-code.exe.old*' | Remove-Item -Force -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath $Target -Filter 'bloody-code.exe.old*' -File | Remove-Item -Force -ErrorAction SilentlyContinue
 
 function Set-Key([string]$Path, [string]$Name, $Value, [string]$Type = 'String') {
     if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force | Out-Null }
     New-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
 }
+
+# First the entry in Settings, so that whatever fails after it can be removed.
+$entry = "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\BloodyCode"
+$remove = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Target 'uninstall.ps1')`" -Wait"
+Set-Key $entry 'DisplayName' 'Bloody Code'
+Set-Key $entry 'DisplayVersion' $version
+Set-Key $entry 'DisplayIcon' $exe
+Set-Key $entry 'InstallLocation' $Target
+Set-Key $entry 'UninstallString' $remove
+Set-Key $entry 'EstimatedSize' ([int]((Get-Item -LiteralPath $exe).Length / 1024)) 'DWord'
+Set-Key $entry 'NoModify' 1 'DWord'
+Set-Key $entry 'NoRepair' 1 'DWord'
 
 # "Open with": the program is listed for these types, and Windows keeps what opens them now.
 $app = "$Registry\Classes\Applications\bloody-code.exe"
@@ -43,21 +60,18 @@ foreach ($type in $types) {
     if (-not (Test-Path -LiteralPath $list)) { New-Item -Path $list -Force | Out-Null }
 }
 
-$shell = New-Object -ComObject WScript.Shell
-$link = $shell.CreateShortcut((Join-Path $StartMenu 'Bloody Code.lnk'))
-$link.TargetPath = $exe
-$link.WorkingDirectory = $env:USERPROFILE
-$link.Description = 'Bloody Code'
-$link.Save()
-
-$entry = "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\BloodyCode"
-$remove = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Target 'uninstall.ps1')`" -Wait"
-Set-Key $entry 'DisplayName' 'Bloody Code'
-Set-Key $entry 'DisplayVersion' $version
-Set-Key $entry 'DisplayIcon' $exe
-Set-Key $entry 'InstallLocation' $Target
-Set-Key $entry 'UninstallString' $remove
-Set-Key $entry 'EstimatedSize' ([int]((Get-Item -LiteralPath $exe).Length / 1024)) 'DWord'
-Set-Key $entry 'NoModify' 1 'DWord'
-Set-Key $entry 'NoRepair' 1 'DWord'
+# The link can hold names in every script this way. WScript.Shell cannot.
+try {
+    [IO.File]::WriteAllBytes((Join-Path $StartMenu 'Bloody Code.lnk'), [byte[]]@())
+    $link = (New-Object -ComObject Shell.Application).NameSpace($StartMenu).ParseName('Bloody Code.lnk').GetLink
+    $link.Path = $exe
+    $link.WorkingDirectory = $env:USERPROFILE
+    $link.Description = 'Bloody Code'
+    $link.Save()
+} catch {
+    Remove-Item -LiteralPath (Join-Path $StartMenu 'Bloody Code.lnk') -Force -ErrorAction SilentlyContinue
+    Write-Output "The Start menu has no entry, because it could not be made: $($_.Exception.Message)"
+    Write-Output "Bloody Code $version is installed in $Target. Start $exe there."
+    exit 0
+}
 Write-Output "Bloody Code $version is installed in $Target. It is in the Start menu now."

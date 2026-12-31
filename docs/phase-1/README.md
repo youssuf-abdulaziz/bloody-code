@@ -54,7 +54,7 @@ The package is not signed and the program has no icon of its own yet. Three thin
 ## Decided on the way
 
 - Installing is a script in a zip file and not an MSI, because it needs no other tool and no administrator rights. It lists the app under "Open with" and never makes it the one that opens a file type.
-- Every folder keeps its own place of the window. A window that was moved away with a screen that is gone opens where a new one would.
+- A folder opens where the window was when it was last open. Changing to another folder in the same window does not move it. After a change of the scaling the window can come back too small or too large once. A window that was moved away with a screen that is gone opens where a new one would.
 - Folding goes by indentation, not by `blood lsp`, whose answers are about the last text without mistakes.
 - Several targets of a definition need no list, because `blood lsp` 0.0.26 always answers with one.
 - The marks for folding stay characters of the font. They look like the drawn icons, and the editor draws them with every picture.

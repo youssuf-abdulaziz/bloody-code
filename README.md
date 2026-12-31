@@ -32,7 +32,7 @@ Build a small, fast, Blood-focused editor first (Phase 1). Make the editor engin
 
 For Windows 11 x64. Linux and macOS build the same way, but without file dialogs, the trash and a package.
 
-1. **Get the tools.** Git, LLVM (`clang.exe` and `lld-link.exe` on the `PATH`, for example with `winget install LLVM.LLVM`), and Blood `0.0.26`, the version that `workspace.blood` asks for:
+1. **Get the tools.** Git, the Visual Studio Build Tools with the C++ desktop workload and a Windows SDK, LLVM (`clang.exe` and `lld-link.exe` on the `PATH`, for example with `winget install LLVM.LLVM`), and Blood `0.0.26`, the version that `workspace.blood` asks for:
 
    ```powershell
    Invoke-WebRequest -Uri 'https://blood-lang.org/install.ps1' -OutFile install-blood.ps1

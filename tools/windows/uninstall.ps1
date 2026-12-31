@@ -1,8 +1,8 @@
-# Removes what install.ps1 made. Settings stay in %APPDATA%\Bloody Code, the list of open files and
-# copies of unsaved text in %LOCALAPPDATA%\Bloody Code. With -Wait the window stays until Enter is pressed, for Settings > Apps, which closes
-# it at the end. The other parameters are for tests.
+# Removes what install.ps1 made. Settings stay in %APPDATA%\Bloody Code, the list of open files and copies of
+# unsaved text in %LOCALAPPDATA%\Bloody Code. With -Wait the window stays until Enter is pressed, for Settings >
+# Apps, which closes it at the end. The other parameters are for tests.
 param(
-    [string]$Target = $PSScriptRoot,
+    [string]$Target = '',
     [string]$StartMenu = [Environment]::GetFolderPath('Programs'),
     [string]$Registry = 'HKCU:\Software',
     [switch]$Wait
@@ -14,11 +14,20 @@ function Stop-Here([string]$Text, [int]$Code) {
     exit $Code
 }
 
-$exe = Join-Path $Target 'bloody-code.exe'
-if (-not (Test-Path -LiteralPath $exe)) { Stop-Here "Bloody Code is not installed in $Target." 1 }
+trap { Stop-Here "Bloody Code is not removed completely: $_ Try again." 1 }
+
+# Windows does not delete a folder that a program works in.
+[Environment]::CurrentDirectory = [IO.Path]::GetTempPath()
+$entry = "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\BloodyCode"
+# The one that is installed, also when this file is started from the unpacked zip.
+if (-not $Target) {
+    if (-not (Test-Path -LiteralPath $entry)) { Stop-Here 'Bloody Code is not installed.' 1 }
+    $Target = (Get-ItemProperty -LiteralPath $entry).InstallLocation
+}
 # Windows does not let a program that runs be written to. A window from before an update runs one with another
 # name. All are looked at before anything is changed, so no window is left without its program.
-$programs = @(Get-ChildItem -LiteralPath $Target -Force | Where-Object { $_.Name -like 'bloody-code.exe*' })
+# The program itself can be gone, for example into the quarantine of a virus scanner.
+$programs = @(Get-ChildItem -LiteralPath $Target -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'bloody-code.exe*' })
 foreach ($program in $programs) {
     try { [IO.File]::Open($program.FullName, 'Open', 'ReadWrite', 'None').Dispose() } catch {
         $why = $_.Exception.GetBaseException()
@@ -27,9 +36,8 @@ foreach ($program in $programs) {
     }
 }
 foreach ($program in $programs) { Remove-Item -LiteralPath $program.FullName -Force }
-foreach ($key in "$Registry\Classes\Applications\bloody-code.exe", "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\BloodyCode") {
-    if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force }
-}
+$key = "$Registry\Classes\Applications\bloody-code.exe"
+if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force }
 # Keys that others use too stay, with all that is in them.
 $classes = "$Registry\Classes"
 if (Test-Path -LiteralPath $classes) {
@@ -48,7 +56,12 @@ if (Test-Path -LiteralPath $classes) {
 }
 $link = Join-Path $StartMenu 'Bloody Code.lnk'
 if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force }
-Remove-Item -LiteralPath (Join-Path $Target 'uninstall.ps1') -Force
-# Only when nothing else is in it.
-if (-not (Get-ChildItem -LiteralPath $Target -Force)) { Remove-Item -LiteralPath $Target -Force }
+# Late, so that Settings can start this again when something before it failed.
+if (Test-Path -LiteralPath $entry) { Remove-Item -LiteralPath $entry -Recurse -Force }
+if (Test-Path -LiteralPath $Target) {
+    $self = Join-Path $Target 'uninstall.ps1'
+    if (Test-Path -LiteralPath $self) { Remove-Item -LiteralPath $self -Force }
+    # Only when nothing else is in it.
+    if (-not (Get-ChildItem -LiteralPath $Target -Force)) { Remove-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue }
+}
 Stop-Here 'Bloody Code is removed. Your settings are still in %APPDATA%\Bloody Code, and unsaved text in %LOCALAPPDATA%\Bloody Code.' 0

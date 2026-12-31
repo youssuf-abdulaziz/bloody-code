@@ -305,11 +305,14 @@ static HWND main_window(void) {
 }
 
 /* Where the window is when it is not maximized: left, top, right and bottom, and then whether it is
- * maximized. Every number takes four bytes, the lowest first. Returns 0 without a window. */
+ * maximized. Every number takes four bytes, the lowest first. Returns 0 without a window,
+ * and while it fills the whole screen. */
 int64_t ide_dialog_place(uint8_t *out, uint64_t out_cap) {
     WINDOWPLACEMENT place = {.length = sizeof place};
     HWND window = main_window();
     if (window == NULL) return 0;
+    /* Without a frame it fills the screen after F11, and Windows takes that for its normal size. */
+    if ((GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME) == 0) return 0;
     if (out_cap < 20u || !GetWindowPlacement(window, &place)) return FAILED_CODE;
     RECT r = place.rcNormalPosition;
     /* A minimized window comes back the way it was before. */
@@ -350,15 +353,25 @@ int64_t ide_dialog_put(int64_t left, int64_t top, int64_t right, int64_t bottom,
         OffsetRect(&o.rect, 32, 32);
     }
     MONITORINFO screen = {.cbSize = sizeof screen};
-    HMONITOR monitor = MonitorFromRect(&o.rect, MONITOR_DEFAULTTONULL);
+    /* The screen with the title bar, or else the one with the most of the window. */
+    RECT title = o.rect;
+    title.bottom = title.top + 32;
+    HMONITOR monitor = MonitorFromRect(&title, MONITOR_DEFAULTTONULL);
+    if (monitor == NULL) monitor = MonitorFromRect(&o.rect, MONITOR_DEFAULTTONULL);
     if (monitor != NULL && GetMonitorInfoW(monitor, &screen)) {
         RECT work = screen.rcWork;
+        /* These numbers count from where the taskbar leaves room, and not from the edge of the screen. */
+        LONG dx = work.left - screen.rcMonitor.left, dy = work.top - screen.rcMonitor.top;
+        OffsetRect(&o.rect, dx, dy);
+        if (o.rect.right - o.rect.left > work.right - work.left) o.rect.right = o.rect.left + work.right - work.left;
+        if (o.rect.bottom - o.rect.top > work.bottom - work.top) o.rect.bottom = o.rect.top + work.bottom - work.top;
         LONG w = o.rect.right - o.rect.left;
         /* Enough of the title bar stays on that screen to take hold of it. */
         if (o.rect.top > work.bottom - 60) OffsetRect(&o.rect, 0, work.bottom - 60 - o.rect.top);
         if (o.rect.top < work.top) OffsetRect(&o.rect, 0, work.top - o.rect.top);
         if (o.rect.left > work.right - 160) OffsetRect(&o.rect, work.right - 160 - o.rect.left, 0);
         if (o.rect.left + w < work.left + 240) OffsetRect(&o.rect, work.left + 240 - o.rect.left - w, 0);
+        OffsetRect(&o.rect, -dx, -dy);
         place.rcNormalPosition = o.rect;
     }
     /* That screen is gone: the window stays where a new one goes. */

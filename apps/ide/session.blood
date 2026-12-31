@@ -58,7 +58,12 @@ fn App.put_window(s: App) -> bool needs { ide_dialogs.Dialogs } {
 fn App.note_window(mut s: App) needs { ide_dialogs.Dialogs } {
     let size = WindowPlace { w: s.width.to_i64(), h: s.height.to_i64() }
     if size.w < MIN_WINDOW || size.h < MIN_WINDOW { return }
-    let .Some(at) = ide_dialogs.Dialogs.window_place() else { s.place = .Some(size); return }
+    let .Some(at) = ide_dialogs.Dialogs.window_place() else {
+        // Full screen is not a size to come back to. Other systems never tell a place.
+        if s.place is .Some(old) && old.right > old.left { return }
+        s.place = .Some(size)
+        return
+    }
     // What a maximized window goes back to has a size of its own.
     if at.maximized { size = s.place ?? WindowPlace { w: START_W.to_i64(), h: START_H.to_i64() } }
     s.place = .Some(WindowPlace { left: at.left, top: at.top, right: at.right, bottom: at.bottom, maximized: at.maximized, w: size.w, h: size.h })

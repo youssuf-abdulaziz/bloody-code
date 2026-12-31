@@ -6,7 +6,7 @@ $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Out) { $Out = Join-Path $root 'dist' }
 # Seen from where the script was started. The build runs in another folder.
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
-$line = Select-String -Path (Join-Path $root 'apps\ide\diary.blood') -Pattern 'const APP_VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"'
+$line = Select-String -LiteralPath (Join-Path $root 'apps\ide\diary.blood') -Pattern 'const APP_VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"'
 if (-not $line) { throw 'APP_VERSION was not found in apps\ide\diary.blood.' }
 $version = $line.Matches[0].Groups[1].Value
 $name = "bloody-code-$version-windows-x64"
@@ -22,7 +22,8 @@ try {
 } finally { Pop-Location }
 foreach ($file in 'install.ps1', 'uninstall.ps1', 'Install.cmd', 'README.txt') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $stage }
 Set-Content -LiteralPath (Join-Path $stage 'version.txt') -Value $version -Encoding Ascii
-Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
 $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
 Set-Content -LiteralPath "$zip.sha256" -Value "$hash  $name.zip" -Encoding Ascii
 Write-Output "$zip"
