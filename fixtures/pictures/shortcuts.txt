@@ -1,8 +1,8 @@
  1 |
  1 | File  Edit  Selection View  Go  Run  Terminal  Help
  1 |
- 1 |  **                         ** **  ****            **            **
- 1 |  **   w                     ** ** * ***
+ 1 |  **
+ 1 |  **   w
  1 |  **                     Keyboard Shortcuts                                     Close
  1 |       * src
  1 |  *

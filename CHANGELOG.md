@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- **Look:** a new logo for the app icon, the welcome screen, the setup program and the README.
+
 ## 0.1.0 (2026-12-31)
 
 The first release, for Windows and Linux on x64.

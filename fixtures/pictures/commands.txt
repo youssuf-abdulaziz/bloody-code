@@ -2,7 +2,7 @@
  1 | File  Edit  Selection View  Go  Run  Terminal  Help
  1 |
  1 |  **                         ** **  ****            **            **
- 1 |  **   w                     ** ** * ***
+ 1 |  **   w
  1 |  **               >fold
  1 |       * src
  1 |  *
