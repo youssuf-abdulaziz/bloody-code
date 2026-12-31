@@ -1,0 +1,5 @@
+namespace sample
+
+test "a greeting has the name" {
+    assert greet("Ada") == "Hello, Ada!"
+}

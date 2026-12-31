@@ -215,7 +215,7 @@ fn read_failure(name: str, lines: Vec<str>, from: u64) -> Option<Finding> {
     let line = ""
     let next = ""
     for i in from..lines.len() {
-        if i > from && (lines[i].starts_with("  rerun: ") || lines[i].starts_with("listed=") || lines[i].starts_with("  fail cases=")) { break }
+        if i > from && (lines[i].starts_with("  rerun: ") || lines[i].starts_with("listed=") || lines[i].starts_with("ok listed=") || lines[i].starts_with("  fail cases=")) { break }
         for mark in ["blood failure: ", "blood trap: "] {
             if after_last(lines[i], mark) is .Some(rest) { line = "${mark}${rest}"; next = if i + 1u64 < lines.len() { lines[i + 1u64].clone() } else { "" } }
         }
@@ -274,7 +274,8 @@ fn read_findings(lines: Vec<str>, folder: str) -> Vec<FileMarks> {
 fn total_of(lines: Vec<str>, name: str) -> u64 {
     for i in 0u64..lines.len() {
         let line = lines[lines.len() - 1u64 - i]
-        if !line.starts_with("listed=") { continue }
+        // With `ok` in front when nothing failed.
+        if !line.starts_with("listed=") && !line.starts_with("ok listed=") { continue }
         if after_first(line, " ${name}=") is .Some(rest) { let at = 0u64; return read_number(rest, mut at) }
     }
     0u64
@@ -298,7 +299,10 @@ fn verdict(log: Log, how: ToolEnd, lines: Vec<str>, found: u64) -> str {
                 for line in lines { if line.starts_with("refused : no matching tests") { return "There are no tests to run" } }
                 if failed > 0u64 { return "${count_of(failed, "test")} failed, ${passed} passed${if refused > 0u64 { ", ${refused} could not run" } else { "" }}" }
                 if refused > 0u64 { return "Blood could not run all tests${if found > 0u64 { ": ${errors} in the code" } else { "" }}" }
-                if code == 0u8 { return if passed == 0u64 { "There are no tests to run" } else if passed == 1u64 { "The test passed" } else { "All ${passed} tests passed" } }
+                // Such as those for another system.
+                let skipped = total_of(lines, "skipped")
+                let more = if skipped > 0u64 { ", ${skipped} skipped" } else { "" }
+                if code == 0u8 { return if passed == 0u64 { if skipped > 0u64 { "No test was run${more}" } else { "There are no tests to run" } } else if passed == 1u64 { "The test passed${more}" } else { "All ${passed} tests passed${more}" } }
             } else if code == 0u8 { return "Blood found no errors" } else if found > 0u64 { return "Blood found ${errors}" }
             "${name} ended with exit code ${code}"
         }

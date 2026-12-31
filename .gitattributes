@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Has Windows line endings on purpose.
+/fixtures/mvp-workspace/notes.txt -text

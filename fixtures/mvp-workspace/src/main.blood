@@ -1,0 +1,12 @@
+namespace sample
+
+/// Asks for a name and greets it.
+pub fn main() {
+    provide { std.sys.Host } {
+        let _ = std.sys.Stdio.write_out("What is your name? ") ?? ()
+        let line = std.bytes.Bytes.new()
+        let _ = std.sys.Stdio.read_in(mut line) ?? 0u64
+        let name = std.text.from_utf8_lossy(line.view_of()).trim().clone()
+        let _ = std.sys.Stdio.write_out("${greet(name)}\n") ?? ()
+    }
+}
