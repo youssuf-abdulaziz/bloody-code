@@ -1,11 +1,13 @@
 # Roadmap
 
-**Status:** Phase 0 complete — **conditional pass** for Windows 11 x64, 2026-12-30 ([report](phase-0/report.md)); Phases 1–7 proposed, 2026-12-29.  
+**Status:** Phase 0 complete — **conditional pass** for Windows 11 x64, 2026-12-30 ([report](phase-0/report.md)); [Phase 1](phase-1/README.md) in progress; Phases 2–7 proposed, 2026-12-29.  
+**Documents of the phases:** [Phase 0](phase-0/report.md) · [Phase 1](phase-1/README.md). Each phase gets its own folder when it starts.  
 **Companion docs:** [Phase 0 report](phase-0/report.md) · [MVP spec](mvp.md) · [Architecture](architecture.md) · [Compatibility contract](compatibility.md) · [Research notes](research.md)
 
 ## How to read this roadmap
 
 - Phases are sequential by default. Each phase has an **exit gate**; the next phase does not start until the gate is met or the exception is written down.
+- Each phase is documented in its own folder, `docs/phase-N`: what was built, what is left, and a check against the MVP (Phase 1), this roadmap and the [architecture](architecture.md). The phase ends only when that check passes; what differs on purpose is written down there.
 - Dates are deliberately absent. Durations assume **4–6 engineers** plus part-time design/QA. A smaller team stretches the calendar roughly proportionally.
 - Every phase after Phase 1 ships something usable. The MVP is not a throwaway prototype.
 - **15–20% of every phase is reserved for Blood toolchain upgrades and upstream fixes.** Blood is pre-alpha and explicitly has no backward compatibility before 1.0. A plan that assumes a frozen compiler will fail.
@@ -98,6 +100,7 @@ S4 has no hard pass/fail, but Phase 5 cannot begin without a written host-strate
 
 ## Phase 1 — MVP: Blood editor
 
+**Status:** in progress. What is done and what is left: [docs/phase-1](phase-1/README.md).  
 **Duration:** 8–10 weeks after Gate 0. **Outcome:** a native single-folder editor a Blood developer can use for small-to-medium projects without VS Code. Full specification: [mvp.md](mvp.md). Entry criteria and open setup items: [Phase 1 entry checklist](phase-0/report.md#6-phase-1-entry-checklist).
 
 **Gate 0 carry-over (gating tasks):** live event-to-GPU-present keystroke-to-paint with decorations on (10k-line p95 ≤ 16 ms, p99 ≤ 33 ms; 100k-line/1M-line p95 ≤ 33 ms), a zero-dropped/reordered-character 10-second fast-typing run, the decoration benchmark, and live IME/clipboard/resize smoke on the Windows window. If the live Windows budget fails, switch the first OS to Linux x64 per Gate 0.

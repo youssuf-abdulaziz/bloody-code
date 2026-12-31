@@ -1,0 +1,58 @@
+# Phase 1: the MVP
+
+**Status:** in progress. Most of the [MVP](../mvp.md) works; what is missing is listed [below](#what-is-left). The phase is not finished until the [check against the MVP, the roadmap and the architecture](conformance.md) passes.
+**Started:** 2026-12-30. **First system:** Windows 11 x64. **Toolchain:** Blood `0.0.26`.
+
+This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, and every later phase gets one when it starts.
+
+| Document | What is in it |
+|---|---|
+| This page | What was built, what is left, what was decided on the way |
+| [conformance.md](conformance.md) | Each demand of the MVP, the roadmap and the architecture, and whether the app meets it |
+| [apps/ide/README.md](../../apps/ide/README.md) | How to use the app, and what its files are for |
+
+## What was built
+
+| Part | Pull requests |
+|---|---|
+| Terminal session, theme colors, marks in the editor | [#2](https://github.com/youssuf-abdulaziz/bloody-code/pull/2) |
+| The window: editor, tabs, terminal, status bar | [#3](https://github.com/youssuf-abdulaziz/bloody-code/pull/3) |
+| Opening, saving, files that change on disk, crash recovery | [#4](https://github.com/youssuf-abdulaziz/bloody-code/pull/4), [#5](https://github.com/youssuf-abdulaziz/bloody-code/pull/5), [#6](https://github.com/youssuf-abdulaziz/bloody-code/pull/6) |
+| Explorer: browse, create, rename, delete, type to find a name | [#7](https://github.com/youssuf-abdulaziz/bloody-code/pull/7), [#8](https://github.com/youssuf-abdulaziz/bloody-code/pull/8), [#27](https://github.com/youssuf-abdulaziz/bloody-code/pull/27) |
+| Find and replace in a file | [#9](https://github.com/youssuf-abdulaziz/bloody-code/pull/9) |
+| Quick open, command palette, go to line | [#10](https://github.com/youssuf-abdulaziz/bloody-code/pull/10) |
+| Indentation, closing brackets, comments, moves by word | [#11](https://github.com/youssuf-abdulaziz/bloody-code/pull/11) |
+| Settings file, settings page, font | [#12](https://github.com/youssuf-abdulaziz/bloody-code/pull/12), [#21](https://github.com/youssuf-abdulaziz/bloody-code/pull/21), [#31](https://github.com/youssuf-abdulaziz/bloody-code/pull/31) |
+| Welcome page, last session, Ctrl+Tab | [#13](https://github.com/youssuf-abdulaziz/bloody-code/pull/13) |
+| Blood: errors, help, definitions, outline, symbols | [#14](https://github.com/youssuf-abdulaziz/bloody-code/pull/14), [#15](https://github.com/youssuf-abdulaziz/bloody-code/pull/15), [#17](https://github.com/youssuf-abdulaziz/bloody-code/pull/17) |
+| Blood: check, test, run, and the log of the language server | [#16](https://github.com/youssuf-abdulaziz/bloody-code/pull/16), [#33](https://github.com/youssuf-abdulaziz/bloody-code/pull/33), [#35](https://github.com/youssuf-abdulaziz/bloody-code/pull/35), [#36](https://github.com/youssuf-abdulaziz/bloody-code/pull/36) |
+| Folding, word completion, snippets | [#18](https://github.com/youssuf-abdulaziz/bloody-code/pull/18), [#19](https://github.com/youssuf-abdulaziz/bloody-code/pull/19), [#20](https://github.com/youssuf-abdulaziz/bloody-code/pull/20) |
+| Menus, sizes of the parts, icon bar, drawn icons | [#22](https://github.com/youssuf-abdulaziz/bloody-code/pull/22), [#23](https://github.com/youssuf-abdulaziz/bloody-code/pull/23), [#24](https://github.com/youssuf-abdulaziz/bloody-code/pull/24), [#37](https://github.com/youssuf-abdulaziz/bloody-code/pull/37) |
+| Large files, binary files, files that are not UTF-8 | [#25](https://github.com/youssuf-abdulaziz/bloody-code/pull/25) |
+| Word at the caret, line endings, light and dark of Windows | [#26](https://github.com/youssuf-abdulaziz/bloody-code/pull/26), [#28](https://github.com/youssuf-abdulaziz/bloody-code/pull/28) |
+| Many tabs, dragging text, dropping files | [#29](https://github.com/youssuf-abdulaziz/bloody-code/pull/29), [#30](https://github.com/youssuf-abdulaziz/bloody-code/pull/30), [#32](https://github.com/youssuf-abdulaziz/bloody-code/pull/32) |
+| Names for screen readers | [#34](https://github.com/youssuf-abdulaziz/bloody-code/pull/34) |
+
+## What is left
+
+In the order in which it is planned.
+
+1. **Small gaps in the app:** Save All, the setting `editor.wordWrap`, a line in the log for settings that are not known, a version number in the saved state, the IDs of VS Code for the commands, and drawn icons for folding and "Kill".
+2. **Measurements:** the budgets that nothing measures yet (start, a folder with 10,000 files, word completion, memory, the longest wait of the window), and the drill of killing the app 20 times.
+3. **Pictures to compare with** (golden frames) for the main views.
+4. **Window size and position.** Blood's window library does not tell where the window is or whether it is maximized. The size alone may be possible; the rest needs a change in Blood or our own Windows code.
+5. **A package to install,** with instructions in the README for building and packaging from a fresh copy.
+6. **The whole acceptance script** by hand on Windows, steps 1 to 9 with the keyboard alone, with an input method for Japanese or Chinese.
+7. **The check** in [conformance.md](conformance.md) once more, on the version that is to be released.
+
+Three things need Youssef, not code: a license for the repository, agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
+
+## Decided on the way
+
+- Folding goes by indentation, not by `blood lsp`, whose answers are about the last text without mistakes.
+- Several targets of a definition need no list, because `blood lsp` 0.0.26 always answers with one.
+- File dialogs are our own package (`pkg/ide_dialogs`), because `ui.desktop` does not compile on Windows with Blood 0.0.26.
+- The app looks at open files and folders about once a second instead of using `pkg/watch`.
+- `Blood: Run Active File` runs `<namespace>.main` in its package, because Blood runs a file path without the rest of its package.
+- Since 2026-12-31 GitHub's own checks are not used. Every pull request is reviewed and tested on Linux and Windows before it is merged. macOS was last checked with #32.
+- Where the app differs from the architecture, and what is to be done about it, is in [conformance.md](conformance.md#3-the-architecture).

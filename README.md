@@ -1,5 +1,5 @@
 # Bloody Code
-**Status:** Phase 0 feasibility gates complete — **conditional pass** for Windows 11 x64 as the MVP target; Phase 1 has started (see [Current workspace](#phase-0-at-a-glance)).  
+**Status:** Phase 0 feasibility gates complete — **conditional pass** for Windows 11 x64 as the MVP target; Phase 1, the MVP, is [in progress](docs/phase-1/README.md).  
 **Working name:** Bloody Code (`bloody-code`, with a drop-in CLI shim named `code`).  
 **Baselines recorded on the development machine:** Blood `0.0.26`, VS Code `1.136.2`, Node `26.15.1`, Git `2.50.1`.  
 **Gate 0 report:** [docs/phase-0/report.md](docs/phase-0/report.md)
@@ -79,6 +79,7 @@ Timelines assume **4–6 engineers** plus part-time design; they are indicative,
 
 | Document | What it answers |
 |---|---|
+| [docs/phase-1/README.md](docs/phase-1/README.md) | Phase 1: what was built, what is left, and the check against the MVP, the roadmap and the architecture |
 | [docs/phase-0/report.md](docs/phase-0/report.md) | Gate 0 decision, S1–S6 results, caveats, Phase 1 entry checklist |
 | [docs/phase-0/design.md](docs/phase-0/design.md) | MVP wireframes, Blood Dark/Light tokens, typography, focus and accessibility rules |
 | [docs/phase-0/threat-model.md](docs/phase-0/threat-model.md) | Assets, trust boundaries, threats/mitigations by phase, residual risks |
