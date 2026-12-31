@@ -43,7 +43,7 @@ fn measure_cells(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: V
     s.cells.scale_factor = scale
     for t in mut term { t.pane.set_metrics(s.cells, points); t.set_theme(s.theme()) }
     s.relayout()
-    s.reveal_caret()
+    if s.width > 0.0 { s.reveal_caret() }
 }
 
 fn terminal_failed(mut s: App, what: str, e: std.sys.IoError) { s.status = "${what}: ${e}" }

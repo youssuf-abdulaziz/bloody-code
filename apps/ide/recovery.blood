@@ -193,7 +193,7 @@ fn App.drop_backup(mut s: App, i: u64) {
 /// Forgets copies that were not written yet.
 fn App.drop_copies(mut s: App) {
     let rest: Vec<Job> = []
-    for job in move std.mem.take(mut s.jobs) { if job is .RemoveOld { .. } { rest.push(move job) } }
+    for job in move std.mem.take(mut s.jobs) { if job is .RemoveOld { .. } || job is .Remember { .. } { rest.push(move job) } }
     rest.push(.Finish)
     s.jobs = move rest
 }

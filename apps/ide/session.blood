@@ -51,6 +51,9 @@ fn read_spaces(path: str) -> Vec<Space> needs { std.sys.Fs } fails { std.sys.IoE
     []
 }
 
+/// Windows does not tell capitals apart.
+fn same_folder(a: str, b: str) -> bool { a == b || (std.os.target() is .Windows && a.lower() == b.lower()) }
+
 /// Puts `space` first in the file. Other windows write to it too, so it is locked and read again.
 fn write_space(path: str, move space: Space) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(folder_of(path))?
@@ -64,7 +67,7 @@ fn put_first(path: str, move space: Space) needs { std.sys.Fs } fails { std.sys.
     let kept: Vec<Space> = []
     let folder = space.folder.clone()
     kept.push(move space)
-    for old in move read_spaces(path)? { if old.folder != folder && kept.len() < MAX_SPACES { kept.push(move old) } }
+    for old in move read_spaces(path)? { if !same_folder(old.folder, folder) && kept.len() < MAX_SPACES { kept.push(move old) } }
     std.sys.Fs.write(path, std.bytes.of_str(std.json.encode(Spaces { spaces: move kept })))?
 }
 
@@ -111,6 +114,8 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
             if now is .None && (is_folder(folder_of(f.path)) || (space.folder.len() > 0u64 && is_under(f.path, space.folder))) { continue }
             let .Some(stamp) = now else { fail std.sys.IoError { kind: .NotFound, path: f.path.clone() } }
             if stamp.len > LARGE_FILE { s.status = "${file_name(f.path)} is large, so it was not opened again"; continue }
+            // A file that brings the app down must not do so at every start.
+            std.sys.Fs.write(s.opening_mark(), std.bytes.of_str(f.path)) ?? ()
             open_document(f.path)?
         } catch {
             // On a drive that is away, or locked by another program.
@@ -125,11 +130,14 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
     }
     for i in 0u64..s.docs.len() { if s.docs[i].path.len() > 0u64 && s.docs[i].path == space.shown { s.select_tab(i) } }
     for i in 0u64..s.docs.len() { if s.docs[i].id > first && i != s.active { s.docs[i].unseen = true } }
+    // This one is drawn first, which can go wrong too.
+    if space.shown.len() > 0u64 { std.sys.Fs.write(s.opening_mark(), std.bytes.of_str(s.docs[s.active].path)) ?? () }
     s.set_sidebar(space.sidebar)
     s.terminal_open = space.terminal
     s.focus = if s.welcome() && s.tree.root.len() > 0u64 && s.sidebar_open { .Tree } else { .Editor }
     s.refocus = true
     s.relayout()
+    if s.width > 0.0 { s.reveal_caret() }
 }
 
 /// Opens what was open before: in the folder from the command line, or in the last window when nothing was named.
@@ -147,16 +155,14 @@ fn App.reopen_last(mut s: App) needs { std.sys.Fs } {
         s.open_folder(spaces[0].folder)
     }
     let named: Option<u64> = if s.for_files { .Some(s.docs[s.active].id) } else { .None }
-    // A file that brings the app down must not do so at every start.
-    let mark = s.opening_mark()
-    let failed = std.sys.Fs.exists(mark) ?? false
-    if !failed { std.sys.Fs.write(mark, []) ?? () }
-    for old in spaces {
-        if old.folder != s.tree.root { continue }
-        if failed {
-            for f in old.files { s.absent.push(f.clone()) }
-            s.status = "The files from last time were not opened, because the app stopped while it opened them"
-        } else { s.reopen(old) }
+    let culprit = std.sys.Fs.read_text(s.opening_mark()) ?? ""
+    for old in move spaces {
+        if !same_folder(old.folder, s.tree.root) { continue }
+        let files: Vec<OpenFile> = []
+        for f in move std.mem.take(mut old.files) { if f.path != culprit { files.push(move f) } }
+        old.files = move files
+        s.reopen(old)
+        if culprit.len() > 0u64 { s.status = "${file_name(culprit)} was not opened again, because the app stopped while it opened it" }
     }
     if named is .Some(id) { if s.index_of(id) is .Some(i) { s.select_tab(i) } }
 }
@@ -171,11 +177,11 @@ fn App.opened_well(s: App) needs { std.sys.Fs } { if s.session_file.len() > 0u64
 fn App.switch_folder(mut s: App, path: str) needs { std.sys.Fs } {
     if !is_folder(path) { s.status = "${path} is gone or cannot be read"; return }
     let real = std.sys.Fs.resolve(path) ?? path.clone()
-    if s.session_file.len() == 0u64 || real == s.tree.root { s.open_folder(path); return }
+    if s.session_file.len() == 0u64 || same_folder(real, s.tree.root) { s.open_folder(path); return }
     s.remember(true)
     let here = s.space()
     let others: Vec<Space> = []
-    for l in move std.mem.take(mut s.left) { if l.folder != here.folder { others.push(move l) } }
+    for l in move std.mem.take(mut s.left) { if !same_folder(l.folder, here.folder) { others.push(move l) } }
     others.push(move here)
     s.left = move others
     s.absent.clear()
@@ -187,19 +193,20 @@ fn App.switch_folder(mut s: App, path: str) needs { std.sys.Fs } {
         for id in ids { s.remove_document(id) }
     }
     let known: Vec<str> = [real.clone()]
-    for f in s.folders { if f != real && known.len() < MAX_LISTED { known.push(f.clone()) } }
+    for f in s.folders { if !same_folder(f, real) && known.len() < MAX_LISTED { known.push(f.clone()) } }
     s.folders = move known
     let terminal = s.terminal_open
     // What this window left may not be in the file yet.
     let before: Option<Space> = .None
     let stored: Vec<Space> = read_spaces(s.session_file) ?? []
-    for old in move stored { if old.folder == s.tree.root { before = .Some(move old) } }
-    for old in s.left { if old.folder == s.tree.root { before = .Some(old.clone()) } }
+    for old in move stored { if same_folder(old.folder, s.tree.root) { before = .Some(move old) } }
+    for old in s.left { if same_folder(old.folder, s.tree.root) { before = .Some(old.clone()) } }
     if before is .Some(old) { s.reopen(old) }
     // The terminal that is running stays.
     s.terminal_open = terminal || s.terminal_open
     s.sidebar_open = true
     s.relayout()
+    s.opened_well()
 }
 
 /// Whether no file is open and the welcome screen shows.

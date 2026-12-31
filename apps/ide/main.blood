@@ -75,7 +75,7 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
         std.sync.Channel.release(move answers)
         std.sync.Channel.release(move list_asks)
         std.sync.Channel.release(move lists)
-    } else { say("Could not open a window") }
+    } else { s.opened_well(); say("Could not open a window") }
     close_terminals(move term)
     opened
 }

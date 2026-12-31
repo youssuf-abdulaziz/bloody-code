@@ -159,6 +159,9 @@ fn App.add_document(mut s: App, move d: Document) {
     if blank { s.drop_backup(0u64); s.docs.clear() }
     s.next_id += 1u64
     d.id = s.next_id
+    let kept: Vec<OpenFile> = []
+    for f in move std.mem.take(mut s.absent) { if f.path != d.path { kept.push(move f) } }
+    s.absent = move kept
     s.docs.push(move d)
     s.configure(s.docs.len() - 1u64)
     s.select_tab(s.docs.len() - 1u64)
