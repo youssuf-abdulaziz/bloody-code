@@ -86,14 +86,18 @@ test "every folder has its own files, and a window for single files changes noth
         assert q.s.status.contains("/nowhere") && q.s.folders.len() == gone && q.s.tree.root == "/p"
         std.sys.Fs.write("/state/session.json", std.bytes.of_str("{oops"))?
         let damaged = started([])
-        assert damaged.s.welcome() && damaged.s.status.contains("session.json.bak")
+        assert damaged.s.welcome() && damaged.s.status.contains(".bak")
         // Set aside, not lost.
         assert on_disk("/state/session.json.bak") == "{oops"
         // The same with what a newer app wrote.
         let newer = "{\"version\":2,\"spaces\":[]}"
         std.sys.Fs.write("/state/session.json", std.bytes.of_str(newer))?
-        assert started([]).s.status.contains("session.json.bak") && on_disk("/state/session.json.bak") == newer
+        assert started([]).s.status.contains(".bak") && on_disk("/state/session.json.bak2") == newer && on_disk("/state/session.json.bak") == "{oops"
         assert started([]).s.status == ""
+        // A window that is open already leaves the file of a newer app alone.
+        std.sys.Fs.write("/state/session.json", std.bytes.of_str(newer))?
+        write_space("/state/session.json", damaged.s.space())?
+        assert on_disk("/state/session.json") == newer
     }
 }
 

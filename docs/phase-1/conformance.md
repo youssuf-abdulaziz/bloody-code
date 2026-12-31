@@ -19,7 +19,7 @@ This is a check of the code and its tests against the documents, not yet the ful
 | Section | State | What is missing or not checked |
 |---|---|---|
 | Layout of the window | Met | |
-| 1. Start, folder, files | Partly | Explorer, files and dialogs work on Windows. Renaming a file only in its capitals (step 2 of the script) is built, but has no test and was not tried on Windows |
+| 1. Start, folder, files | Partly | Explorer, files and dialogs work on Windows. Renaming a file only in its capitals (step 2 of the script) works on Windows, but has no test |
 | 2. Tabs and editor model | Met | |
 | 3. Editing | Partly | Text dragged in from another program is not taken. An input method is tested with made-up input only. Pasting several lines does not adjust the indentation of the first. Undo groups by word and place, not by time, and its history has no limit |
 | 4. Find and replace | Met | |
@@ -38,7 +38,7 @@ This is a check of the code and its tests against the documents, not yet the ful
 | Step | State | Covered by |
 |---|---|---|
 | 1. Welcome, open the sample folder | Tried | `session_tests`; the real dialog was tried on Windows |
-| 2. Explorer, create, rename, delete | Partly | `tree_tests`, `file_ops_tests`; renaming only capitals has no test |
+| 2. Explorer, create, rename, delete | Tried | `tree_tests`, `file_ops_tests`; renaming only capitals has no test and was tried on Windows |
 | 3. Quick open, status bar | Partly | `acceptance_tests`, `pick_tests`; of the status bar the language and the line endings have tests; position, indentation and encoding have none |
 | 4. Typing a function | Met | `typing_tests`, `suggest_tests` |
 | 5. An error comes and goes | Partly | `acceptance_tests`, with the real `blood`. The 2 seconds are not tested, and in a project as large as this one it takes 3 to 4 |
@@ -112,7 +112,7 @@ Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel,
 | Commands have the IDs of VS Code, and conditions ([§5.2](../architecture.md#52-commands), [§5.3](../architecture.md#53-context-keys-and-when-clauses)) | **Differs** | Commands have the IDs of VS Code, or one that begins with `bloodIde.`, and the palette finds them by it. The IDs are in the code and not in `tools/compat/command_map.json`. Menus and palette share one list; the shortcuts are bound separately, and no test compares them with the keys shown. No `when` |
 | Text as a tree of pieces, columns in UTF-16 ([§6.1](../architecture.md#61-representation)) | **Differs** | A list of lines, columns in bytes; converted for the language server. A million lines stayed within the budget when typing was measured |
 | Files are watched by the system | **Differs** | The app looks at open files about once a second and at folders every two |
-| Saved state has a version and is never overwritten when it can't be read ([§11.2](../architecture.md#112-state-files)) | Met | `session_tests`. A file that is damaged or from a newer app is set aside as `.bak`, with a message |
+| Saved state has a version and is never overwritten when it can't be read ([§11.2](../architecture.md#112-state-files)) | Met | `session_tests`. A file that is damaged or from a newer app is set aside as `.bak` with a message, and a window that is open leaves the file of a newer app alone |
 | Places of settings and state ([§11.1](../architecture.md#111-data-locations)) | **Differs** | The folder is `Bloody Code` and not `BloodIDE`, with one `session.json` for all projects |
 | The version of `blood` is reported, with a warning if it is another one | Missing | |
 | Log files, and times for each step ([§15](../architecture.md#15-errors-logging-and-diagnostics)) | Missing | There is only the output in the panel |

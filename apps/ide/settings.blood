@@ -160,7 +160,7 @@ fn Settings.read(mut s: Settings, text: str) -> str fails { std.json.Bad } {
             "editor.wordWrap" => {
                 match text_in(v) ?? "" {
                     "off" => { s.wrap = false }
-                    "on" => { s.wrap = true }
+                    "on" | "wordWrapColumn" | "bounded" => { s.wrap = true }
                     _ => { want = "\"on\" or \"off\"" }
                 }
             }

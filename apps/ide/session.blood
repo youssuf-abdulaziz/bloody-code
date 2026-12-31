@@ -50,6 +50,25 @@ struct Spaces {
 
 const SPACES_VERSION: u64 = 1
 
+/// The part of the file that every version has.
+@derive(Copy, std.Json)
+struct SpacesHead { version: u64 = 1 }
+
+fn is_newer(path: str) -> bool needs { std.sys.Fs } {
+    try { std.json.decode<SpacesHead>(std.sys.Fs.read_text(path)?)?.version > SPACES_VERSION } catch {
+        std.sys.IoError { .. } => false
+        std.Malformed { .. } => false
+        std.json.Bad { .. } => false
+    }
+}
+
+/// Keeps a file that this app cannot read under another name, without replacing one that was kept before.
+fn set_aside(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let to = "${path}.bak"
+    for n in 2u64..10u64 { if std.sys.Fs.exists(to)? { to = "${path}.bak${n}" } else { break } }
+    std.sys.Fs.rename(path, to)?
+}
+
 fn read_spaces(path: str) -> Vec<Space> needs { std.sys.Fs } fails { std.sys.IoError } {
     if path.len() == 0u64 || !std.sys.Fs.exists(path)? { return [] }
     try {
@@ -57,12 +76,12 @@ fn read_spaces(path: str) -> Vec<Space> needs { std.sys.Fs } fails { std.sys.IoE
         let all: Spaces = std.json.decode<Spaces>(text)?
         if all.version <= SPACES_VERSION { return move all.spaces }
         // A newer app wrote it, and may have put things in it that would be lost.
-        std.sys.Fs.rename(path, "${path}.bak")?
+        set_aside(path)?
     } catch {
         std.sys.IoError { kind, path: at, .. } => fail std.sys.IoError { kind, path: at }
         // Damaged, or from another version. The next write starts a new file, so this one is set aside.
-        std.Malformed { .. } => std.sys.Fs.rename(path, "${path}.bak")?
-        std.json.Bad { .. } => std.sys.Fs.rename(path, "${path}.bak")?
+        std.Malformed { .. } => set_aside(path)?
+        std.json.Bad { .. } => set_aside(path)?
     }
     []
 }
@@ -80,6 +99,8 @@ fn write_space(path: str, move space: Space) needs { std.sys.Fs } fails { std.sy
 }
 
 fn put_first(path: str, move space: Space) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // What a newer app keeps there is worth more than what this one has to say.
+    if is_newer(path) { return }
     let kept: Vec<Space> = []
     let folder = space.folder.clone()
     kept.push(move space)
@@ -171,11 +192,17 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
     if s.width > 0.0 { s.reveal_caret() }
 }
 
-/// Opens what was open before: in the folder from the command line, or in the last window when nothing was named.
-fn App.reopen_last(mut s: App) needs { std.sys.Fs } {
+/// What the file says, and a message when it cannot be read.
+fn App.stored_spaces(mut s: App) -> Vec<Space> needs { std.sys.Fs } {
     let had = std.sys.Fs.exists(s.session_file) ?? false
     let spaces: Vec<Space> = read_spaces(s.session_file) ?? []
-    if had && !(std.sys.Fs.exists(s.session_file) ?? true) { s.status = "What was open before could not be read. The file about it is kept as ${SESSION_NAME}.bak." }
+    if had && !(std.sys.Fs.exists(s.session_file) ?? true) { s.status = "What was open before could not be read. It is kept beside ${SESSION_NAME}, with .bak in its name." }
+    spaces
+}
+
+/// Opens what was open before: in the folder from the command line, or in the last window when nothing was named.
+fn App.reopen_last(mut s: App) needs { std.sys.Fs } {
+    let spaces = s.stored_spaces()
     for old in spaces { if old.folder.len() > 0u64 && s.folders.len() < MAX_LISTED { s.folders.push(old.folder.clone()) } }
     if s.for_files && s.tree.root.len() == 0u64 { return }
     if s.tree.root.len() == 0u64 && spaces.len() > 0u64 && spaces[0].folder.len() > 0u64 {
@@ -234,7 +261,7 @@ fn App.switch_folder(mut s: App, path: str) needs { std.sys.Fs } {
     let shown = s.panel
     // What this window left may not be in the file yet.
     let before: Option<Space> = .None
-    let stored: Vec<Space> = read_spaces(s.session_file) ?? []
+    let stored = s.stored_spaces()
     for old in move stored { if same_folder(old.folder, s.tree.root) { before = .Some(move old) } }
     for old in s.left { if same_folder(old.folder, s.tree.root) { before = .Some(old.clone()) } }
     if before is .Some(old) { s.reopen(old) }

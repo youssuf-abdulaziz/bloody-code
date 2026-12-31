@@ -263,10 +263,37 @@ test "Save All saves every changed file, asks new ones for a name, and says what
         update(mut b.s, .SaveAll, mut cmds)
         b.serve()
         assert on_disk("/a") == "someone else's" && on_disk("/b") == "12old" && on_disk("/c") == "2old"
-        assert b.s.question is .Some(.Replace { .. })
+        assert b.s.question is .Some(.Replace { .. }) && b.s.status_text() == "Saved c"
         update(mut b.s, .Answer { answer: .Save }, mut cmds)
         b.serve()
         assert on_disk("/a") == "12old" && b.s.question is .None
+        // With two such files the second question follows the first, and a tab that was to be closed waits.
+        for i in 0u64..2u64 { b.s.select_tab(i); b.s.type_text("x") }
+        for f in ["/a", "/b"] { std.sys.Fs.write(f, std.bytes.of_str("again"))? }
+        update(mut b.s, .SaveAll, mut cmds)
+        update(mut b.s, .CloseTab { id: .Some(b.s.docs[0].id) }, mut cmds)
+        b.serve()
+        assert b.s.question == .Some(.Replace { id: b.s.docs[0].id })
+        update(mut b.s, .Answer { answer: .Save }, mut cmds)
+        b.serve()
+        assert b.s.question == .Some(.Replace { id: b.s.docs[1].id }) && on_disk("/a") == "12xold"
+        update(mut b.s, .Answer { answer: .Cancel }, mut cmds)
+        b.serve()
+        assert on_disk("/b") == "again" && b.s.question is .None && !b.s.saving_all
+        b.press('s')
+        b.s.select_tab(1u64)
+        b.press('s')
+        update(mut b.s, .Answer { answer: .Save }, mut cmds)
+        b.serve()
+        assert on_disk("/b") == "12xold"
+        // One that was deleted on disk is only written again when it has changes.
+        for i in 0u64..2u64 { std.sys.Fs.remove(b.s.docs[i].path)? }
+        b.wait()
+        b.s.select_tab(0u64)
+        b.s.type_text("y")
+        update(mut b.s, .SaveAll, mut cmds)
+        b.serve()
+        assert on_disk("/a") == "12xyold" && !std.sys.Fs.exists("/b")?
         // Two new files, of which only the first gets a name.
         for text in ["first", "second"] { b.press('n'); b.s.type_text(text) }
         b.s.select_tab(0u64)
@@ -276,7 +303,7 @@ test "Save All saves every changed file, asks new ones for a name, and says what
         let .Some(m) = std.mem.take(mut b.s.run) else { assert false; return }
         update(mut b.s, m, mut cmds)
         b.serve()
-        assert on_disk("/a") == "123old" && on_disk("/first.txt") == "first"
+        assert on_disk("/a") == "12xy3old" && on_disk("/first.txt") == "first"
         assert b.s.docs[b.s.active].buffer.text() == "second" && b.s.docs[b.s.active].buffer.is_modified()
     }
 }

@@ -80,7 +80,7 @@ indentation keep it.
 Without a file or folder on the command line, the app opens the folder it had last, with its tabs, carets, side bar and
 terminal. Every folder has its own, and changing the folder closes the tabs of the one before, except those with unsaved
 changes. A window opened for single files leaves this alone. It is kept in `session.json` beside the copies of unsaved text
-described below, written about every two seconds, and holds the files used before as well. When it is damaged or from a newer version of the app, it is kept as `session.json.bak`. With no file open a welcome screen lists the last eight folders.
+described below, written about every two seconds, and holds the files used before as well. When it is damaged or from a newer version of the app, it is kept beside it as `session.json.bak`. With no file open a welcome screen lists the last eight folders.
 `Ctrl+Tab` goes to the tab used last and, while `Ctrl` stays down, further back; `Shift` turns round.
 
 In a Blood project (a folder with `workspace.blood` or `package.blood`) the app runs `blood lsp`, looked up in `PATH` or at

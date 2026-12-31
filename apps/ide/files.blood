@@ -257,17 +257,26 @@ fn App.unsaved(s: App) -> Vec<u64> {
     out
 }
 
-/// Saves everything that is not saved. New files come last, each shown while its name is asked for, and
-/// giving no name to one leaves the rest as they are.
+/// Saves every change. New files come last, each shown while its name is asked for, and giving no name to one
+/// leaves the rest as they are. After a question about a file that another program changed it goes on.
 fn App.save_all(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     let named: Vec<u64> = []
     let new: Vec<u64> = []
-    for d in s.docs { if d.holds_unsaved() { if d.path.len() > 0u64 { named.push(d.id) } else { new.push(d.id) } } }
+    // One that was deleted on disk and has no changes stays deleted.
+    for d in s.docs { if d.buffer.is_modified() { if d.path.len() > 0u64 { named.push(d.id) } else { new.push(d.id) } } }
+    s.status = ""
     let failed = ""
     let done = 0u64
     for id in named {
         let i = s.index_of(id) ?? continue
         if s.save(i, .Plain) { done += 1u64 } else if failed.len() == 0u64 { failed = s.status.clone() }
+    }
+    if s.question is .Some(.Replace { .. }) {
+        s.saving_all = true
+        // A tab that was to be closed next waits for the answer.
+        s.closing = .None
+        s.status = failed
+        return
     }
     for id in new {
         let i = s.index_of(id) ?? continue
@@ -321,7 +330,8 @@ fn App.answer(mut s: App, a: Answer) {
     s.refocus = true
     if s.question is .Some(.Replace { id }) {
         s.question = .None
-        if a == .Save { s.requests.push(.Save { id, how: .Replace, closing: false }) }
+        let on = std.mem.replace(mut s.saving_all, false)
+        if a == .Save { s.requests.push(.Save { id, how: .Replace, closing: false }); if on { s.requests.push(.SaveAll) } }
         return
     }
     if s.question is .Some(.Delete { .. }) {

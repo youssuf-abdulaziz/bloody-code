@@ -54,6 +54,7 @@ Three things need Youssef, not code: a license for the repository, agreement to 
 
 - Folding goes by indentation, not by `blood lsp`, whose answers are about the last text without mistakes.
 - Several targets of a definition need no list, because `blood lsp` 0.0.26 always answers with one.
+- The marks for folding stay characters of the font. They look like the drawn icons, and the editor draws them with every picture.
 - File dialogs are our own package (`pkg/ide_dialogs`), because `ui.desktop` does not compile on Windows with Blood 0.0.26.
 - The app looks at open files about once a second and at folders every two seconds instead of using `pkg/watch`.
 - `Blood: Run Active File` runs `<namespace>.main` in its package, because Blood runs a file path without the rest of its package.
