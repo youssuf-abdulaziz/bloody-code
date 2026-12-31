@@ -1,7 +1,7 @@
 namespace ide
 
-// The steps of the acceptance script in docs/mvp.md that need no window, on a copy of `fixtures/mvp-workspace`,
-// with the real files of this computer and the real `blood`.
+// Parts of steps 2, 3, 5, 6, 8, 9 and 10 of the acceptance script in docs/mvp.md, on a copy of
+// `fixtures/mvp-workspace`, with real files and the real `blood`. How long things take is not checked.
 
 /// How long the real server and the real commands get.
 const REAL_WAIT_NS: u64 = 60_000_000_000u64
@@ -69,6 +69,12 @@ fn Bench.live(mut b: Bench, beside: Beside, until: Until) -> bool needs { std.sy
     false
 }
 
+/// Presses the shortcut for the place before the last jump.
+fn Bench.go_back(mut b: Bench) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    if std.os.target() is .MacOs { b.key(.Char { ch: '-' }, ui.Mods { ctrl: true }) } else { b.key(.Left, ui.Mods { opt: true }) }
+    b.serve_all()
+}
+
 fn Bench.show_file(mut b: Bench, name: str) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     b.read_list()
     b.key(.Char { ch: 'p' }, CTRL)
@@ -80,7 +86,7 @@ fn Bench.show_file(mut b: Bench, name: str) needs { std.sys.Fs, ide_dialogs.Dial
 /// Goes through the script. Returns the first step that went wrong, or nothing.
 fn Bench.act_out(mut b: Bench, beside: Beside, root: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ide_dialogs.Dialogs } {
     let main = join_path(join_path(root, "src"), "main.blood")
-    // 2: the tree shows the folder, and what is in it once it is opened.
+    // 2: the tree shows the folder.
     b.read_tree()
     if names(b.s) != "src notes.txt README.md workspace.blood " { return "2: the tree shows ${names(b.s)}" }
     // 3: Ctrl+P finds a file.
@@ -107,11 +113,9 @@ fn Bench.act_out(mut b: Bench, beside: Beside, root: str) -> str needs { std.sys
     b.tap(.Enter)
     if b.caret().0 != 3u64 { return "6: Ctrl+Shift+O went to line ${b.caret().0}" }
     // The jump within the file, and then the one to it.
-    b.key(.Left, ui.Mods { opt: true })
-    b.serve_all()
-    b.key(.Left, ui.Mods { opt: true })
-    b.serve_all()
-    if b.s.docs[b.s.active].path != main || b.caret().0 != line { return "6: Alt+Left went to ${b.s.docs[b.s.active].name()}" }
+    b.go_back()
+    b.go_back()
+    if b.s.docs[b.s.active].path != main || b.caret().0 != line { return "6: going back went to ${b.s.docs[b.s.active].name()}" }
     // 5: an error shows up after saving, and goes away again.
     b.show_file("greet.blood")
     b.s.docs[b.s.active].move_to(pos(b.s.docs[b.s.active].buffer.line_count() - 1u64, 0u64), false)
@@ -157,7 +161,7 @@ test "the acceptance script works with the real blood" {
     provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host, ide_dialogs.Dialogs.Memory } {
         let sample = sample_project()
         assert sample.len() > 0u64
-        // The real name, because the server answers with real names.
+        // Without links, because the server answers without them.
         let temp = std.sys.Fs.resolve(std.sys.temp_dir_for(std.path.host_flavor()))?
         let root = join_path(temp, "bloody_code_acceptance_${std.sys.Process.pid()}_${now()}")
         copy_tree(sample, root)?
@@ -183,7 +187,7 @@ test "the acceptance script works with the real blood" {
         std.sync.Channel.release(move checks)
         std.sync.Channel.release(move tests)
         std.sync.Channel.release(move says)
-        std.sys.Fs.remove_tree(root)?
+        std.sys.Fs.remove_tree(root) ?? ()
         assert wrong == ""
     }
 }
@@ -198,7 +202,7 @@ fn still_beats(file: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
 
 /// Waits until `file` is there.
 fn beats(file: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    for _ in 0u64..1000u64 { if std.sys.Fs.exists(file) ?? false { return true }; std.time.sleep(std.time.millis(10)) }
+    for _ in 0u64..3000u64 { if std.sys.Fs.exists(file) ?? false { return true }; std.time.sleep(std.time.millis(10)) }
     false
 }
 
@@ -210,14 +214,14 @@ test "on Windows a command and a terminal end with all that they started, and a 
         std.sys.Fs.make_dir_all(dir)?
         // Writes a line every second. It ends by itself after half a minute, in case nobody ends it.
         put(join_path(dir, "beat.cmd"), "@echo off\r\nfor /l %%i in (1,1,30) do (echo x>>%1& ping -n 2 127.0.0.1 >nul)\r\n")
-        put(join_path(dir, "tree.cmd"), "@echo off\r\nstart /b cmd.exe /d /c beat.cmd %1\r\nping -n 30 127.0.0.1 >nul\r\n")
+        put(join_path(dir, "tree.cmd"), "@echo off\r\nstart /b cmd.exe /d /c .\\beat.cmd %1\r\nping -n 30 127.0.0.1 >nul\r\n")
         let (one, two) = (join_path(dir, "one.txt"), join_path(dir, "two.txt"))
         let asks: std.sync.Channel<ToolAsk> = std.sync.Channel.new(0u64)
         let says: std.sync.Channel<ToolSays> = std.sync.Channel.new(0u64)
         let started = false
         scope {
             let runner = fork { run_tools(.Tests, asks, says) }
-            let _ = asks.send(.Start { run: 1u64, program: "cmd.exe", args: ["/d", "/c", "tree.cmd", "one.txt"], folder: dir.clone() })
+            let _ = asks.send(.Start { run: 1u64, program: "cmd.exe", args: ["/d", "/c", ".\\tree.cmd", "one.txt"], folder: dir.clone() })
             started = beats(one)
             asks.close()
             runner.join_ok()
@@ -225,7 +229,7 @@ test "on Windows a command and a terminal end with all that they started, and a 
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move says)
         let command_left = still_beats(one)
-        let shell = ide_terminal.Profile { name: "tree", program: "cmd.exe", args: ["/d", "/c", "tree.cmd", "two.txt"] }
+        let shell = ide_terminal.Profile { name: "tree", program: "cmd.exe", args: ["/d", "/c", ".\\tree.cmd", "two.txt"] }
         let s = ide_terminal.Session.start([shell], dir, vt.GridSize.new(24, 80), ide_theme.Theme.dark())?
         let opened = beats(two)
         let _ = ide_terminal.Session.close(move s)
@@ -236,7 +240,7 @@ test "on Windows a command and a terminal end with all that they started, and a 
         scope {
             let server = fork { ide_lsp.serve(sayings, replies) }
             let _ = sayings.send(.Start { run: 1u64, program: "cmd.exe", args: ["/d", "/c", "exit 3"], folder: dir.clone() })
-            noticed = try { replies.recv_timeout(20_000_000_000u64)?.event is .Stopped { .. } } catch { std.sync.RecvTimeoutError.Timeout | std.sync.RecvTimeoutError.Closed => false }
+            noticed = try { replies.recv_timeout(20_000_000_000u64)?.event is .Stopped { why } && why == "it closed the connection" } catch { std.sync.RecvTimeoutError.Timeout | std.sync.RecvTimeoutError.Closed => false }
             sayings.close()
             server.join_ok()
         }

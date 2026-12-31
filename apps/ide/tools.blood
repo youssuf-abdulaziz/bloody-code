@@ -299,7 +299,10 @@ fn verdict(log: Log, how: ToolEnd, lines: Vec<str>, found: u64) -> str {
                 for line in lines { if line.starts_with("refused : no matching tests") { return "There are no tests to run" } }
                 if failed > 0u64 { return "${count_of(failed, "test")} failed, ${passed} passed${if refused > 0u64 { ", ${refused} could not run" } else { "" }}" }
                 if refused > 0u64 { return "Blood could not run all tests${if found > 0u64 { ": ${errors} in the code" } else { "" }}" }
-                if code == 0u8 { return if passed == 0u64 { "There are no tests to run" } else if passed == 1u64 { "The test passed" } else { "All ${passed} tests passed" } }
+                // Such as those for another system.
+                let skipped = total_of(lines, "skipped")
+                let more = if skipped > 0u64 { ", ${skipped} skipped" } else { "" }
+                if code == 0u8 { return if passed == 0u64 { if skipped > 0u64 { "No test was run${more}" } else { "There are no tests to run" } } else if passed == 1u64 { "The test passed${more}" } else { "All ${passed} tests passed${more}" } }
             } else if code == 0u8 { return "Blood found no errors" } else if found > 0u64 { return "Blood found ${errors}" }
             "${name} ended with exit code ${code}"
         }

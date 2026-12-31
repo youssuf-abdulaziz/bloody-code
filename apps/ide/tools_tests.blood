@@ -44,6 +44,9 @@ test "failed tests are read from what blood test prints" {
     let refused = lines_of("query-v2 test scope=workspace\nrefused a.t: one: [check] rejected type_mismatch: expected `u64`, found `str` (a.t: one) at pkg/a/a_tests.blood:4:12 (expr 1)\n --> pkg/a/a_tests.blood:4:12\nlisted=0 picked=1 executed=0 passed=0 failed=0 skipped=0 refused=1\n")
     assert messages(read_findings(refused, "/w")) == ["a_tests.blood:4:12 expected `u64`, found `str` (a.t: one)"]
     assert verdict(.Tests, .Code { code: 1u8 }, refused, 1u64) == "Blood could not run all tests: 1 error in the code"
+    // As Blood prints them.
+    assert verdict(.Tests, .Code { code: 0u8 }, ["ok listed=0 picked=0 executed=0 passed=0 failed=0 skipped=1 refused=0"], 0u64) == "No test was run, 1 skipped"
+    assert verdict(.Tests, .Code { code: 0u8 }, ["ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=1 refused=0"], 0u64) == "The test passed, 1 skipped"
     assert verdict(.Tests, .Code { code: 0u8 }, ["ok listed=0 picked=12 executed=0 passed=12 failed=0 skipped=0 refused=0"], 0u64) == "All 12 tests passed"
 }
 
