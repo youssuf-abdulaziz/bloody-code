@@ -25,9 +25,9 @@ This is a check of the code and its tests against the documents, not yet the ful
 | 4. Find and replace | Met | |
 | 5. Go to line, back and forward | Met | |
 | 6. Blood | Partly | A stopped server is started again or reported in the status bar, without a button to restart. The list of commands has one |
-| 7. Terminal | Partly | Pasting with the right mouse button is open. Pasting into PowerShell is open. After a clean `exit` the panel closes instead of keeping the last screen with "[process exited with code 0]" |
-| 8. Command palette, quick open | Met | |
-| 9. Settings, themes, keys | Partly | `editor.wordWrap` is missing. Unknown settings are kept, but not mentioned in a log. Five settings, among them the font, can only be changed in the file, not on the settings page |
+| 7. Terminal | Partly | Pasting with the right mouse button is missing. Pasting into PowerShell is open. After a clean `exit` the panel closes instead of keeping the last screen with "[process exited with code 0]" |
+| 8. Command palette, quick open | Partly | Works and is tested, but not that it stays within 100 ms with 50,000 files |
+| 9. Settings, themes, keys | Partly | `editor.wordWrap` is missing. Unknown settings are kept, but not mentioned in a log. Five settings, among them the font, can only be changed in the file, not on the settings page. `files.autoSave` is not on the page, and only `"off"` is accepted, as the MVP says |
 | 10. Saved state, recovery, changes on disk | Partly | The window's size and position are not kept. Recently opened files are forgotten when the app closes. Saving does not keep hard links or, on Windows, the hidden flag and the file's own access rules |
 | 11. Nothing blocks the window | Partly | Opening and saving files run on the window's thread, see [the architecture](#3-the-architecture). That no wait is longer than 50 ms is not measured |
 | 12. Keyboard, screen readers, platform | Partly | Names and roles are tested without a window. A real screen reader and less motion are open |
@@ -39,7 +39,7 @@ This is a check of the code and its tests against the documents, not yet the ful
 |---|---|---|
 | 1. Welcome, open the sample folder | Tried | `session_tests`; the real dialog was tried on Windows |
 | 2. Explorer, create, rename, delete | Partly | `tree_tests`, `file_ops_tests`; renaming only capitals has no test |
-| 3. Quick open, status bar | Partly | `acceptance_tests`, `pick_tests`; of the status bar only the language has a test |
+| 3. Quick open, status bar | Partly | `acceptance_tests`, `pick_tests`; of the status bar the language and the line endings have tests; position, indentation and encoding have none |
 | 4. Typing a function | Met | `typing_tests`, `suggest_tests` |
 | 5. An error comes and goes | Partly | `acceptance_tests`, with the real `blood`. The 2 seconds are not tested, and in a project as large as this one it takes 3 to 4 |
 | 6. Help, definition, back, symbols | Met | `acceptance_tests`, with the real `blood` |
@@ -48,7 +48,7 @@ This is a check of the code and its tests against the documents, not yet the ful
 | 9. Check and run | Tried | Check: `acceptance_tests`, `tools_tests`. Running a program and typing into it has no test and was tried on Windows |
 | 10. Changes on disk | Met | `disk_tests` |
 | 11. Killed while typing | Partly | `recovery_tests`; tried on Windows, but not 20 times |
-| 12. Cancel, discard, start again | Met | `files_tests`, `session_tests` |
+| 12. Cancel, discard, start again | Partly | `files_tests`, `session_tests`, `folding_tests`; that the sizes of the parts come back has no test |
 
 Steps 1 to 9 with only the keyboard, in one go on a clean Windows, are open.
 
@@ -59,7 +59,7 @@ Steps 1 to 9 with only the keyboard, in one go on a clean Windows, are open.
 | Key to picture, 10,000 lines: 16 ms p95 | Partly | 4.8 ms at most on the Windows laptop ([log](../phase-0/evidence/s2_live_typing.txt)). Measured once, before most of the app was built, and without selection, matches and errors on screen; to be repeated |
 | Key to picture, a million lines: 33 ms p95 | Partly | The same run |
 | Open 1 MB / 10 MB: 200 / 800 ms | Partly | `spikes/s2_editor` without a window |
-| Find: 100 ms / 50 ms p95 | Met | `spikes/s2_editor` |
+| Find: 100 ms / 50 ms p95 | Partly | `spikes/s2_editor` without a window |
 | Quick open, 50,000 files: 100 ms | Partly | The test allows 1,000 ms |
 | Word completion: 50 ms p95 | Open | |
 | Cold start 1.5 s, warm start 0.8 s | Open | |
@@ -93,7 +93,7 @@ Steps 1 to 9 with only the keyboard, in one go on a clean Windows, are open.
 | A new contributor can build, test and package with the README alone | Missing | The README describes Phase 0 |
 | Release `0.1.0` | Missing | |
 
-In the scope, but not in the app: **Save All**, notifications (messages show in the status bar and in bars above the text), a setting for the font on the settings page, a package to install, "Open with" in Windows (a file on the command line works). `editor.wordWrap` and the window's size are listed above.
+In the scope, but not in the app: **Save All**, notifications (messages show in the status bar and in bars above the text), settings for the font and for saving by itself on the settings page, a package to install, "Open with" in Windows (a file on the command line works). `editor.wordWrap` and the window's size are listed above.
 
 Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel, preview tabs, the guard for binary files and the mode for large files are in the MVP, although the roadmap also names them in Phase 2.
 
