@@ -1,7 +1,7 @@
 namespace cli
 
 /// The same as in package.blood and in the app.
-const VERSION: str = "0.1.0"
+const VERSION: str = "0.1.1"
 
 const HELP: str = "Bloody Code ${VERSION}
 

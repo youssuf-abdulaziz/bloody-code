@@ -34,15 +34,15 @@ The programs are not signed yet. If Windows says "Windows protected your PC", ch
 **Ubuntu, Debian and relatives:**
 
 ```sh
-sudo apt install ./bloody-code_0.1.0_amd64.deb   # install or update
+sudo apt install ./bloody-code_0.1.1_amd64.deb   # install or update
 sudo apt remove bloody-code                     # remove
 ```
 
 **Any distribution, for you alone and without root:**
 
 ```sh
-tar xzf bloody-code-0.1.0-linux-x64.tar.gz
-./bloody-code-0.1.0-linux-x64/install.sh     # install or update
+tar xzf bloody-code-0.1.1-linux-x64.tar.gz
+./bloody-code-0.1.1-linux-x64/install.sh     # install or update
 ~/.local/lib/bloody-code/uninstall.sh        # remove
 ```
 
@@ -51,8 +51,8 @@ It goes to `~/.local`; `--prefix FOLDER` chooses another place. If a terminal do
 **Portable:**
 
 ```sh
-tar xzf bloody-code-0.1.0-linux-x64-portable.tar.gz
-./bloody-code-0.1.0-linux-x64-portable/bin/bloody-code .
+tar xzf bloody-code-0.1.1-linux-x64-portable.tar.gz
+./bloody-code-0.1.1-linux-x64-portable/bin/bloody-code .
 ```
 
 On Linux the app has no dialogs for choosing files yet: open folders and files from the terminal or with `Ctrl+P`. A tab made with `Ctrl+N` cannot be saved there, and neither can a file under another name: make new files in the file tree. Deleting files from the tree does not work there either.
@@ -66,11 +66,11 @@ Everything the portable version keeps is in its folder `data`. Take the whole fo
 Each file has a `.sha256` file beside it.
 
 ```sh
-sha256sum -c bloody-code_0.1.0_amd64.deb.sha256
+sha256sum -c bloody-code_0.1.1_amd64.deb.sha256
 ```
 
 ```powershell
-(Get-FileHash bloody-code-0.1.0-windows-x64-setup.exe).Hash
+(Get-FileHash bloody-code-0.1.1-windows-x64-setup.exe).Hash
 ```
 
 ## When it does not start
