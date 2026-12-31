@@ -3,6 +3,7 @@
 ## Not released yet
 
 - **Safety:** on Windows a saved file keeps its own access rules and its hidden flag. When that is not possible, the app asks before it saves.
+- **Look:** a new logo for the app icon, the welcome screen, the setup program and the README.
 
 ## 0.1.0 (2026-12-31)
 

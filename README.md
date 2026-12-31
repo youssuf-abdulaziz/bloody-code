@@ -1,4 +1,9 @@
-<p align="center"><img src="assets/bloody-code.svg" width="96" alt=""></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo-light.svg" width="420" alt="Bloody Code, Blood Lang IDE">
+  </picture>
+</p>
 
 # Bloody Code
 

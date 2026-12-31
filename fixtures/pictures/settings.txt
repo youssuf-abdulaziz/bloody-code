@@ -1,8 +1,7 @@
  1 |
  1 | File  Edit  Selection View  Go  Run  Terminal  Help
  1 |
- 1 |  **           **
- 1 |  **
+ 2 |  **
  1 |  **      Settings  Search settings                                         Open settings.json Close
  1 |
  1 |  *

@@ -1,7 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <rect x="8" y="8" width="240" height="240" rx="52" fill="#1b1416"/>
-  <rect x="11" y="11" width="234" height="234" rx="49" fill="none" stroke="#4a2a30" stroke-width="6"/>
-  <path d="M74 84 L34 132 L74 180 M182 84 L222 132 L182 180" fill="none" stroke="#f3e9ea" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M128 48 C128 48 86 110 86 146 A42 42 0 0 0 170 146 C170 110 128 48 128 48 Z" fill="#e0243f"/>
-  <path d="M106 146 A22 22 0 0 0 124 168" fill="none" stroke="#ff8a98" stroke-width="10" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Bloody Code">
+  <defs><linearGradient id="red" x1="0" y1="62" x2="0" y2="1019" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#dd2b34"/><stop offset="1" stop-color="#b81924"/></linearGradient><linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#29313b"/><stop offset="1" stop-color="#12171d"/></linearGradient><linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5f676f"/><stop offset="1" stop-color="#2b2f39"/></linearGradient></defs>
+  <rect x="5.5" y="5.5" width="245" height="245" rx="58" fill="url(#tile)" stroke="url(#edge)" stroke-width="3"/>
+  <path fill="url(#red)" transform="translate(23.3 42.93) scale(0.16245)" d="M366 180 446 264 238 474 448 684 376 754C366 764 363 776 365 794C368 822 384 838 384 867A37 37 0 0 1 310 867C310 838 328 822 330 790C331 757 328 737 304 712L250 661C243 670 242 684 244 698C246 718 256 730 256 751A30 30 0 0 1 196 751C196 730 208 718 209 692C210 645 208 620 182 588L72 476ZM921 182 1217 476 1112 584C1088 610 1084 640 1085 696C1086 722 1098 734 1098 757A30 30 0 0 1 1038 757C1038 734 1050 722 1052 698C1053 682 1050 670 1038 661L988 709C968 731 966 757 967 806C968 838 986 854 986 885A37 37 0 0 1 912 885C912 854 930 838 932 802C932 786 931 776 926 768L915 766 840 690 1051 474 845 266ZM711 62 827 64 589 866C583 886 581 900 583 916C586 942 600 954 600 981A38 38 0 0 1 524 981C524 954 540 942 543 912C545 880 516 870 470 868Z"/>
 </svg>
