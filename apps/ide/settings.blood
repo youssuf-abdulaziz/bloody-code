@@ -19,6 +19,8 @@ fn patterns(globs: Vec<str>) -> Vec<Pattern> {
 @derive(Eq, Show)
 struct Settings {
     font_size: f64 = 14.0
+    /// Names of fonts with commas between them. The first one that is installed counts, and empty is the system's.
+    font_family: str = ""
     /// 0 follows the font size, less than 8 is a multiple of it, and the rest are points.
     line_height: f64 = 0.0
     tab_size: u64 = 4
@@ -52,6 +54,7 @@ const STARTER: str = """
 {
     // Remove the two slashes in front of a line to use it, then save.
     // "editor.fontSize": 14,
+    // "editor.fontFamily": "",
     // "editor.lineHeight": 0,
     // "editor.tabSize": 4,
     // "editor.insertSpaces": true,
@@ -140,6 +143,7 @@ fn Settings.read(mut s: Settings, text: str) -> str fails { std.json.Bad } {
         let want = ""
         match key {
             "editor.fontSize" => { if number_in(v) is .Some(n) { s.font_size = std.f64.clamp(n, 8.0, 40.0) } else { want = "a number" } }
+            "editor.fontFamily" => { if text_in(v) is .Some(t) { s.font_family = t } else { want = "names of fonts" } }
             "editor.lineHeight" => { if number_in(v) is .Some(n) { s.line_height = std.f64.clamp(n, 0.0, 150.0) } else { want = "a number" } }
             "editor.tabSize" => { if number_in(v) is .Some(n) { s.tab_size = std.f64.clamp(n, 1.0, 16.0).to_u64() } else { want = "a number" } }
             "editor.insertSpaces" => { if flag_in(v) is .Some(on) { s.spaces = on } else { want = "true or false" } }

@@ -1,0 +1,54 @@
+namespace ide
+
+// The editor's font. Places in the text are counted in cells, so only fonts whose letters are all as wide
+// as each other can be used.
+
+/// The names in a value such as `Consolas, 'Courier New', monospace`.
+fn font_names(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in list.split(",") {
+        let name = part.trim()
+        if name.len() >= 2u64 && ((name.starts_with("'") && name.ends_with("'")) || (name.starts_with("\"") && name.ends_with("\""))) { name = name[1u64..name.len() - 1u64].trim() }
+        // The window library would read a file at a path, and a project from someone else must not choose one.
+        if name.len() > 0u64 && !name.contains("/") && !name.contains("\\") { out.push(name.clone()) }
+    }
+    out
+}
+
+fn is_system_font(name: str) -> bool { let n = name.lower(); n == "monospace" || n == "ui-monospace" }
+
+/// Whether widths of ten narrow and ten wide letters are those of a font with equal letters.
+fn is_even(narrow: f32, wide: f32) -> bool { std.f32.is_finite(wide) && wide > 10.0 && std.f32.abs(wide - narrow) < 0.5 }
+
+/// Finds the font that the settings name, and how wide its letters are.
+fn load_font(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App) needs { ui.WindowHost } {
+    s.font_face = ui.FACE_MONO
+    let told = std.mem.replace(mut s.font_trouble, "")
+    if told.len() > 0u64 && s.status == told { s.status = "" }
+    let names = font_names(s.settings.font_family)
+    if names.len() == 0u64 { return }
+    let points = s.font_points()
+    let uneven = ""
+    for name in names {
+        if is_system_font(name) { return }
+        let known = false
+        let wide: f32 = 0.0
+        let narrow: f32 = 0.0
+        let _ = r.with_window(ui.app.MAIN) { mut sh =>
+            known = sh.font(ui.FACE_USER, name, 0u8)
+            if known {
+                wide = sh.measure_text("MMMMMMMMMM", points, ui.FACE_USER, "")
+                narrow = sh.measure_text("iiiiiiiiii", points, ui.FACE_USER, "")
+            }
+        }
+        if !known { continue }
+        if is_even(narrow, wide) {
+            s.font_face = ui.FACE_USER
+            s.metrics.char_width = (wide / 10.0).to_f64()
+            return
+        }
+        if uneven.len() == 0u64 { uneven = name.clone() }
+    }
+    s.font_trouble = if uneven.len() > 0u64 { "The letters of ${uneven} are not all as wide as each other, so the editor can't use it" } else { "No font named ${names[0u64]} is installed" }
+    s.status = s.font_trouble.clone()
+}

@@ -296,6 +296,10 @@ struct App {
     /// Backing scale the cell sizes below were measured at; 0 before the first measurement.
     scale: f32 = 0.0
     metrics: ide_editor.Metrics = ide_editor.Metrics { line_height: 21.0, folding: true }
+    /// The editor's font: the one of the system, or one the settings name.
+    font_face: u8 = ui.FACE_MONO
+    /// What the status bar said about that font.
+    font_trouble: str = ""
     cells: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
 }
 

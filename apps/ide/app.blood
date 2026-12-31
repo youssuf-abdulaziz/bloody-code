@@ -28,10 +28,12 @@ fn measure_cells(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: T
         line = sh.font_metrics(points, ui.FACE_MONO)
     }
     s.scale = scale
+    load_font(mut r, mut s)
     // A host without fonts, as in tests, keeps the defaults.
     if std.f32.is_finite(width) && width > 1.0 {
-        s.metrics.char_width = width.to_f64()
+        // The terminal has the font of the system, and so has the editor without another one.
         s.cells.cell_w = width
+        if s.font_face == ui.FACE_MONO { s.metrics.char_width = width.to_f64() }
     }
     if line is .Some(m) {
         if m.valid() {

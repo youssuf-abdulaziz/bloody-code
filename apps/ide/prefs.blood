@@ -63,6 +63,7 @@ fn all_prefs() -> Vec<Pref> {
     [
         Pref { key: "workbench.colorTheme", group: "Appearance", name: "Color Theme", about: "The colors of the whole window. Automatic follows the system.", control: .Choice { options: [("Automatic", "\"auto\""), ("Dark", "\"Blood Dark\""), ("Light", "\"Blood Light\"")] } }
         Pref { key: "editor.fontSize", group: "Editor", name: "Font Size", about: "In points, from 8 to 40.", control: .Number { least: 8.0, most: 40.0 } }
+        Pref { key: "editor.fontFamily", group: "Editor", name: "Font Family", about: "Names of installed fonts, the best one first. All letters must be as wide as each other.", control: .InFile }
         Pref { key: "editor.lineHeight", group: "Editor", name: "Line Height", about: "In points. Automatic follows the font size.", control: .Number { least: 8.0, most: 150.0 } }
         Pref { key: "editor.tabSize", group: "Editor", name: "Tab Size", about: "How many spaces a tab is as wide as.", control: .Number { least: 1.0, most: 16.0 } }
         Pref { key: "editor.insertSpaces", group: "Editor", name: "Insert Spaces", about: "Tab writes spaces in files that do not show their own indentation.", control: .Switch }
