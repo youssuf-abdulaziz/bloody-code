@@ -174,7 +174,7 @@ fn App.resolve_conflict(mut s: App, id: u64, revert: bool) needs { std.sys.Fs } 
         s.docs[i].stamp = .Some(theirs.stamp)
         s.docs[i].disk = theirs.digest
         // Undoing back to the text that was opened is no longer what the file holds.
-        s.docs[i].buffer.mark_unsaved()
+        s.docs[i].part_from_disk()
     }
     s.docs[i].conflict = .None
     s.docs[i].checked = false

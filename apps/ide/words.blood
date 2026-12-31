@@ -1,0 +1,96 @@
+namespace ide
+
+// The other places of the word at the caret, and what the status bar says about the file.
+
+/// Longer lines are not searched, because all of them would be read for every frame.
+const MAX_WORD_LINE: u64 = 10_000u64
+
+/// The word at the caret, or the selected one. Empty for anything else.
+fn Document.word_shown(d: Document) -> str {
+    if d.typing || d.caret.line != d.anchor.line { return "" }
+    if d.buffer.line_len(d.caret.line) > MAX_WORD_LINE { return "" }
+    let text = d.buffer.line(d.caret.line)
+    let r = d.word_at(d.caret)
+    if d.selection() is .Some(chosen) { if chosen != r { return "" } }
+    text[r.start.col..r.end.col].clone()
+}
+
+/// Finds the word in the rows from `first` up to `end`.
+fn Document.mark_words(mut d: Document, first: u64, end: u64) {
+    d.decorations.words = []
+    let word = d.word_shown()
+    if word.len() == 0u64 { return }
+    if first >= end { return }
+    let line = d.line_in(first)
+    for _ in first..end {
+        if d.buffer.line_len(line) <= MAX_WORD_LINE {
+            let text = d.buffer.line(line)
+            let i = 0u64
+            while i + word.len() <= text.len() {
+                if !is_word_byte(text.byte(i)) { i += 1u64; continue }
+                let from = i
+                while i < text.len() && is_word_byte(text.byte(i)) { i += 1u64 }
+                if i - from == word.len() && text[from..i] == word { d.decorations.words.push(ide_editor.Range { start: pos(line, from), end: pos(line, i) }) }
+            }
+        }
+        line = d.decorations.folds.next_line(line + 1u64)
+    }
+}
+
+/// Marks the text as unsaved, whatever is undone or switched back.
+fn Document.part_from_disk(mut d: Document) {
+    d.buffer.mark_unsaved()
+    d.switched = .None
+}
+
+/// Saving writes the other kind of line ending from now on.
+fn App.switch_eol(mut s: App) {
+    s.refocus = true
+    if s.welcome() { return }
+    let i = s.active
+    s.docs[i].format.crlf = !s.docs[i].format.crlf
+    // What the user chose counts more than the settings.
+    s.docs[i].one_line = false
+    s.docs[i].backed_up = .None
+    if s.docs[i].path.len() == 0u64 { return }
+    let revision = s.docs[i].buffer.revision()
+    let clean = !s.docs[i].buffer.is_modified()
+    // Switching back leaves what the file holds.
+    if !clean && s.docs[i].switched == .Some(revision) { s.docs[i].buffer.mark_saved(); s.docs[i].switched = .None; return }
+    s.docs[i].buffer.mark_unsaved()
+    s.docs[i].switched = if clean { .Some(revision) } else { .None }
+}
+
+/// What the status bar calls the language of a file. JSON has the colors of JavaScript.
+fn Document.language_title(d: Document) -> str {
+    let name = d.language.lower()
+    if name == "js" && language_of(d.path).lower().starts_with("json") { return "JSON" }
+    match name {
+        "blood" => "Blood"
+        "md" | "markdown" => "Markdown"
+        "json" | "jsonc" | "json5" => "JSON"
+        "toml" => "TOML"
+        "yml" | "yaml" => "YAML"
+        "html" | "htm" => "HTML"
+        "css" => "CSS"
+        "xml" => "XML"
+        "sql" => "SQL"
+        "py" | "python" => "Python"
+        "js" | "mjs" | "cjs" | "jsx" | "javascript" => "JavaScript"
+        "ts" | "tsx" | "mts" | "cts" | "typescript" => "TypeScript"
+        "rs" | "rust" => "Rust"
+        "go" => "Go"
+        "sh" | "bash" | "zsh" | "fish" | "shell" => "Shell"
+        "ps1" => "PowerShell"
+        "rb" | "ruby" => "Ruby"
+        "c" | "h" => "C"
+        "cpp" | "cc" | "cxx" | "hpp" | "hxx" => "C++"
+        "cs" => "C#"
+        "java" => "Java"
+        "kt" | "kts" => "Kotlin"
+        "swift" => "Swift"
+        "m" | "mm" => "Objective-C"
+        "diff" | "patch" => "Diff"
+        _ => "Plain Text"
+    }
+}

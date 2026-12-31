@@ -239,10 +239,16 @@ pub fn draw_document<Msg>(
         v.col("text", ui.Box { w: .Fill, h: .Fill, style: area }) { v =>
             let line = d.folds.line_at(first)
             let next_match = d.first_match_from(line)
+            let next_word = 0u64
             for row in first..end {
                 let y = (row - first).to_f64() * m.line_height
                 let text = b.line(line)
                 if line == caret.line { fill(mut v, 0.0, y, look.text_width, m.line_height, t.editor_current_line) }
+                let word_pen = Pen {}
+                while next_word < d.words.len() && d.words[next_word].start.line <= line {
+                    if d.words[next_word].start.line == line { fill_range(mut v, p, mut word_pen, d.words[next_word], line, y, text, t.editor_word_highlight, .None) }
+                    next_word += 1u64
+                }
                 let i = next_match
                 let pen = Pen {}
                 while i < d.matches.len() && d.matches[i].start.line <= line {

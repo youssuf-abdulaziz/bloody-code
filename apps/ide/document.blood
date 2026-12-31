@@ -107,6 +107,10 @@ struct Document {
     rooted: str = ""
     root: str = ""
     rooted_at: u64 = 0
+    /// Revision of the text that was saved when only the kind of line ending was switched.
+    switched: Option<u64> = .None
+    /// The caret is where typing left it, so the word there is not finished.
+    typing: bool = false
     /// Everything visible has its colors.
     colored: bool = false
 }
@@ -222,6 +226,7 @@ fn Document.select(mut d: Document, anchor: ide_text.Position, caret: ide_text.P
     d.closers.clear()
     d.anchor = anchor
     d.caret = caret
+    d.typing = false
     d.goal_cell = .None
     d.stale = true
 }
@@ -230,6 +235,7 @@ fn Document.place(mut d: Document, to: ide_text.Position, extend: bool) {
     // Elsewhere on the line the closing characters are still the ones that were added.
     if to.line != d.caret.line { d.closers.clear() }
     d.caret = to
+    d.typing = false
     if !extend { d.anchor = to }
     d.goal_cell = .None
     d.scroll_to(to.line)
@@ -248,8 +254,10 @@ fn Document.typed(mut d: Document, caret: ide_text.Position) {
     d.cache.sync(mut d.buffer)
     d.sync_folds()
     d.decorations.brackets = .None
+    d.decorations.words = []
     d.closers.clear()
     d.place(caret, false)
+    d.typing = true
 }
 
 fn end_of(at: ide_text.Position, text: str) -> ide_text.Position {
@@ -375,12 +383,13 @@ fn Document.history(mut d: Document, redo: bool) {
 /// draw anyway and call again on the next frame.
 fn Document.prepare(mut d: Document) {
     d.sync_folds()
-    let (_, end) = ide_editor.visible_range(d.rows(), d.vp)
+    let (first, end) = ide_editor.visible_range(d.rows(), d.vp)
     let lines = if end > 0u64 { d.line_in(end - 1u64) + 1u64 } else { 0u64 }
     d.colored = d.cache.advance_to(mut d.buffer, lines, LEX_BUDGET_NS)
     d.mark_match()
     // The selected match has its own color.
     d.decorations.selection = if d.decorations.current_match is .Some(_) { .None } else { d.selection() }
+    d.mark_words(first, end)
     if d.stale && d.colored {
         d.decorations.brackets = ide_editor.match_bracket(mut d.cache, d.buffer, d.caret)
         d.stale = false

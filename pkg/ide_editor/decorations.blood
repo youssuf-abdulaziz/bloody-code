@@ -52,6 +52,8 @@ pub struct Decorations {
     pub matches: Vec<Range> = []
     /// Index into `matches` of the one the user is on.
     pub current_match: Option<u64> = .None
+    /// Where the word at the caret is in the visible lines, in document order.
+    pub words: Vec<Range> = []
     pub brackets: BracketMatch = .None
     pub diagnostics: Vec<Diagnostic> = []
     /// Text an input method is still composing at the caret.
