@@ -124,6 +124,8 @@ enum Request {
     /// With `chars` the column counts characters, not bytes.
     GoToColumn { path: str, line: u64, column: u64, chars: bool }
     Travel { back: bool }
+    /// The end of a `Travel` that had to ask about the file.
+    Arrive { stop: Stop, from: Stop, back: bool }
     WriteSetting { key: str, to: PrefChange }
     OpenSettings { project: bool }
     SwitchFolder { path: str }

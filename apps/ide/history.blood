@@ -57,18 +57,23 @@ fn App.travel(mut s: App, back: bool) needs { std.sys.Fs } {
             // It is gone, or it never was a file.
             if stop.path.len() == 0u64 || !(std.sys.Fs.exists(stop.path) ?? false) { continue }
             s.open_accepted(stop.path, stop.accept)
-            if s.go_once_open(stop.path, .GoToColumn { path: stop.path.clone(), line: stop.at.line, column: stop.at.col, chars: false }) { return }
+            if s.go_once_open(stop.path, .Arrive { stop: stop.clone(), from: from.clone(), back }) { return }
             if s.docs[s.active].path != stop.path { continue }
         }
-        let i = s.active
-        let line = std.num.min<u64>(stop.at.line, s.docs[i].buffer.line_count() - 1u64)
-        s.show_line(line, 0u64)
-        s.docs[i].move_to(s.docs[i].clamped(stop.at), false)
-        s.reveal_caret()
-        if back { s.trail.ahead.push(move from) } else { s.trail.back.push(move from) }
-        s.trail.now = .Some(s.here())
-        s.focus = .Editor
-        s.refocus = true
+        s.arrive(move stop, move from, back)
         return
     }
+}
+
+/// Ends a way back or forward in the shown file, which is that of `stop`.
+fn App.arrive(mut s: App, move stop: Stop, move from: Stop, back: bool) {
+    let i = s.active
+    let line = std.num.min<u64>(stop.at.line, s.docs[i].buffer.line_count() - 1u64)
+    s.show_line(line, 0u64)
+    s.docs[i].move_to(s.docs[i].clamped(stop.at), false)
+    s.reveal_caret()
+    if back { s.trail.ahead.push(move from) } else { s.trail.back.push(move from) }
+    s.trail.now = .Some(s.here())
+    s.focus = .Editor
+    s.refocus = true
 }

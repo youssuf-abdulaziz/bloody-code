@@ -118,6 +118,7 @@ test "going back asks again for a file that changed, and goes to the place once 
         assert b.s.pasting()
         b.serve()
         assert b.s.docs[b.s.active].path == "/l.txt" && b.s.docs[b.s.active].caret == pos(2, 1)
+        assert b.s.trail.back.len() == 0u64 && b.s.trail.ahead.len() == 1u64 && b.s.trail.ahead[0].path == "/a"
         // Agreed to now, so going back does not ask again.
         let id = b.s.docs[b.s.active].id
         b.s.open_path("/a")
@@ -165,5 +166,9 @@ test "restored text of a file that is not UTF-8 still belongs to it" {
         assert b.s.docs[i].lossy && !b.s.docs[i].unreadable && b.s.docs[i].conflict is .None && b.s.docs[i].stamp is .Some(_)
         b.press('s')
         assert b.s.question is .None && on_disk("/l.txt") == "x\u{FFFD}"
+        // This one was fine when it was copied.
+        std.sys.Fs.write("/m.txt", [0xE9u8])?
+        b.s.restore(Snapshot { path: "/m.txt", base: Digest.of("e"), format: Format {}, caret: pos(0, 0), anchor: pos(0, 0), text: "ex" })
+        assert !b.s.docs[b.s.active].lossy && b.text() == "ex"
     }
 }

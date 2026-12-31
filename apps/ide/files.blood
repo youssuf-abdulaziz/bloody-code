@@ -301,6 +301,7 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
         .GoTo { path, line, character } => s.go_to(path, line, character)
         .GoToColumn { path, line, column, chars } => s.go_to_column(path, line, column, chars)
         .Travel { back } => s.travel(back)
+        .Arrive { stop, from, back } => s.arrive(stop.clone(), from.clone(), back)
         .WriteSetting { key, to } => s.write_setting(key, to)
         .OpenSettings { project } => s.open_settings(project)
         .SwitchFolder { path } => s.switch_folder(path)
