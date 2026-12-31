@@ -384,6 +384,7 @@ fn App.tree_wheel(mut s: App, dy: f32, precise: bool) {
 
 fn App.open_folder(mut s: App, path: str) needs { std.sys.Fs } {
     let real = std.sys.Fs.resolve(path) ?? path.clone()
+    if !same_folder(real, s.tree.root) { s.leave_tools() }
     s.tree.show(real)
     s.set_sidebar(true)
     s.focus = .Tree

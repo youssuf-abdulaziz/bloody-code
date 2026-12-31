@@ -27,6 +27,13 @@ struct LogRow {
     to: u64
 }
 
+/// An edit of an open file, which has `lines` lines after it.
+struct Edited {
+    path: str
+    edits: ide_text.TouchedLines
+    lines: u64
+}
+
 struct LogView {
     lines: Vec<str> = []
     rows: Vec<LogRow> = []
@@ -43,6 +50,8 @@ struct LogView {
     running: bool = false
     since: u64 = 0
     folder: str = ""
+    /// Edits since the run started.
+    edits: Vec<Edited> = []
     /// Problems from the last run that ended.
     found: Vec<FileMarks> = []
 }
@@ -150,6 +159,11 @@ fn App.log(mut s: App, log: Log, move lines: Vec<str>) {
 /// Shows another part of the panel, or none, and gives it the keyboard.
 fn App.show_panel(mut s: App, panel: Panel) {
     let end = s.visible_end()
+    // Both terminals are in the same place, so the window does not tell them who has the keyboard.
+    if s.focus == .Terminal && s.shows_terminal() && s.panel != panel && (panel == .Terminal || panel == .Program) {
+        s.requests.push(.ToTerminal { input: .Focus(false), program: s.panel == .Program })
+        s.requests.push(.ToTerminal { input: .Focus(true), program: panel == .Program })
+    }
     s.panel = panel
     s.relayout_around_caret(end)
     s.focus = match panel { .Closed => .Editor, .Problems => .Problems, .Output => .Output, .Terminal | .Program => .Terminal }
@@ -191,13 +205,14 @@ fn App.log_act(mut s: App, act: LogAct) {
         .PageUp => s.choose_line(at - rows.to_i64())
         .PageDown => s.choose_line(at + rows.to_i64())
         .Top => s.choose_line(0i64)
-        .Bottom => s.choose_line(n)
+        .Bottom => { s.choose_line(n); s.logs[k].follows = true; s.logs[k].place(rows) }
         .Enter => s.visit_line()
         .Copy => if s.logs[k].at is .Some(line) { s.requests.push(.Copy { text: s.logs[k].lines[line].clone() }) }
         .CopyAll => {
             let text = ""
             for line in s.logs[k].lines { text.push(line); text.push("\n") }
             if text.len() > 0u64 { s.requests.push(.Copy { text }) }
+            s.refocus = true
         }
         .Click { y } => {
             s.focus = .Output
@@ -221,7 +236,7 @@ fn App.visit_line(mut s: App) {
     let .Some(p) = place_in(s.logs[k].lines[line]) else { return }
     s.finish_composing()
     let path = if is_whole(p.path) { p.path.clone() } else { join_path(s.logs[k].folder, if std.os.target() is .Windows { p.path.replace("/", "\\") } else { p.path }) }
-    s.requests.push(.GoToColumn { path, line: p.line - 1u64, column: if p.column > 0u64 { p.column - 1u64 } else { 0u64 } })
+    s.requests.push(.GoToColumn { path, line: p.line - 1u64, column: if p.column > 0u64 { p.column - 1u64 } else { 0u64 }, chars: true })
 }
 
 fn output_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
@@ -301,8 +316,10 @@ fn draw_panel_head(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             v.button_styled("copy", "Copy All", off, .Output { act: .CopyAll })
         }
         if s.panel == .Program {
-            if !s.program_runs { v.button_styled("again", "Run Again", off, .Tool { act: .RunAgain }) }
-            v.button_styled("end", if s.program_runs { "Stop" } else { "Remove" }, off, .Tool { act: .EndProgram })
+            if s.program_runs { v.button_styled("stop", "Stop", off, .Tool { act: .StopProgram }) } else {
+                v.button_styled("again", "Run Again", off, .Tool { act: .RunAgain })
+                v.button_styled("remove", "Remove", off, .Tool { act: .RemoveProgram })
+            }
         }
         v.button_styled("close", "×", off, .ClosePanel)
     }

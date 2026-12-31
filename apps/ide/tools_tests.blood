@@ -152,7 +152,7 @@ test "starting a command saves the files, and a run that was replaced is not hea
         b.s.type_text("// new\n")
         b.key(.Char { ch: 'b' }, ui.Mods { cmd: true, shift: true })
         b.s.tool_acts.clear()
-        assert b.s.save_for_tools() && std.sys.Fs.read_text("/w/app/m.blood")?.starts_with("// new\n")
+        assert b.s.save_for_tools(.Start { log: .Check }) && std.sys.Fs.read_text("/w/app/m.blood")?.starts_with("// new\n")
         assert b.s.blood_folder() == .Some("/w")
         b.start(.Check)
         let old = b.s.logs[0].run
@@ -168,7 +168,7 @@ test "starting a command saves the files, and a run that was replaced is not hea
         b.s.open_path("/plain/x.txt")
         b.s.start_tool(.Check)
         assert b.s.status.starts_with("Open a Blood project first")
-        b.s.run_file(b.s.docs[b.s.active].path.clone())
+        b.s.run_file(b.s.docs[b.s.active].path.clone(), .RunFile)
         assert b.s.status == "Only Blood files can be run" && b.s.launch is .None
     }
 }
@@ -192,7 +192,7 @@ fn run_once(asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>, r
     let _ = asks.send(.Start { run, program: program.clone(), args: args.clone(), folder: folder.clone() })
     let lines: Vec<str> = []
     loop {
-        let said = try { says.recv_timeout(120_000_000_000u64)? } catch { _ => return (move lines, .Failed { why: "nothing came" }) }
+        let said = try { says.recv_timeout(120_000_000_000u64)? } catch { std.sync.RecvTimeoutError.Timeout | std.sync.RecvTimeoutError.Closed => return (move lines, .Failed { why: "nothing came" }) }
         if said.run != run { continue }
         match move said.news { .Lines { lines: more } => { for l in more { lines.push(l.clone()) } }, .Ended { how } => return (move lines, move how) }
     }
@@ -202,30 +202,42 @@ test "the real blood prints what is read here" {
     provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host } {
         let dir = join_path(std.sys.temp_dir_for(std.path.host_flavor()), "bloody_code_tools_${std.sys.Process.pid()}_${now()}")
         std.sys.Fs.make_dir_all(dir)?
-        defer { std.sys.Fs.remove_tree(dir) ?? () }
         std.sys.Fs.write(join_path(dir, "package.blood"), std.bytes.of_str("Package {\n    name: \"demo\"\n    version: \"0.1.0\"\n}\n"))?
         std.sys.Fs.write(join_path(dir, "demo.blood"), std.bytes.of_str("namespace demo\n\npub fn one() -> u64 { \"x\" }\n"))?
+        std.sys.Fs.make_dir_all(join_path(dir, "bad"))?
+        std.sys.Fs.write(join_path(join_path(dir, "bad"), "package.blood"), std.bytes.of_str("Package {\n    name: \"bad\"\n    version: 1\n}\n"))?
         let asks: std.sync.Channel<ToolAsk> = std.sync.Channel.new(0u64)
         let says: std.sync.Channel<ToolSays> = std.sync.Channel.new(0u64)
         let checked: (Vec<str>, ToolEnd) = ([], .Killed)
         let tested: (Vec<str>, ToolEnd) = ([], .Killed)
+        let written = true
+        let ran: (Vec<str>, ToolEnd) = ([], .Killed)
+        let mistaken: (Vec<str>, ToolEnd) = ([], .Killed)
         scope {
             let runner = fork { run_tools(.Check, asks, says) }
             checked = run_once(asks, says, 1u64, "blood", ["check", "--no-color"], dir)
             try {
                 std.sys.Fs.write(join_path(dir, "demo.blood"), std.bytes.of_str("namespace demo\n\npub fn one() -> u64 { 1u64 }\n"))?
-                std.sys.Fs.write(join_path(dir, "demo_tests.blood"), std.bytes.of_str("namespace demo\n\ntest \"good\" {\n    assert one() == 1u64\n}\n\ntest \"bad\" {\n    assert one() == 2u64\n}\n"))?
-            } catch { std.sys.IoError { .. } => {} }
+                std.sys.Fs.write(join_path(dir, "main.blood"), std.bytes.of_str("namespace demo\n\npub fn main() needs { std.sys.Stdio } { std.sys.Stdio.write_out(\"one is $${one()}\\n\") ?? () }\n"))?
+                std.sys.Fs.write(join_path(dir, "demo_tests.blood"), std.bytes.of_str("namespace demo\n\ntest \"good\" {\n    assert one() == 1u64\n}\n\ntest \"bad\" {\n    dbg(7u64)\n    assert one() == 2u64\n}\n"))?
+            } catch { std.sys.IoError { .. } => { written = false } }
             tested = run_once(asks, says, 2u64, "blood", ["test", "--no-color"], dir)
+            ran = run_once(asks, says, 3u64, "blood", ["run", program_name("// x\nnamespace demo\n") ?? ""], dir)
+            mistaken = run_once(asks, says, 4u64, "blood", ["check", "--no-color"], join_path(dir, "bad"))
             asks.close()
             runner.join_ok()
         }
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move says)
+        std.sys.Fs.remove_tree(dir)?
         assert messages(read_findings(checked.0, dir)) == ["demo.blood:3:23 expected `u64`, found `str` (demo.one)"]
         assert checked.1 == .Code { code: 1u8 }
-        assert messages(read_findings(tested.0, dir)) == ["demo_tests.blood:8:1 Test \"demo.bad\" failed: assert failed (1 != 2)"]
+        assert messages(read_findings(tested.0, dir)) == ["demo_tests.blood:9:1 Test \"demo.bad\" failed: assert failed (1 != 2)"]
         assert verdict(.Tests, tested.1, tested.0, 1u64) == "1 test failed, 1 passed"
+        // The program is made of two files.
+        assert written
+        assert ran.0 == ["one is 1"] && ran.1 == .Code { code: 0u8 }
+        assert messages(read_findings(mistaken.0, dir)).len() == 1u64 && place_in(mistaken.0[0]) is .Some(_)
     }
 }
 
@@ -236,6 +248,7 @@ test "a command can be stopped, together with what it started" {
         let says: std.sync.Channel<ToolSays> = std.sync.Channel.new(0u64)
         let start = now()
         let how: ToolEnd = .Killed
+        let group: (Vec<str>, bool) = ([], true)
         let left: (Vec<str>, ToolEnd) = ([], .Killed)
         scope {
             let runner = fork { run_tools(.Tests, asks, says) }
@@ -243,14 +256,98 @@ test "a command can be stopped, together with what it started" {
             left = run_once(asks, says, 1u64, "/bin/sh", ["-c", "sleep 30 & echo here; exit 3"], "/")
             let _ = asks.send(.Start { run: 2u64, program: "/bin/sh", args: ["-c", "sleep 30; echo late"], folder: "/" })
             let _ = asks.send(.Stop)
-            how = try { if says.recv_timeout(10_000_000_000u64)?.news is .Ended { how } { how.clone() } else { .Killed } } catch { _ => .Failed { why: "nothing came" } }
+            how = try { if says.recv_timeout(10_000_000_000u64)?.news is .Ended { how } { how.clone() } else { .Killed } } catch { std.sync.RecvTimeoutError.Timeout | std.sync.RecvTimeoutError.Closed => .Failed { why: "nothing came" } }
+            // As `blood test` does: a group of its own, which it ends when it is told to end.
+            let _ = asks.send(.Start { run: 3u64, program: "/bin/bash", args: ["-c", "set -m; sleep 30 & p=$$!; trap 'kill $$p; wait $$p; exit 1' TERM; echo $$p; wait"], folder: "/" })
+            let first = try { says.recv_timeout(10_000_000_000u64)?.news } catch { std.sync.RecvTimeoutError.Timeout | std.sync.RecvTimeoutError.Closed => .Ended { how: .Killed } }
+            if first is .Lines { lines } { group.0 = lines.clone() }
+            let _ = asks.send(.Stop)
+            let _ = says.recv_timeout(10_000_000_000u64) is .Ok(_)
             asks.close()
             runner.join_ok()
         }
+        if group.0.len() > 0u64 { let at = 0u64; let id = read_number(group.0[0], mut at); group.1 = try { std.sys.Process.kill(id, 0i32)?; true } catch { std.os.Errno { .. } => false } }
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move says)
+        assert group.0.len() == 1u64 && !group.1
         assert left.0 == ["here"] && left.1 == .Code { code: 3u8 }
         assert how == .Stopped
         assert now() - start < 10_000_000_000u64
+    }
+}
+
+test "a failed test is found behind what it printed" {
+    let lines = lines_of("demo.p (depth 0, Direct) native\n  fail cases=1: see other.blood:3\nmore at x.blood:9\nblood failure: assert failed in demo:demo.p (a_tests.blood:5)\n1 != 2\n\n  rerun: blood test demo.p --engine native\nlisted=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0\n")
+    assert messages(read_findings(lines, "/w")) == ["a_tests.blood:5:1 Test \"demo.p\" failed: assert failed (1 != 2)"]
+    assert verdict(.Tests, .Code { code: 2u8 }, ["refused : no matching tests", "listed=0 picked=0 executed=0 passed=0 failed=0 skipped=0 refused=1"], 0u64) == "There are no tests to run"
+    assert messages(read_findings(["refused request: C:\\my files\\package.blood: 3:14: 'version' wants a quoted string"], "/w"))[0].ends_with("3:14 'version' wants a quoted string")
+}
+
+test "errors go away when something has looked again, and failed tests stay" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        let output = "[check] rejected r: bad (a) at app/m.blood:4:5\nd.x (depth 0, Direct) native\n  fail cases=1: blood failure: assert failed in d:d.x (app/m.blood:2)\n1 != 2\n"
+        b.start(.Tests)
+        b.said(.Tests, output, 1u8)
+        assert b.s.problem_count() == 2u64
+        // The server knows the first one too, and a warning does not hide the second one.
+        b.hear(.Problems { uri: "file:///w/app/m.blood", version: .None, problems: [problem(3, 4, 5, "bad"), ide_lsp.Problem { severity: 2, ..problem(1, 0, 1, "odd") }] })
+        assert b.s.problem_count() == 3u64
+        b.start(.Tests)
+        b.said(.Tests, output, 1u8)
+        assert b.s.problem_count() == 3u64
+        b.hear(.Problems { uri: "file:///w/app/m.blood", version: .None, problems: [] })
+        b.start(.Check)
+        b.said(.Check, "ok: check\n", 0u8)
+        assert b.s.problem_count() == 1u64
+        // Another folder has nothing to do with it.
+        b.s.open_folder("/other")
+        assert b.s.problem_count() == 0u64
+    }
+}
+
+test "places count characters, move with edits made during a run, and F8 passes a shortened line" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.start(.Check)
+        // Two lines come in above while it runs.
+        b.click(0.0, 0.0, false)
+        b.key(.Enter, ui.Mods {})
+        b.key(.Enter, ui.Mods {})
+        b.said(.Check, "[check] rejected r: bad (a) at app/m.blood:5:13\n[check] rejected r: far (a) at app/m.blood:3:90\n[check] rejected r: n (a) at app/n.blood:2:1\n", 1u8)
+        let seen: Vec<(u64, u64)> = []
+        for _ in 0u64..4u64 {
+            b.key(.F { n: 8u8 }, ui.Mods {})
+            for q in move std.mem.take(mut b.s.requests) { serve_file(mut b.s, q) }
+            b.frame()
+            seen.push(b.caret())
+        }
+        // `é` takes two bytes.
+        assert seen == [(4u64, 10u64), (6u64, 13u64), (1u64, 0u64), (4u64, 10u64)]
+    }
+}
+
+test "a double click on a button does not undo itself, and the keyboard goes back" {
+    let b = bench("abc\n")
+    b.s.want_tool(.Start { log: .Check })
+    b.s.want_tool(.Stop { log: .Check })
+    assert b.s.tool_acts.len() == 1u64 && b.s.refocus
+    b.s.want_tool(.Start { log: .Tests })
+    assert b.s.tool_acts.len() == 2u64
+}
+
+test "a command waits for the answer about a file that another program changed" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.s.type_text("// mine\n")
+        std.sys.Fs.write("/w/app/m.blood", std.bytes.of_str("// theirs, and longer\n"))?
+        assert !b.s.save_for_tools(.Start { log: .Check })
+        assert b.s.question is .Some(.Replace { .. }) && b.s.act_after is .Some(_)
+        b.s.answer(.Save)
+        for q in move std.mem.take(mut b.s.requests) { serve_file(mut b.s, q) }
+        // There is no Blood here, so it ends with that.
+        let _ = b.s.tend_tools()
+        assert b.s.status.contains("was not found") && b.s.act_after is .None
+        assert std.sys.Fs.read_text("/w/app/m.blood")?.starts_with("// mine")
     }
 }

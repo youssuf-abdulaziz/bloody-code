@@ -74,8 +74,8 @@ say where names of the standard library are defined. A file is sent to it when i
 `Ctrl+Shift+B` runs `blood check` for the project of the open file, and "Blood: Test" in the list of commands runs its
 tests. Both save changed files first, and their output shows in the Output panel (`Ctrl+Shift+U`), with "Stop" beside it. Errors
 and failed tests also go to the list of problems. `Enter` or a click on a blue line of the output goes to the place it
-names, `Ctrl+C` copies the chosen line, and `F8` and `Shift+F8` go to the next and the previous problem. The panel keeps the
-last 10,000 lines. `Ctrl+F5` runs the open file with `blood run` in a terminal of its own, so that it can ask for input. All of
+names, `Ctrl+C` copies the chosen line, and `F8` and `Shift+F8` go to the next and the previous problem. The panel keeps at
+least the last 9,000 lines. `Ctrl+F5` runs the program of the open file, the `main` of its namespace, with `blood run` in a terminal of its own, so that it can ask for input. All of
 this uses the same `blood` as above, and ends when the app is closed. A test that fails without naming a line is
 only in the output.
 

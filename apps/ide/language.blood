@@ -44,6 +44,10 @@ struct Mark {
     message: str
     /// The text under it was edited after the server looked at it.
     old: bool = false
+    /// Found by a command, which counts columns in characters.
+    chars: bool = false
+    /// An error in the code from a command, which the language server may know too. Not a failed test.
+    code: bool = false
 }
 
 struct FileMarks {
@@ -220,6 +224,8 @@ fn App.move_marks(mut s: App) {
     let .Some(edits) = s.docs[i].buffer.take_touched() else { return }
     if s.docs[i].path.len() == 0u64 { return }
     let lines = s.docs[i].buffer.line_count()
+    // A command that runs now looks at the text from before, and says so later.
+    for k in 0u64..s.logs.len() { if s.logs[k].running { s.logs[k].edits.push(Edited { path: s.docs[i].path.clone(), edits, lines }) } }
     for k in 0u64..s.logs.len() { for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, s.docs[i].path) { follow_edits(mut s.logs[k].found[f].marks, edits, lines) } } }
     let .Some(k) = s.language.marks_of(s.docs[i].path) else { return }
     follow_edits(mut s.language.files[k].marks, edits, lines)
@@ -530,7 +536,7 @@ fn App.take_problems(mut s: App, uri: str, version: Option<u64>, move problems: 
     if marks.len() > 0u64 { kept.push(FileMarks { path: path.clone(), marks }) }
     kept.sort_by(|a, b| if a.path < b.path { .Less } else if b.path < a.path { .Greater } else { .Equal })
     s.language.files = move kept
-    s.forget_found(path)
+    for k in 0u64..s.logs.len() { s.forget_errors(k, .Some(path.clone())) }
     if shown is .Some(i) { let _ = s.docs[i].buffer.take_touched(); s.draw_marks(i) }
     s.clamp_problems()
 }
@@ -661,12 +667,28 @@ fn App.go_to(mut s: App, path: str, line: u64, character: u64) needs { std.sys.F
     s.refocus = true
 }
 
-fn App.go_to_column(mut s: App, path: str, line: u64, column: u64) needs { std.sys.Fs } {
+/// Where a place in characters or bytes is in the text now.
+fn Document.landing(d: Document, line: u64, column: u64, chars: bool) -> ide_text.Position {
+    let row = std.num.min<u64>(line, d.buffer.line_count() - 1u64)
+    let col = column
+    if chars {
+        let text = d.buffer.line(row)
+        col = 0u64
+        for _ in 0u64..column {
+            if col >= text.len() { break }
+            col += 1u64
+            while col < text.len() && is_inside_char(text.byte(col)) { col += 1u64 }
+        }
+    }
+    d.clamped(pos(row, col))
+}
+
+fn App.go_to_column(mut s: App, path: str, line: u64, column: u64, chars: bool) needs { std.sys.Fs } {
     if !s.reach(path) { return }
     let i = s.active
-    let at = std.num.min<u64>(line, s.docs[i].buffer.line_count() - 1u64)
-    s.show_line(at, 0u64)
-    s.docs[i].move_to(s.docs[i].clamped(pos(at, column)), false)
+    let at = s.docs[i].landing(line, column, chars)
+    s.show_line(at.line, 0u64)
+    s.docs[i].move_to(at, false)
     s.trail.jumped = true
     s.reveal_caret()
     s.refocus = true

@@ -94,7 +94,8 @@ enum Request {
     OpenFolder
     /// A place that the language server named, in its own units, and one of ours.
     GoTo { path: str, line: u64, character: u64 }
-    GoToColumn { path: str, line: u64, column: u64 }
+    /// With `chars` the column counts characters, not bytes.
+    GoToColumn { path: str, line: u64, column: u64, chars: bool }
     Travel { back: bool }
     OpenSettings { project: bool }
     SwitchFolder { path: str }
@@ -128,12 +129,17 @@ struct App {
     logs: Vec<LogView> = [LogView {}, LogView {}, LogView {}]
     shown_log: Log = .Check
     tool_acts: Vec<ToolAct> = []
+    /// The one before, and when it was chosen.
+    last_act: Option<(ToolAct, u64)> = .None
+    /// One that waits for the answer to whether a file, by id, is to be replaced.
+    act_after: Option<(ToolAct, u64)> = .None
     tool_asks: Vec<(Log, ToolAsk)> = []
     /// A file to run, the one that ran last, and whether it still does.
     launch: Option<Launch> = .None
     program_path: str = ""
     program_runs: bool = false
-    end_program: bool = false
+    stop_program: bool = false
+    remove_program: bool = false
     problems: ProblemList = ProblemList {}
     language: Language = Language {}
     help: Help = Help {}
@@ -619,7 +625,7 @@ fn editor_input(mut s: App, msg: Msg) {
         .Problems { act } => s.problem_act(act)
         .NextProblem { back } => s.next_problem(back)
         .Output { act } => s.log_act(act)
-        .Tool { act } => { s.finish_composing(); s.end_edit(false); s.tool_acts.push(act) }
+        .Tool { act } => { s.finish_composing(); s.end_edit(false); s.want_tool(act) }
         .OpenRecent { index } => { s.finish_composing(); if index < s.folders.len() { s.requests.push(.SwitchFolder { path: s.folders[index].clone() }) } }
         .OpenSettings { project } => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenSettings { project }) }
         // Also a second click, on the bar that took the place of another.

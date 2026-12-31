@@ -86,17 +86,16 @@ fn start_shell(mut s: App, mut term: Terminals) -> bool needs { std.sys.Fs, pty.
 
 /// Starts the file that is to be run, in place of the one before, and ends it when that was asked for.
 fn start_program(mut s: App, mut term: Terminals) -> bool needs { pty.PtySys, std.os.Libc } {
-    if std.mem.replace(mut s.end_program, false) {
-        if s.program_runs { for p in mut term.program { p.kill(now()) } } else {
-            close_all(std.mem.take(mut term.program))
-            s.program_path = ""
-            if s.panel == .Program { s.show_panel(.Closed); s.refocus = true }
-        }
+    if std.mem.replace(mut s.stop_program, false) { for p in mut term.program { p.kill(now()) } }
+    if std.mem.replace(mut s.remove_program, false) && !s.program_runs {
+        close_all(std.mem.take(mut term.program))
+        s.program_path = ""
+        if s.panel == .Program { s.show_panel(.Closed); s.refocus = true }
         return true
     }
     let .Some(l) = std.mem.take(mut s.launch) else { return false }
     close_all(std.mem.take(mut term.program))
-    let runs: Vec<ide_terminal.Profile> = [ide_terminal.Profile { name: file_name(l.path), program: l.program.clone(), args: ["run", l.path.clone()] }]
+    let runs: Vec<ide_terminal.Profile> = [ide_terminal.Profile { name: file_name(l.path), program: l.program.clone(), args: ["run", l.entry.clone()] }]
     let started: Result<ide_terminal.Session, std.sys.IoError> = try { ide_terminal.Session.start(runs.view_of(), l.folder, s.terminal_size(), s.theme())? }
     match move started {
         .Ok(t) => {
@@ -104,6 +103,7 @@ fn start_program(mut s: App, mut term: Terminals) -> bool needs { pty.PtySys, st
             term.program.push(move t)
             s.program_path = l.path.clone()
             // The program may ask for something, so it gets the keyboard.
+            if s.focus == .Terminal && s.panel == .Program { s.requests.push(.ToTerminal { input: .Focus(true), program: true }) }
             s.show_panel(.Program)
         }
         .Err(e) => {

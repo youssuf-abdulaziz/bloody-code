@@ -94,29 +94,30 @@ fn App.visit_problem(mut s: App) {
     let .Some((path, m)) = s.problem_in(s.problems.at) else { return }
     s.finish_composing()
     let start = m.range.start
-    s.requests.push(.GoToColumn { path, line: start.line, column: start.col })
+    s.requests.push(.GoToColumn { path, line: start.line, column: start.col, chars: m.chars })
 }
 
-/// Goes to the next problem after the caret, or the one before it. After the last one in this file comes
-/// the next file of the list, and round at its end.
+/// Whether a place comes before another one: by file, then by position.
+fn comes_before(a: str, at: ide_text.Position, b: str, then: ide_text.Position) -> bool { if same_file(a, b) { before(at, then) } else { a < b } }
+
+/// Goes to the next problem after the caret, or the one before it, through all files and round at the end.
 fn App.next_problem(mut s: App, back: bool) {
-    let n = s.problem_count()
-    if n == 0u64 { s.status = "No problems found"; return }
     let caret = s.docs[s.active].caret
-    let best: Option<(u64, ide_text.Position)> = .None
-    let first: Option<u64> = .None
-    let last = n - 1u64
-    for row in 0u64..n {
+    let here = s.docs[s.active].path.clone()
+    // The nearest one, and the one to go on with when there is none.
+    let near: Option<(u64, str, ide_text.Position)> = .None
+    let far: Option<(u64, str, ide_text.Position)> = .None
+    for row in 0u64..s.problem_count() {
         let .Some((path, m)) = s.problem_in(row) else { break }
-        if s.docs[s.active].path.len() == 0u64 || !same_file(path, s.docs[s.active].path) { continue }
-        if first is .None { first = .Some(row) }
-        last = row
-        let at = m.range.start
-        if !(if back { before(at, caret) } else { before(caret, at) }) { continue }
-        if best is .Some(b) { if !(if back { before(b.1, at) } else { before(at, b.1) }) { continue } }
-        best = .Some((row, at))
+        // The caret only gets as far as the line goes.
+        let at = if same_file(path, here) { s.docs[s.active].landing(m.range.start.line, m.range.start.col, m.chars) } else { m.range.start }
+        let first = if far is .Some(f) { if back { comes_before(f.1, f.2, path, at) } else { comes_before(path, at, f.1, f.2) } } else { true }
+        if first { far = .Some((row, path.clone(), at)) }
+        if !(if back { comes_before(path, at, here, caret) } else { comes_before(here, caret, path, at) }) { continue }
+        let closer = if near is .Some(n) { if back { comes_before(n.1, n.2, path, at) } else { comes_before(path, at, n.1, n.2) } } else { true }
+        if closer { near = .Some((row, path, at)) }
     }
-    let to = if best is .Some(b) { b.0 } else if back { ((first ?? 0u64) + n - 1u64) % n } else { (last + 1u64) % n }
+    let to = if near is .Some(n) { n.0 } else if far is .Some(f) { f.0 } else { s.status = "No problems found"; return }
     s.choose_problem(to.to_i64())
     s.visit_problem()
 }

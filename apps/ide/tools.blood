@@ -4,6 +4,11 @@ namespace ide
 
 /// How long to wait for more output before looking for something else to do.
 const TOOL_LISTEN_NS: u64 = 20_000_000u64
+/// How long a command gets for ending by itself.
+const TOOL_FAREWELL_NS: u64 = 1_000_000_000u64
+const SIGTERM: i32 = 15i32
+/// Reads of what is left after the end.
+const MAX_LAST_READS: u64 = 1_000u64
 /// Of a longer line only the start is kept.
 const MAX_LOG_LINE: u64 = 2_000u64
 /// Problems kept from one run.
@@ -53,6 +58,16 @@ fn run_tools(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<T
     }
 }
 
+/// Ends a command and what it started. Blood runs tests in a group of their own, and ends them when it is asked
+/// to end itself. On Windows they all belong to one job.
+fn end_tool(move child: std.sys.IoChild) needs { std.sys.Process } {
+    if !(std.os.target() is .Windows) {
+        let asked = try { std.sys.Process.kill(child.pid().to_u64(), SIGTERM)?; true } catch { std.os.Errno { .. } => false }
+        if asked { let _ = child.wait_within(TOOL_FAREWELL_NS) ?? .None }
+    }
+    child.abort()
+}
+
 /// Splits output into lines that can be shown. `rest` keeps a line that is not whole yet.
 fn split_output(bytes: [u8], mut rest: std.bytes.Bytes) -> Vec<str> {
     let lines: Vec<str> = []
@@ -81,8 +96,8 @@ fn run_tool(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<To
     let reads = true
     loop {
         match asks.try_recv() {
-            .Ok(ask) => { child.abort(); let _ = says.send(ToolSays { log, run, news: .Ended { how: .Stopped } }); return .Some(move ask) }
-            .Err(why) => if why is .Closed { child.abort(); return .None }
+            .Ok(ask) => { end_tool(move child); let _ = says.send(ToolSays { log, run, news: .Ended { how: .Stopped } }); return .Some(move ask) }
+            .Err(why) => if why is .Closed { end_tool(move child); return .None }
         }
         let quiet = true
         if reads {
@@ -93,6 +108,14 @@ fn run_tool(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<To
         }
         // A program that it left behind can hold the output open.
         if quiet && ((child.wait_within(if reads { 0u64 } else { TOOL_LISTEN_NS }) ?? .Some(.Unknown)) is .Some(_)) { break }
+    }
+    // It may have written more between the last read and its end.
+    for _ in 0u64..MAX_LAST_READS {
+        if !reads { break }
+        let got = std.bytes.Bytes.new()
+        reads = (child.read_stdout_within(mut got, TOOL_LISTEN_NS) ?? 0u64) > 0u64
+        let lines = split_output(got.view_of(), mut rest)
+        if lines.len() > 0u64 { let _ = says.send(ToolSays { log, run, news: .Lines { lines } }) }
     }
     let last = std.text.from_utf8_lossy(rest.view_of()).trim_end().clone()
     if last.len() > 0u64 { let _ = says.send(ToolSays { log, run, news: .Lines { lines: [last] } }) }
@@ -131,6 +154,20 @@ fn read_place(text: str) -> Option<Place> {
     .None
 }
 
+/// A mistake in a package file: `error: /path/package.blood: 3:11: message`.
+fn read_mistake(line: str) -> Option<Finding> {
+    let .Some(rest) = after_first(line, ".blood: ") else { return .None }
+    let at = 0u64
+    let row = read_number(rest, mut at)
+    if row == 0u64 || at >= rest.len() || rest.byte(at) != ':' { return .None }
+    at += 1u64
+    let column = read_number(rest, mut at)
+    if column == 0u64 || !rest[at..].starts_with(": ") { return .None }
+    let path = line[..line.len() - rest.len() - 2u64].clone()
+    for start in ["error: ", "refused request: "] { if path.starts_with(start) { path = path[start.len()..].clone() } }
+    .Some(Finding { place: Place { path, line: row, column }, message: rest[at + 2u64..].clone() })
+}
+
 /// The text after the last `mark`.
 fn after_last(text: str, mark: str) -> Option<str> { try { .Some(text[text.rfind(mark)? + mark.len()..].clone()) } catch { std.NotFound { .. } => .None } }
 
@@ -140,6 +177,7 @@ fn after_first(text: str, mark: str) -> Option<str> { try { .Some(text[text.find
 fn place_in(text: str) -> Option<Place> {
     // Here the path can have spaces.
     if text.trim().starts_with("--> ") { if after_first(text, "--> ") is .Some(rest) { return read_place(rest) } }
+    if read_mistake(text) is .Some(f) { return .Some(f.place.clone()) }
     let from = 0u64
     let found: Option<Place> = .None
     for i in 0u64..text.len() + 1u64 {
@@ -170,10 +208,20 @@ fn read_error(line: str) -> Option<Finding> {
     .Some(Finding { place, message })
 }
 
-/// A test that failed: `fail cases=1: blood failure: assert failed in demo:demo.one (path:line)`, or a trap,
-/// which has ` at path:line: more` in place of the brackets.
-fn read_failure(name: str, line: str, next: str) -> Option<Finding> {
-    let .Some(said) = after_first(line, ": ") else { return .None }
+/// A test that failed: `  fail cases=1: blood failure: assert failed in demo:demo.one (path:line)`, or a trap,
+/// which has ` at path:line: more` in place of the brackets. What the test printed comes before that, on
+/// the same line and on more of them.
+fn read_failure(name: str, lines: Vec<str>, from: u64) -> Option<Finding> {
+    let line = ""
+    let next = ""
+    for i in from..lines.len() {
+        if i > from && (lines[i].starts_with("  rerun: ") || lines[i].starts_with("listed=") || lines[i].starts_with("  fail cases=")) { break }
+        for mark in ["blood failure: ", "blood trap: "] {
+            if after_last(lines[i], mark) is .Some(rest) { line = "${mark}${rest}"; next = if i + 1u64 < lines.len() { lines[i + 1u64].clone() } else { "" } }
+        }
+    }
+    if line.len() == 0u64 { return .None }
+    let said = line
     let place: Option<Place> = .None
     let what = said.clone()
     if said.ends_with(")") {
@@ -204,11 +252,12 @@ fn read_findings(lines: Vec<str>, folder: str) -> Vec<FileMarks> {
         let line = lines[i]
         if n >= MAX_FINDINGS { break }
         if !line.starts_with(" ") && line.contains(" (depth ") { test_name = before_last(line, " (depth "); continue }
-        let found = if line.trim().starts_with("fail cases=") { read_failure(test_name, line, if i + 1u64 < lines.len() { lines[i + 1u64] } else { "" }) } else { read_error(line) }
+        let failed = line.starts_with("  fail cases=")
+        let found: Option<Finding> = if failed { read_failure(test_name, lines, i) } else if read_error(line) is .Some(e) { .Some(e.clone()) } else { read_mistake(line) }
         let .Some(f) = move found else { continue }
         let path = if is_whole(f.place.path) { f.place.path.clone() } else { join_path(folder, if std.os.target() is .Windows { f.place.path.replace("/", "\\") } else { f.place.path }) }
         let start = pos(f.place.line - 1u64, if f.place.column > 0u64 { f.place.column - 1u64 } else { 0u64 })
-        let mark = Mark { range: ide_editor.Range { start, end: start }, severity: .Error, message: f.message.clone() }
+        let mark = Mark { range: ide_editor.Range { start, end: start }, severity: .Error, message: f.message.clone(), chars: true, code: !failed }
         let known = false
         let place: Option<u64> = .None
         for k in 0u64..out.len() { if same_file(out[k].path, path) { place = .Some(k) } }
@@ -236,6 +285,7 @@ fn count_of(n: u64, one: str) -> str { if n == 1u64 { "1 ${one}" } else { "${n} 
 /// How a run went, in one line.
 fn verdict(log: Log, how: ToolEnd, lines: Vec<str>, found: u64) -> str {
     let name = "blood ${log.verb()}"
+    let errors = "${if found >= MAX_FINDINGS { "at least " } else { "" }}${count_of(found, "error")}"
     match how {
         .Stopped => return "${name} was stopped"
         .Failed { why } => return "${name} could not start: ${why}"
@@ -244,10 +294,12 @@ fn verdict(log: Log, how: ToolEnd, lines: Vec<str>, found: u64) -> str {
             if log == .Tests {
                 let passed = total_of(lines, "passed")
                 let failed = total_of(lines, "failed")
-                if failed > 0u64 { return "${count_of(failed, "test")} failed, ${passed} passed" }
-                if total_of(lines, "refused") > 0u64 { return "Blood could not run all tests${if found > 0u64 { ": ${count_of(found, "error")} in the code" } else { "" }}" }
+                let refused = total_of(lines, "refused")
+                for line in lines { if line.starts_with("refused : no matching tests") { return "There are no tests to run" } }
+                if failed > 0u64 { return "${count_of(failed, "test")} failed, ${passed} passed${if refused > 0u64 { ", ${refused} could not run" } else { "" }}" }
+                if refused > 0u64 { return "Blood could not run all tests${if found > 0u64 { ": ${errors} in the code" } else { "" }}" }
                 if code == 0u8 { return if passed == 0u64 { "There are no tests to run" } else if passed == 1u64 { "The test passed" } else { "All ${passed} tests passed" } }
-            } else if code == 0u8 { return "Blood found no errors" } else if found > 0u64 { return "Blood found ${count_of(found, "error")}" }
+            } else if code == 0u8 { return "Blood found no errors" } else if found > 0u64 { return "Blood found ${errors}" }
             "${name} ended with exit code ${code}"
         }
     }
@@ -257,6 +309,8 @@ fn verdict(log: Log, how: ToolEnd, lines: Vec<str>, found: u64) -> str {
 struct Launch {
     program: str
     path: str
+    /// What `blood run` gets.
+    entry: str
     folder: str
 }
 
@@ -269,8 +323,23 @@ enum ToolAct {
     RunFile
     /// The file that ran before.
     RunAgain
-    /// Ends the program in the terminal, or takes its terminal away when it has ended.
-    EndProgram
+    StopProgram
+    /// Takes the terminal of a program that has ended away.
+    RemoveProgram
+}
+
+/// Acts with the same number are about the same thing.
+fn ToolAct.about(a: ToolAct) -> u64 {
+    match a { .Start { log } | .Stop { log } => log.index(), .RunFile => 10u64, .RunAgain | .StopProgram | .RemoveProgram => 11u64, .StopAll => 12u64 }
+}
+
+/// Takes note of what the user wants. The second click of a double click, on the button that took the place of
+/// the first one, does not count.
+fn App.want_tool(mut s: App, act: ToolAct) {
+    s.refocus = true
+    if s.last_act is .Some((last, at)) { if last != act && last.about() == act.about() && now() - at < DOUBLE_CLICK_NS { return } }
+    s.last_act = .Some((act, now()))
+    s.tool_acts.push(act)
 }
 
 /// The program that knows Blood: `blood`, or the one from the user's own settings. Says so when there is none.
@@ -293,19 +362,32 @@ fn App.blood_folder(s: App) -> Option<str> needs { std.sys.Fs } {
 }
 
 /// Saves every changed file, because the commands read them from disk. False when one could not be saved.
-fn App.save_for_tools(mut s: App) -> bool needs { std.sys.Fs } {
+/// When it is asked whether to replace a file, `act` is done after the answer.
+fn App.save_for_tools(mut s: App, act: ToolAct) -> bool needs { std.sys.Fs } {
     for i in 0u64..s.docs.len() {
-        if s.docs[i].path.len() == 0u64 || !s.docs[i].buffer.is_modified() { continue }
+        // One that was deleted on disk stays deleted.
+        if s.docs[i].path.len() == 0u64 || !s.docs[i].buffer.is_modified() || s.docs[i].gone { continue }
         if s.docs[i].conflict is .Some(_) { s.status = "Nothing was run: first choose which version of ${s.docs[i].name()} to keep"; return false }
-        if !s.store(i, s.docs[i].path.clone(), false) { return false }
+        if s.store(i, s.docs[i].path.clone(), false) { continue }
+        if s.question is .Some(.Replace { id }) { s.act_after = .Some((act, id)) }
+        return false
     }
     true
+}
+
+/// The name of the program in a file: what its first line calls its part of the code, and `main` in it.
+fn program_name(text: str) -> Option<str> {
+    for line in text.split("\n") {
+        if !line.starts_with("namespace ") { continue }
+        return .Some("${line["namespace ".len()..].trim()}.main")
+    }
+    .None
 }
 
 fn App.start_tool(mut s: App, log: Log) needs { std.sys.Fs, std.sys.Env } {
     let .Some(folder) = s.blood_folder() else { s.status = "Open a Blood project first: a folder with workspace.blood or package.blood"; return }
     let .Some(program) = s.find_blood() else { return }
-    if !s.save_for_tools() { return }
+    if !s.save_for_tools(.Start { log }) { return }
     let k = log.index()
     s.logs[k] = LogView { run: s.logs[k].run + 1u64, running: true, since: now(), folder: folder.clone(), found: std.mem.take(mut s.logs[k].found) }
     s.log(log, ["> blood ${log.verb()}   (in ${folder})"])
@@ -315,26 +397,51 @@ fn App.start_tool(mut s: App, log: Log) needs { std.sys.Fs, std.sys.Env } {
 }
 
 /// Starts a file in its own terminal, in place of what ran there before.
-fn App.run_file(mut s: App, path: str) needs { std.sys.Fs, std.sys.Env } {
+fn App.run_file(mut s: App, path: str, act: ToolAct) needs { std.sys.Fs, std.sys.Env } {
     if path.len() == 0u64 { s.status = "Save the file before running it"; return }
     if !path.ends_with(".blood") { s.status = "Only Blood files can be run"; return }
     let .Some(program) = s.find_blood() else { return }
-    if !s.save_for_tools() { return }
+    if !s.save_for_tools(act) { return }
+    let entry = path.clone()
+    let folder = folder_of(path)
+    // Given a file, Blood runs it without the other files of its package.
+    if blood_root(path) is .Some(root) {
+        folder = root
+        let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { kind, .. } => { s.status = "Could not run ${file_name(path)}: ${kind.message()}"; return }, std.Malformed { .. } => { s.status = "Could not run ${file_name(path)}: it is not text"; return } }
+        if program_name(text) is .Some(name) { entry = name }
+    }
     s.status = ""
-    s.launch = .Some(Launch { program, path: path.clone(), folder: blood_root(path) ?? folder_of(path) })
+    s.launch = .Some(Launch { program, path: path.clone(), entry, folder })
+}
+
+/// The folder was changed: what the commands say about the one before does not matter anymore.
+fn App.leave_tools(mut s: App) {
+    for log in [Log.Check, Log.Tests] {
+        let k = log.index()
+        if s.logs[k].running { s.tool_asks.push((log, .Stop)) }
+        // What an old run still says is not heard.
+        s.logs[k] = LogView { run: s.logs[k].run + 1u64 }
+    }
+    s.act_after = .None
+    s.clamp_problems()
 }
 
 /// Does what the user asked for since the last turn. Returns true when something changed.
 fn App.tend_tools(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if s.act_after is .Some((act, id)) && s.question is .None {
+        s.act_after = .None
+        if s.index_of(id) is .Some(i) { if !s.docs[i].buffer.is_modified() { s.tool_acts.push(act) } }
+    }
     let any = s.tool_acts.len() > 0u64
     for act in move std.mem.take(mut s.tool_acts) {
         match act {
             .Start { log } => s.start_tool(log)
             .Stop { log } => if s.logs[log.index()].running { s.tool_asks.push((log, .Stop)) }
             .StopAll => for log in [Log.Check, Log.Tests] { if s.logs[log.index()].running { s.tool_asks.push((log, .Stop)) } }
-            .RunFile => s.run_file(s.docs[s.active].path.clone())
-            .RunAgain => s.run_file(s.program_path.clone())
-            .EndProgram => { s.end_program = true }
+            .RunFile => s.run_file(s.docs[s.active].path.clone(), act)
+            .RunAgain => s.run_file(s.program_path.clone(), act)
+            .StopProgram => { s.stop_program = true }
+            .RemoveProgram => { s.remove_program = true }
         }
     }
     any
@@ -350,44 +457,51 @@ fn App.hear_tool(mut s: App, move said: ToolSays) {
             let took = (now() - s.logs[k].since) / 100_000_000u64
             // A run that was stopped says nothing about what it did not get to.
             if !(how is .Stopped) { s.logs[k].found = read_findings(s.logs[k].lines, s.logs[k].folder) }
+            for e in move std.mem.take(mut s.logs[k].edits) { for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, e.path) { follow_edits(mut s.logs[k].found[f].marks, e.edits, e.lines) } } }
+            // A check looks at everything, tests too.
+            if said.log == .Check && how is .Code { .. } { s.forget_errors(Log.Tests.index(), .None) }
             let n = 0u64
             for f in s.logs[k].found { n += f.marks.len() }
             let line = verdict(said.log, how, s.logs[k].lines, n)
             s.logs[k].running = false
             s.log(said.log, ["", "${line}. (${took / 10u64}.${took % 10u64} s)"])
             s.status = line
-            s.drop_doubles(k)
+            s.drop_known(k)
             s.clamp_problems()
         }
     }
 }
 
-/// Whether the problem at this place is also known from somewhere else than log `k`.
-fn App.known_elsewhere(s: App, k: u64, path: str, start: ide_text.Position) -> bool {
-    if s.language.marks_of(path) is .Some(f) { for m in s.language.files[f].marks { if m.range.start.line == start.line { return true } } }
+/// Whether another part of the list has an error in the code at this line.
+fn App.known_elsewhere(s: App, k: u64, path: str, line: u64) -> bool {
+    if s.language.marks_of(path) is .Some(f) { for m in s.language.files[f].marks { if m.severity == .Error && m.range.start.line == line { return true } } }
     for other in 0u64..s.logs.len() {
         if other == k { continue }
-        for f in s.logs[other].found { if same_file(f.path, path) { for m in f.marks { if m.range.start == start { return true } } } }
+        for f in s.logs[other].found { if same_file(f.path, path) { for m in f.marks { if m.code && m.range.start.line == line { return true } } } }
     }
     false
 }
 
-/// Takes problems off log `k` that the list has already.
-fn App.drop_doubles(mut s: App, k: u64) {
+/// Takes errors off log `k` that the list has already. Failed tests stay.
+fn App.drop_known(mut s: App, k: u64) {
     let kept: Vec<FileMarks> = []
     for f in move std.mem.take(mut s.logs[k].found) {
         let marks: Vec<Mark> = []
-        for m in f.marks { if !s.known_elsewhere(k, f.path, m.range.start) { marks.push(m.clone()) } }
+        for m in f.marks { if !m.code || !s.known_elsewhere(k, f.path, m.range.start.line) { marks.push(m.clone()) } }
         if marks.len() > 0u64 { kept.push(FileMarks { path: f.path.clone(), marks }) }
     }
     s.logs[k].found = move kept
 }
 
-/// The language server has looked at this file since `blood check` did.
-fn App.forget_found(mut s: App, path: str) {
-    let k = Log.Check.index()
+/// Takes errors in the code off log `k`, in one file or in all of them. Something has looked again since.
+fn App.forget_errors(mut s: App, k: u64, path: Option<str>) {
     let kept: Vec<FileMarks> = []
-    for f in move std.mem.take(mut s.logs[k].found) { if !same_file(f.path, path) { kept.push(move f) } }
+    for f in move std.mem.take(mut s.logs[k].found) {
+        if path is .Some(p) { if !same_file(f.path, p) { kept.push(move f); continue } }
+        let marks: Vec<Mark> = []
+        for m in f.marks { if !m.code { marks.push(m.clone()) } }
+        if marks.len() > 0u64 { kept.push(FileMarks { path: f.path.clone(), marks }) }
+    }
     s.logs[k].found = move kept
 }
 
