@@ -1,0 +1,141 @@
+namespace ide
+
+fn many_tabs(n: u64) -> Bench {
+    let b = bench("one")
+    for i in 0u64..n { b.s.add_document(Document.new("/w/dir/file${i}.blood", "text ${i}\n")) }
+    b.s.settle()
+    b.frame()
+    b
+}
+
+fn strip() -> ui.Id { main_id().child("tabs").child("strip") }
+
+/// Whether a tab is in view as a whole.
+fn Bench.sees(b: Bench, i: u64) -> bool {
+    let .Some(r) = b.w.rect_of(strip().index(i)) else { return false }
+    let left = b.s.main_left()
+    r.x >= left - 0.5 && r.x + r.w <= left + b.s.tabs_room() + 0.5
+}
+
+test "the shown tab is in view when the tabs do not fit, and the wheel moves them" {
+    let b = many_tabs(12u64)
+    assert b.s.tabs.crowded && b.s.active == 12u64 && b.sees(12u64) && !b.sees(0u64)
+    b.s.select_tab(0u64)
+    b.s.settle()
+    b.frame()
+    assert b.sees(0u64) && !b.sees(12u64) && b.s.tabs.first == 0u64
+    let (x, y) = (b.s.main_left() + 40.0, MENU_BAR_H + 10.0)
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Wheel { x, y, dy: 24.0 }, no_terminal, on)
+    b.frame()
+    assert b.s.tabs.first == 1u64 && !b.sees(0u64)
+    // It stays there while something else goes on, and stops at the last tab.
+    b.key(.Down, ui.Mods {})
+    assert b.s.tabs.first == 1u64
+    for _ in 0u64..30u64 { b.w.input_with(mut b.s, .Wheel { x, y, dy: 24.0 }, no_terminal, on); b.frame() }
+    assert b.sees(12u64) && b.s.tabs.first < 12u64
+    // Clicks go to the tab that is there now.
+    let first = b.s.tabs.first
+    b.click_id(strip().index(first))
+    assert b.s.active == first
+    // A wide window shows all of them again.
+    let _ = b.s.resize(4000.0, 600.0)
+    b.s.settle()
+    assert !b.s.tabs.crowded && b.s.tabs.first == 0u64
+}
+
+test "closing tabs fills the strip again" {
+    let b = many_tabs(12u64)
+    while b.s.docs.len() > 3u64 { let id = b.s.docs[b.s.docs.len() - 1u64].id; b.s.remove_document(id); b.s.settle() }
+    b.frame()
+    assert !b.s.tabs.crowded && b.s.tabs.first == 0u64 && b.sees(2u64)
+}
+
+test "the button beside the tabs lists the open files, and choosing one shows it" {
+    let b = many_tabs(12u64)
+    b.click_id(main_id().child("tabs").child("all").child("button"))
+    assert b.s.pick is .Some(p) && p.rows.len() == 13u64 && p.at == 12u64 && p.rows[1u64].label == "file0.blood" && p.rows[1u64].detail == "/w/dir"
+    b.w.input_with(mut b.s, .Commit { text: "file3" }, no_terminal, on)
+    b.frame()
+    assert b.s.pick is .Some(p) && p.rows.len() == 1u64
+    b.key(.Enter, ui.Mods {})
+    assert b.s.pick is .None && b.s.active == 4u64 && b.sees(4u64) && b.s.focus == .Editor
+}
+
+test "closing tabs with the mouse leaves the strip where it is" {
+    let b = many_tabs(12u64)
+    for i in 0u64..13u64 { b.s.tabs.list[i].measured = true }
+    b.s.tabs.first = 0u64
+    b.frame()
+    let want = b.s.docs[2].id
+    b.click_id(strip().index(1u64).child("close"))
+    assert b.s.docs.len() == 12u64 && b.s.tabs.first == 0u64 && b.s.docs[1].id == want
+    // The names that moved up are not measured again.
+    for t in b.s.tabs.list { assert t.measured }
+    b.s.docs[5].gone = true
+    b.s.settle()
+    assert b.s.tabs.first == 0u64 && !b.s.tabs.list[5].measured
+}
+
+test "a tab that is cut off comes into view after a second click had its chance" {
+    let b = many_tabs(12u64)
+    b.s.select_tab(0u64)
+    b.s.settle()
+    b.frame()
+    let cut = 0u64
+    while b.sees(cut) { cut += 1u64 }
+    let r = b.w.rect_of(strip().index(cut)) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    for _ in 0u64..2u64 {
+        b.w.input_with(mut b.s, .Move { x: r.x + 4.0, y: r.y + 4.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x: r.x + 4.0, y: r.y + 4.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x: r.x + 4.0, y: r.y + 4.0 }, no_terminal, on)
+        b.frame()
+        assert b.s.active == cut && b.s.tabs.first == 0u64
+    }
+    b.s.tabs.still_until = 1u64
+    b.s.lay_tabs()
+    b.frame()
+    assert b.sees(cut) && b.s.tabs.first > 0u64
+    // The wheel right after a click has the last word.
+    let first = b.s.tabs.first
+    b.click_id(strip().index(cut))
+    let (x, y) = (b.s.main_left() + 40.0, MENU_BAR_H + 10.0)
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Wheel { x, y, dy: -24.0 }, no_terminal, on)
+    assert b.s.tabs.first == first - 1u64 && b.s.tabs.still_until == 0u64
+    b.s.tabs.first = 0u64
+    b.s.settle()
+    assert b.s.tabs.first == 0u64
+}
+
+test "keys and choosing the shown file bring its tab into view at once" {
+    let b = many_tabs(12u64)
+    b.s.select_tab(0u64)
+    b.s.settle()
+    b.frame()
+    for i in 1u64..13u64 { b.key(.PageDown, CTRL); assert b.s.active == i && b.sees(i) }
+    b.s.tabs.first = 0u64
+    b.s.settle()
+    b.frame()
+    assert !b.sees(12u64)
+    b.click_id(main_id().child("tabs").child("all").child("button"))
+    b.key(.Enter, ui.Mods {})
+    assert b.s.active == 12u64 && b.sees(12u64)
+}
+
+test "a long name stays on one line, and nothing moves before there is a window" {
+    let b = bench("one")
+    b.s.add_document(Document.new("/w/${"long_name_".repeat(9u64)}.blood", ""))
+    b.s.settle()
+    b.frame()
+    let r = b.w.rect_of(strip().index(1u64).child("name")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert r.w == TAB_MOST && r.h == TAB_LINE
+    let s = App.new([])
+    for i in 0u64..20u64 { s.add_document(Document.new("/w/file${i}.blood", "")) }
+    s.select_tab(3u64)
+    s.settle()
+    assert s.tabs.first == 0u64
+    let _ = s.resize(1100.0, 600.0)
+    s.settle()
+    assert s.tabs.first == 0u64 && s.tabs.crowded
+}

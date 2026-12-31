@@ -51,7 +51,10 @@ enum Msg {
     OpenFile
     Save { rename: bool }
     /// The shown tab when there is no id.
+    /// The same with the mouse.
+    ClickTab { index: u64 }
     CloseTab { id: Option<u64> }
+    TabsWheel { by: f32, precise: bool }
     CloseWindow
     Answer { answer: Answer }
     /// The banner about unsaved text from an app that died was answered.
@@ -283,6 +286,7 @@ struct App {
     /// Where the terminal's cursor was last seen.
     terminal_col: u64 = 0
     terminal_row: u64 = 0
+    tabs: Tabs = Tabs {}
     width: f32 = 0.0
     height: f32 = 0.0
     /// Backing scale the cell sizes below were measured at; 0 before the first measurement.
@@ -559,6 +563,8 @@ fn App.finish_composing(mut s: App) {
 fn App.select_tab(mut s: App, index: u64) {
     s.finish_composing()
     if index < s.docs.len() { s.active = index }
+    // Its tab comes into view, also when it was the shown one already.
+    s.tabs.seen = .None
     s.focus = .Editor
     s.relayout()
     if std.mem.replace(mut s.docs[s.active].unseen, false) { s.reveal_caret() }
@@ -640,7 +646,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if s.behind_question(msg) {
         // Sent before the question took the keyboard.
     } else if (s.deferred.len() > 0u64 || s.pasting()) && waits_for_paste(msg) {
-        if msg is .SelectTab { .. } { cmds.focus(pane_id(.Editor)) }
+        if msg is .SelectTab { .. } || msg is .ClickTab { .. } { cmds.focus(pane_id(.Editor)) }
         s.deferred.push(move msg)
     } else { handle(mut s, move msg, mut cmds)
     }
@@ -686,6 +692,7 @@ fn App.settle(mut s: App) {
     // Clicks are placed from `first_line`, so it must be the line that is really drawn at the top.
     s.docs[i].vp.first_line = std.num.min<u64>(s.docs[i].vp.first_line, top)
     s.docs[i].prepare()
+    s.lay_tabs()
 }
 
 /// Whether a paste is on its way, or a file that the user clicked before typing on.
@@ -703,7 +710,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .OpenKey || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .Prefs { .. } || msg is .Bar { .. } || msg is .ShowKeys { .. } || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeType { .. } || msg is .NextRegion { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .Snippet { .. } || msg is .EndSnippet || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .ClickTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .OpenKey || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .Prefs { .. } || msg is .Bar { .. } || msg is .ShowKeys { .. } || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeType { .. } || msg is .NextRegion { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .Snippet { .. } || msg is .EndSnippet || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -811,7 +818,7 @@ fn editor_input(mut s: App, msg: Msg) {
         }
         .EditorComposing { text } => { let i = s.active; s.docs[i].decorations.preedit = text.clone() }
         .EditorBlur => s.finish_composing()
-        .SelectTab { index } => { s.select_tab(index); s.refocus = true }
+        .SelectTab { index } | .ClickTab { index } => { s.select_tab(index); s.refocus = true }
         // The second click of a double click on a word of the list, which is gone by then.
         .EditorDown { y, .. } if now() - s.word_clicked < DOUBLE_CLICK_NS && y >= s.word_y && y < s.word_y + SUGGEST_ROW_H => { s.focus = .Editor }
         .EditorDown { x, y, clicks, extend } => {
@@ -849,11 +856,14 @@ fn editor_input(mut s: App, msg: Msg) {
 
 fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if is_editor_input(msg) { editor_input(mut s, msg); return }
+    let clicked = msg is .ClickTab { .. }
     match move msg {
-        .SelectTab { index } => {
+        .SelectTab { index } | .ClickTab { index } => {
+            if clicked { s.tabs.still_until = now() + SECOND_CLICK_NS }
             s.select_tab(index)
             cmds.focus(pane_id(.Editor))
         }
+        .TabsWheel { by, precise } => s.wheel_tabs(by, precise)
         .EditorWheel { dx, dy, precise } => scroll_editor(mut s, dx, dy, precise)
         .TerminalEvent { event } => {
             if event.kind is .Focus { s.focus = .Terminal; s.end_edit(false) }

@@ -42,6 +42,8 @@ enum PickTarget {
     Run { command: Command }
     /// A place in the shown file.
     Symbol { at: ide_text.Position }
+    /// A file that is open.
+    Tab { id: u64 }
 }
 
 struct PickRow {
@@ -267,11 +269,13 @@ fn App.fill_pick(mut s: App) {
     let .Some(p) = std.mem.take(mut s.pick) else { return }
     let text = p.field.value.clone()
     p.error = ""
-    p.rows = if text.starts_with(">") { s.found_commands(text[1u64..]) } else if text.starts_with(":") { [] } else if text.starts_with("@") { s.found_symbols(text[1u64..]) } else { s.found_files(text) }
+    p.rows = if text.starts_with(">") { s.found_commands(text[1u64..]) } else if text.starts_with(":") { [] } else if text.starts_with("@") { s.found_symbols(text[1u64..]) } else if text.starts_with(OPEN_FILES) { s.found_open(text[OPEN_FILES.len()..]) } else { s.found_files(text) }
     p.at = 0u64
     p.first = 0u64
     // The list starts at the symbol that the caret is in.
     if text == "@" { p.move_to(s.symbol_here().to_i64(), s.pick_height()) }
+    // And the one of open files at the shown one.
+    if text == OPEN_FILES { p.move_to(s.active.to_i64(), s.pick_height()) }
     s.pick = .Some(move p)
 }
 
@@ -311,7 +315,7 @@ fn Pick.move_to(mut p: Pick, to: i64, rows: u64) {
 }
 
 /// Whether the box shows files for this text.
-fn is_for_files(text: str) -> bool { !text.starts_with(">") && !text.starts_with(":") && !text.starts_with("@") }
+fn is_for_files(text: str) -> bool { !text.starts_with(">") && !text.starts_with(":") && !text.starts_with("@") && !text.starts_with(OPEN_FILES) }
 
 fn App.open_pick(mut s: App, text: str) {
     s.finish_composing()
@@ -371,6 +375,7 @@ fn App.use_pick(mut s: App, index: u64, enter: bool) {
             s.requests.push(.OpenFromTree { path: path.clone(), keep: enter })
         }
         .Symbol { at } => s.go_to_symbol(at)
+        .Tab { id } => if s.index_of(id) is .Some(i) { s.select_tab(i) }
         .Run { command } => {
             let kept: Vec<Command> = [command]
             for c in s.recent_commands { if c != command { kept.push(c) } }
@@ -436,6 +441,7 @@ fn App.pick_message(s: App, p: Pick) -> str {
     if p.rows.len() > 0u64 { return "" }
     if text.starts_with(">") { return "No matching commands" }
     if text.starts_with("@") { return s.symbols_message() }
+    if text.starts_with(OPEN_FILES) { return "No matching open files" }
     if s.index.root.len() == 0u64 { return "Open a folder to find its files by name" }
     if s.index.waiting && s.index.files.len() == 0u64 { return "Reading the folder…" }
     if text.trim().len() == 0u64 { "Type a part of a file's name" } else if s.index.cut { "No matching files among the first ${MAX_FILES}" } else { "No matching files" }
