@@ -20,6 +20,21 @@ pub service Dialogs {
     fn prefers_light() -> Option<bool>
     /// Files and folders dropped on the window since the last call. Cheap enough to ask all the time.
     fn dropped() -> Vec<str>
+    /// Where the window is. `.None` without a window, or when the system does not say.
+    fn window_place() -> Option<Place>
+    /// Puts the window there. False while there is no window yet.
+    fn put_window(place: Place) -> bool
+}
+
+/// Where a window is when it is not maximized, in pixels of the whole desktop. Screens to the left of the
+/// first one have negative numbers.
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub left: i64
+    pub top: i64
+    pub right: i64
+    pub bottom: i64
+    pub maximized: bool
 }
 
 @derive(Copy, Eq, Show)
@@ -40,6 +55,8 @@ pub extern service DialogSys {
     fn reveal(path: [u8]) -> i64 = "ide_dialog_reveal"
     fn light() -> i64 = "ide_dialog_light"
     fn dropped(mut out: [u8]) -> i64 = "ide_dialog_dropped"
+    fn place(mut out: [u8]) -> i64 = "ide_dialog_place"
+    fn put(left: i64, top: i64, right: i64, bottom: i64, maximized: i64) -> i64 = "ide_dialog_put"
 }
 
 /// Room for thousands of files at once. Every path carries its whole folder.
@@ -49,6 +66,13 @@ priv fn check(code: i64) fails { DialogError } {
     if code == -1i64 { fail .Unsupported }
     if code == -3i64 { fail .NoTrash }
     if code < 0i64 { fail .Failed }
+}
+
+/// A whole number of four bytes, the lowest first, that can be negative.
+priv fn number_at(bytes: [u8], at: u64) -> i64 {
+    let n = 0i64
+    for i in 0u64..4u64 { n = n * 256i64 + bytes[at + 3u64 - i].to_i64() }
+    if n >= 2147483648i64 { n - 4294967296i64 } else { n }
 }
 
 priv fn split_paths(bytes: [u8], n: i64) -> Vec<str> fails { DialogError } {
@@ -97,4 +121,10 @@ pub layer Dialogs.Live: Dialogs needs { DialogSys } {
         let n = DialogSys.dropped(mut out)
         try { split_paths(out, n)? } catch { DialogError.Unsupported => [], DialogError.NoTrash => [], DialogError.Failed => [] }
     }
+    fn window_place() -> Option<Place> {
+        let out: Vec<u8> = std.Vec.filled(20u64, 0u8)
+        if DialogSys.place(mut out) != 20i64 { return .None }
+        .Some(Place { left: number_at(out, 0u64), top: number_at(out, 4u64), right: number_at(out, 8u64), bottom: number_at(out, 12u64), maximized: number_at(out, 16u64) != 0i64 })
+    }
+    fn put_window(place: Place) -> bool { DialogSys.put(place.left, place.top, place.right, place.bottom, if place.maximized { 1i64 } else { 0i64 }) != 0i64 }
 }

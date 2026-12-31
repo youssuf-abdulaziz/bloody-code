@@ -342,14 +342,20 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     let shape = s.pointer()
     let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_cursor(shape) }
     s.diary.busy = now() - began
+    // The window stays hidden until its first picture is there, so it never shows in another place.
+    let size = s.first_size ?? start_size(s.place)
+    let put = s.first_size is .Some(_)
     let open = r.next(
         mut s,
         |s, mut sh| {
-            sh.window_with(ui.app.MAIN, window_title(s), ui.app.WindowSpec { theme: s.ui_theme(), ..ui.app.WindowSpec.standard(START_W, START_H) })
+            sh.window_with(ui.app.MAIN, window_title(s), ui.app.WindowSpec { theme: s.ui_theme(), ..ui.app.WindowSpec.standard(size.0, size.1) })
             sh.on_close(.CloseWindow)
             sh.on_quit(.CloseWindow)
         },
-        |_id, s, mut v| draw(s, mut v, |mut v| { draw_terminal(s, term, mut v) }),
+        |_id, s, mut v| {
+            if !put { put = s.put_window() }
+            draw(s, mut v, |mut v| { draw_terminal(s, term, mut v) })
+        },
         |mut s, move msg, mut cmds| {
             let began = now()
             update(mut s, move msg, mut cmds)
@@ -358,7 +364,9 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     )
     let busy = s.diary.busy
     s.note_turn(busy)
+    if put { s.first_size = .Some(size) }
     if open {
+        if put { s.note_window() }
         for (text, polite) in s.take_said() { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.a11y_announce(text, polite) } }
         // The terminal only accepts an answer to its paste warning once the warning was on screen.
         for t in mut term.shell { if s.panel == .Terminal { t.pane.mark_presented() } }

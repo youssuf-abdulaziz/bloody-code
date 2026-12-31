@@ -19,6 +19,7 @@ pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     let failure: Shared<Mutex<Option<DialogError>>> = Shared.new_mutex(.None)
     let look: Shared<Mutex<Option<bool>>> = Shared.new_mutex(.None)
     let held: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+    let place: Shared<Mutex<Option<Place>>> = Shared.new_mutex(.None)
     let done: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
 
     fn answer(paths: Vec<str>) { answers.with_mutex { mut a => a.push(paths.clone()) } }
@@ -40,6 +41,8 @@ pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     fn prefers_light() -> Option<bool> { look.with_mutex { mut l => l } }
     fn drop(paths: Vec<str>) { held.with_mutex { mut h => h = paths.clone() } }
     fn dropped() -> Vec<str> { held.with_mutex { mut h => std.mem.take(mut h) } }
+    fn window_place() -> Option<Place> { place.with_mutex { mut p => p } }
+    fn put_window(to: Place) -> bool { place.with_mutex { mut p => p = .Some(to) }; true }
     fn handled() -> Vec<str> { done.with_mutex { mut d => d.clone() } }
     fn trash(path: str) fails { DialogError } {
         let why: Option<DialogError> = failure.with_mutex { mut f => f }

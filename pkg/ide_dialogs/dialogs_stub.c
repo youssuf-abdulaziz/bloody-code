@@ -28,6 +28,16 @@ int64_t ide_dialog_reveal(const uint8_t *path, uint64_t path_len) {
 
 int64_t ide_dialog_light(void) { return -1; }
 
+int64_t ide_dialog_place(uint8_t *out, uint64_t out_cap) {
+    (void)out; (void)out_cap;
+    return -1;
+}
+
+int64_t ide_dialog_put(int64_t left, int64_t top, int64_t right, int64_t bottom, int64_t maximized) {
+    (void)left; (void)top; (void)right; (void)bottom; (void)maximized;
+    return -1;
+}
+
 int64_t ide_dialog_dropped(uint8_t *out, uint64_t out_cap) {
     (void)out; (void)out_cap;
     return -1;

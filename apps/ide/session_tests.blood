@@ -309,3 +309,34 @@ test "files used before are remembered for each folder" {
         assert again.s.recent == ["/p/b", "/p/c", "/p/a"]
     }
 }
+
+test "the window opens where it was, each folder in its own place" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        files()?
+        let b = started([])
+        assert b.s.place is .None && start_size(b.s.place) == (START_W, START_H) && b.s.put_window()
+        assert ide_dialogs.Dialogs.window_place() is .None
+        b.s.switch_folder("/p")
+        let left = ide_dialogs.Place { left: -900, top: 20, right: 100, bottom: 770, maximized: false }
+        let _ = ide_dialogs.Dialogs.put_window(left)
+        b.s.note_window()
+        let _ = reopened(mut b, [])
+        // Maximized, it keeps the size it goes back to.
+        b.s.switch_folder("/q")
+        let _ = ide_dialogs.Dialogs.put_window(ide_dialogs.Place { maximized: true, ..left })
+        let _ = b.s.resize(1900.0, 1000.0)
+        b.s.note_window()
+        let again = reopened(mut b, [])
+        assert start_size(again.s.place) == (800.0, 600.0) && again.s.place is .Some(p) && p.maximized && p.left == -900i64
+        assert again.s.put_window() && ide_dialogs.Dialogs.window_place() is .Some(q) && q.maximized
+        let other = started(["/p"])
+        assert other.s.place is .Some(o) && !o.maximized && other.s.put_window() && ide_dialogs.Dialogs.window_place() == .Some(left)
+        // A folder without a place, or a single file, opens where the last window was.
+        assert started(["/alone"]).s.place is .Some(l) && l.maximized
+    }
+}
+
+test "a size that nobody could use is not taken" {
+    for (w, h) in [(0i64, 0i64), (299, 600), (800, 299), (800, 20_001), (-5, 700)] { assert start_size(.Some(WindowPlace { w, h })) == (START_W, START_H) }
+    assert start_size(.Some(WindowPlace { w: 300, h: 900 })) == (300.0, 900.0)
+}

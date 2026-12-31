@@ -19,3 +19,15 @@ test "a system without dialogs says so" {
         assert (try Dialogs.reveal("/a.txt")) is .Err(.Unsupported)
     }
 }
+
+test "numbers of a window's place can be negative" {
+    let bytes: Vec<u8> = [1u8, 1u8, 0u8, 0u8, 0xFEu8, 0xFFu8, 0xFFu8, 0xFFu8, 0u8, 0u8, 0u8, 0x80u8]
+    assert number_at(bytes, 0u64) == 257i64 && number_at(bytes, 4u64) == -2i64 && number_at(bytes, 8u64) == -2147483648i64
+}
+
+test "without a window there is no place" {
+    provide { DialogSys, Dialogs.Live } {
+        assert Dialogs.window_place() is .None
+        if std.os.target() is .Windows { assert !Dialogs.put_window(Place { left: 0, top: 0, right: 500, bottom: 500, maximized: false }) }
+    }
+}
