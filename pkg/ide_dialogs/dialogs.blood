@@ -20,6 +20,8 @@ pub service Dialogs {
     fn prefers_light() -> Option<bool>
     /// Whether the user turned off animations for the whole system. False when the system does not say.
     fn prefers_still() -> bool
+    /// Gives the window the icon of the app, where the system does not take it from the program or from the menu.
+    fn show_icon()
     /// Files and folders dropped on the window since the last call. Cheap enough to ask all the time.
     fn dropped() -> Vec<str>
     /// Where on the window text may be dropped from now on: nowhere when that is empty.
@@ -92,6 +94,7 @@ pub extern service DialogSys {
     fn reveal(path: [u8]) -> i64 = "ide_dialog_reveal"
     fn light() -> i64 = "ide_dialog_light"
     fn still() -> i64 = "ide_dialog_still"
+    fn show_icon() -> i64 = "ide_dialog_show_icon"
     fn dropped(mut out: [u8]) -> i64 = "ide_dialog_dropped"
     fn text_room(left: i64, top: i64, right: i64, bottom: i64) -> i64 = "ide_dialog_text_room"
     fn dropped_text(mut out: [u8]) -> i64 = "ide_dialog_dropped_text"
@@ -156,6 +159,7 @@ pub layer Dialogs.Live: Dialogs needs { DialogSys } {
         if code < 0i64 { .None } else { .Some(code == 1i64) }
     }
     fn prefers_still() -> bool { DialogSys.still() == 1i64 }
+    fn show_icon() { let _ = DialogSys.show_icon() }
     fn dropped() -> Vec<str> {
         let none: Vec<u8> = []
         let need = DialogSys.dropped(mut none)

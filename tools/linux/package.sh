@@ -60,7 +60,9 @@ readelf -d "$app/bloody-code" | grep -q 'libwgpu_native.so' || { echo 'The progr
 cp "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$app/"
 echo "$version" > "$app/version.txt"
 cp "$root/assets/bloody-code.svg" "$root/tools/linux/bloody-code.desktop" "$app/share/"
-for size in 48 128 256; do rsvg-convert -w $size -h $size "$root/assets/bloody-code.svg" -o "$app/share/bloody-code-$size.png"; done
+# The drops of the logo are lost in a very small icon, which has a simpler drawing.
+for size in 16 24 32; do rsvg-convert -w $size -h $size "$root/assets/bloody-code-small.svg" -o "$app/share/bloody-code-$size.png"; done
+for size in 48 64 128 256; do rsvg-convert -w $size -h $size "$root/assets/bloody-code.svg" -o "$app/share/bloody-code-$size.png"; done
 
 name=bloody-code-$version-linux-x64
 pack() { tar -C "$work" --owner=0 --group=0 --numeric-owner --sort=name -czf "$out/$1.tar.gz" "$1"; }
@@ -83,7 +85,7 @@ cp -r "$app/bloody-code" "$app/bin" "$app/lib" "$app/version.txt" "$deb/usr/lib/
 ln -s ../lib/bloody-code/bin/bloody-code "$deb/usr/bin/bloody-code"
 sed 's|@PROGRAM@|/usr/lib/bloody-code/bloody-code|' "$app/share/bloody-code.desktop" > "$deb/usr/share/applications/bloody-code.desktop"
 cp "$app/share/bloody-code.svg" "$deb/usr/share/icons/hicolor/scalable/apps/"
-for size in 48 128 256; do install -D -m 644 "$app/share/bloody-code-$size.png" "$deb/usr/share/icons/hicolor/${size}x$size/apps/bloody-code.png"; done
+for size in 16 24 32 48 64 128 256; do install -D -m 644 "$app/share/bloody-code-$size.png" "$deb/usr/share/icons/hicolor/${size}x$size/apps/bloody-code.png"; done
 cp "$root/THIRD-PARTY-NOTICES.md" "$deb/usr/share/doc/bloody-code/"
 cp "$root/LICENSE" "$deb/usr/share/doc/bloody-code/copyright"
 cat > "$deb/DEBIAN/control" <<END
