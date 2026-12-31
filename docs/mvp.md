@@ -241,7 +241,7 @@ LSP lifecycle:
 | Go to Definition | `F12`, `Ctrl+Click` | From `blood lsp` |
 | Go Back / Go Forward | `Alt+Left` / `Alt+Right` | `Ctrl+-` / `Ctrl+Shift+-` history behavior follows VS Code defaults in Phase 2 |
 | Toggle Line Comment | `Mod+/` | |
-| Trigger Suggest | `Ctrl+Space` | Word completion |
+| Trigger Suggest | `Ctrl+Space` | Word completion; Ctrl on macOS too |
 | Toggle Sidebar | `Mod+B` | |
 | Toggle Panel | `Mod+J` | |
 | Toggle Terminal | `Ctrl+\`` (macOS: `Ctrl+\``) | VS Code uses Ctrl, not Cmd, for terminal toggle |

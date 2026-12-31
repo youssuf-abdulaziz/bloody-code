@@ -30,6 +30,7 @@ enum Msg {
     Problems { act: ProblemAct }
     Outline { act: OutlineAct }
     Fold { act: FoldAct }
+    Suggest { act: SuggestAct }
     NextProblem { back: bool }
     ToggleOutput
     Output { act: LogAct }
@@ -146,6 +147,7 @@ struct App {
     outline: Outline = Outline {}
     language: Language = Language {}
     help: Help = Help {}
+    suggest: Suggest = Suggest {}
     trail: Trail = Trail {}
     sidebar_open: bool = false
     tree: Tree = Tree {}
@@ -543,6 +545,7 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
 fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // Help goes away with anything but more of the same.
     if !(msg is .EditorHover { .. } || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorUp || msg is .EditorBlur || is_blur(msg)) { s.drop_help() }
+    if !keeps_suggest(msg) { s.close_suggest() }
     // Whatever else the user does settles on the tab that is shown.
     if s.cycle is .Some(_) && !(msg is .CycleTab { .. } || msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorBlur || is_blur(msg)) { s.cycle = .None }
     if s.behind_question(msg) {
@@ -565,6 +568,7 @@ fn App.settle(mut s: App) {
     s.move_marks()
     s.fill_outline()
     if s.help_is_old() { s.drop_help() }
+    if s.suggest_is_old() { s.close_suggest() }
     s.note_place()
     let i = s.active
     // An edit makes a preview an ordinary tab.
@@ -590,7 +594,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -632,6 +636,7 @@ fn editor_input(mut s: App, msg: Msg) {
         .Problems { act } => s.problem_act(act)
         .Outline { act } => s.outline_act(act)
         .Fold { act } => s.fold_act(act)
+        .Suggest { act } => s.suggest_act(act)
         .NextProblem { back } => s.next_problem(back)
         .Output { act } => s.log_act(act)
         .Tool { act } => { s.finish_composing(); s.end_edit(false); s.want_tool(act) }
@@ -666,8 +671,15 @@ fn editor_input(mut s: App, msg: Msg) {
         // The second click of a double click on Restore, on the bar that took its place.
         .Resolve { .. } if now() - s.bar_answered < DOUBLE_CLICK_NS => {}
         .Resolve { id, revert } => { s.finish_composing(); s.bar_answered = now(); s.requests.push(.Resolve { id, revert }) }
-        .EditorKey { key, mods } => editor_key(mut s, key, mods)
-        .EditorText { text } => s.type_keys(text)
+        .EditorKey { key, mods } => {
+            if s.suggest_key(key, mods) { return }
+            editor_key(mut s, key, mods)
+            if key is .Backspace { s.follow_suggest(false) } else { s.close_suggest() }
+        }
+        .EditorText { text } => {
+            s.type_keys(text)
+            if text.len() > 0u64 && is_word_byte(text.byte(text.len() - 1u64)) { s.follow_suggest(true) } else { s.close_suggest() }
+        }
         .EditorComposing { text } => { let i = s.active; s.docs[i].decorations.preedit = text.clone() }
         .EditorBlur => s.finish_composing()
         .SelectTab { index } => { s.select_tab(index); s.refocus = true }

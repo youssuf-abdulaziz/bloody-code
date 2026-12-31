@@ -340,6 +340,8 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     // Cmd+H hides the app on macOS.
     if std.os.target() is .MacOs { v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Find { act: .Open { replace: true } }) } else { v.key(.Char { ch: 'h' }, ctrl, .Find { act: .Open { replace: true } }) }
     v.key(.F { n: 12u8 }, ui.Mods {}, .GoToDefinition)
+    // Cmd+Space belongs to macOS.
+    v.key(.Space, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { ctrl }, .Suggest { act: .Show })
     // Shift makes another character of the key on some systems.
     for ch in [91u32, 123u32] { v.key(.Char { ch }, ui.Mods { cmd: true, shift: true }, .Fold { act: .Fold }) }
     for ch in [93u32, 125u32] { v.key(.Char { ch }, ui.Mods { cmd: true, shift: true }, .Fold { act: .Unfold }) }
@@ -359,7 +361,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     }
     v.key(.F { n: 3u8 }, ui.Mods {}, .Find { act: .Next })
     v.key(.F { n: 3u8 }, ui.Mods { shift: true }, .Find { act: .Previous })
-    if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
+    if s.suggest.open { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
     let root = v.style(ui.Style { bg: .Some(color(t.canvas)) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
@@ -408,6 +410,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
         }
         if s.find.open { draw_find(s, t, mut v) }
         if s.help.shown is .Some(h) { draw_help(s, h, t, mut v) }
+        if s.suggest.open { draw_suggest(s, t, mut v) }
         if s.tree.menu is .Some(m) { draw_menu(m, t, mut v) }
         if s.pick is .Some(p) { draw_pick(s, p, t, mut v) }
         if s.question is .Some(q) { draw_question(s, q, t, mut v) }

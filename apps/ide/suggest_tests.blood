@@ -1,0 +1,97 @@
+namespace ide
+
+/// Lets the pause after typing pass.
+fn Bench.pause(mut b: Bench) -> bool {
+    if b.s.suggest.since is .Some(_) { b.s.suggest.since = .Some(0u64) }
+    let shown = b.s.want_suggest()
+    b.frame()
+    shown
+}
+
+test "words of the file are offered after a pause, and taken with Tab or Enter" {
+    let b = typing("fn counter() {}\nfn count_all() {}\nlet Cost = 1\n|\n", "c")
+    assert !b.pause()
+    b.keys("o")
+    assert !b.s.suggest.open && b.pause()
+    assert b.s.suggest.list == ["count_all", "counter", "Cost"]
+    b.keys("s")
+    assert b.s.suggest.list == ["Cost"]
+    b.key(.Backspace, ui.Mods {})
+    assert b.s.suggest.open && b.s.suggest.list.len() == 3u64
+    b.key(.Down, ui.Mods {})
+    b.key(.Up, ui.Mods {})
+    b.key(.Up, ui.Mods {})
+    assert b.s.suggest.at == 2u64
+    b.key(.Down, ui.Mods {})
+    b.key(.Down, ui.Mods {})
+    b.key(.Tab, ui.Mods {})
+    assert b.seen() == "fn counter() {}\nfn count_all() {}\nlet Cost = 1\ncounter|\n" && !b.s.suggest.open
+    // One step to undo.
+    b.key(.Char { ch: 122u32 }, CTRL)
+    assert b.seen() == "fn counter() {}\nfn count_all() {}\nlet Cost = 1\nco|\n"
+    b.keys("u")
+    assert b.pause()
+    b.keys("\n")
+    assert b.seen() == "fn counter() {}\nfn count_all() {}\nlet Cost = 1\ncount_all|\n"
+}
+
+test "words are not offered in comments, for numbers or for a whole word" {
+    for (text, keys) in [("letter let\n|", "let"), ("// comment\n// |", "com"), ("12345 x\n|", "123"), ("abc\n|", "xy"), ("abc \"abc|\"", "ab"), ("abcd\n|", "ab ")] {
+        let b = typing(text, keys)
+        assert !b.pause()
+        assert !b.s.suggest.open && b.s.suggest.since is .None
+    }
+    let b = typing("letter let\n|", "le")
+    assert b.pause()
+    b.keys("t")
+    assert !b.s.suggest.open
+    b.keys("t")
+    assert b.pause()
+    b.key(.Escape, ui.Mods {})
+    assert !b.s.suggest.open && b.text() == "letter let\nlett"
+}
+
+test "Ctrl+Space offers every word, and the list goes away with anything else" {
+    let show = if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL }
+    let b = typing("one two\nthree |\nfour one\n", "")
+    b.key(.Space, show)
+    assert b.text() == "one two\nthree \nfour one\n" && b.s.suggest.list == ["three", "one", "two", "four"]
+    b.key(.Left, ui.Mods {})
+    assert !b.s.suggest.open
+    b.key(.Right, ui.Mods {})
+    b.key(.Space, show)
+    b.click(2.0, 0.0, false)
+    assert !b.s.suggest.open && b.caret() == (0, 2)
+    b.key(.End, ui.Mods {})
+    b.key(.Space, show)
+    assert !b.s.suggest.open || !b.s.suggest.list.contains("two")
+    // Nothing to offer.
+    let none = typing("|", "")
+    none.key(.Space, show)
+    assert !none.s.suggest.open && none.s.status.len() > 0u64
+}
+
+test "a click takes a word, and the editor keeps the keyboard" {
+    let b = typing("apple apply\n|", "ap")
+    assert b.pause()
+    let x = b.s.sidebar_width() + b.s.gutter().to_f32() + 40.0
+    let y = TAB_BAR_H + (b.s.metrics.line_height * 2.0).to_f32() + 2.0 + 4.0 + SUGGEST_ROW_H * 1.5
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+    b.frame()
+    assert b.text() == "apple apply\napply"
+    assert b.s.focus == .Editor && !b.s.suggest.open
+}
+
+test "a long list scrolls with the keys" {
+    let text = ""
+    for i in 0u64..40u64 { text.push("word${i} ") }
+    let b = typing("${text}\n|", "wo")
+    assert b.pause() && b.s.suggest.list.len() == 40u64 && b.s.suggest.list[0] == "word0"
+    b.key(.Up, ui.Mods {})
+    assert b.s.suggest.at == 39u64 && b.s.suggest.first == 30u64
+    b.key(.PageUp, ui.Mods {})
+    b.key(.PageUp, ui.Mods {})
+    assert b.s.suggest.at == 21u64 && b.s.suggest.first == 21u64
+}
