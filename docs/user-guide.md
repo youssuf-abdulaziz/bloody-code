@@ -13,7 +13,7 @@ bloody-code [options] [folder] [file...]
 | `-n`, `--new-window` | Accepted as in VS Code. Every start opens a new window |
 | `-v`, `--version` and `-h`, `--help` | Print the version, or this list |
 
-Without a folder or file it opens the folder you had last. Files have to exist; to make a new one, use `Ctrl+N` in the app. The exit status is 0 when the window opened, 1 when it did not, and 2 for an option it does not know.
+Without a folder or file it opens the folder you had last. Files have to exist; to make a new one, use the file tree in the app, or `Ctrl+N` on Windows. The exit status is 0 when the app started, 1 when a file is missing or no window could be opened, and 2 for an option it does not know. Without `--wait` the command looks for less than half a second, so a later failure is not in the status.
 
 To write Git's commit messages with it:
 
@@ -34,8 +34,8 @@ Help > Keyboard Shortcuts shows them in the app. They cannot be changed yet.
 | `Ctrl+B`, `Ctrl+J` | Show or hide the side bar, the panel |
 | `` Ctrl+` ``, `` Ctrl+Shift+` `` | Terminal, new terminal |
 | `Ctrl+Shift+E`, `F6` | File tree, next part of the window |
-| `Ctrl+N`, `Ctrl+O`, `Ctrl+K Ctrl+O` | New file, open a file, open a folder |
-| `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+W` | Save, save as, close |
+| `Ctrl+N`, `Ctrl+O`, `Ctrl+K Ctrl+O` | New file, open a file, open a folder (the last two only on Windows) |
+| `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+W` | Save, save as (only on Windows), close |
 | `Ctrl+F`, `Ctrl+H`, `F3` | Find, replace, next match |
 | `Ctrl+/`, `Ctrl+Space` | Comment lines, offer words |
 | `Ctrl+Shift+[`, `Ctrl+Shift+]` | Fold, unfold |

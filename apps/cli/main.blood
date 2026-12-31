@@ -61,7 +61,8 @@ fn start(wish: Wish) -> u8 needs { std.sys.Process, std.sys.Stdio } {
         options.stdout = if wish.wait { .Inherit } else { .Null }
         options.stderr = if wish.wait { .Inherit } else { .Null }
         options.own_group = false
-        options.detached = !wish.wait
+        // Also with --wait: Ctrl+C or closing the terminal ends this command, and not a window with unsaved text.
+        options.detached = true
         let child = std.sys.spawn_io(cmd, options)?
         if wish.wait { return exit_code(child.wait()?) }
         if (child.wait_within(LOOK_NS) ?? .None) is .Some(end) {
@@ -77,4 +78,5 @@ fn start(wish: Wish) -> u8 needs { std.sys.Process, std.sys.Stdio } {
     } catch { std.sys.IoError { kind, .. } => { complain("${app} did not start: ${kind.message()}"); 1u8 } }
 }
 
-fn exit_code(end: std.sys.Exit) -> u8 { if end is .Code { code } { code } else { 1u8 } }
+/// 0 or 1. The app has numbers of its own, and 2 here says that the command line was wrong.
+fn exit_code(end: std.sys.Exit) -> u8 { if end is .Code { code } { if code == 0u8 { 0u8 } else { 1u8 } } else { 1u8 } }

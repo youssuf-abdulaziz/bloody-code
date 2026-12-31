@@ -7,7 +7,7 @@ case $to in
     */lib/bloody-code) prefix=${to%/lib/bloody-code} ;;
     *) echo "Start the uninstall.sh of the installed program: ~/.local/lib/bloody-code/uninstall.sh" >&2; exit 1 ;;
 esac
-if [ "$(readlink "$prefix/bin/bloody-code" 2>/dev/null)" = ../lib/bloody-code/bin/bloody-code ]; then rm -f "${prefix:?}/bin/bloody-code"; fi
+if [ "$(readlink "$prefix/bin/bloody-code" 2>/dev/null)" = "$to/bin/bloody-code" ]; then rm -f "${prefix:?}/bin/bloody-code"; fi
 rm -f "${prefix:?}/share/applications/bloody-code.desktop" "${prefix:?}/share/icons/hicolor/scalable/apps/bloody-code.svg"
 for size in 48 128 256; do rm -f "${prefix:?}/share/icons/hicolor/${size}x$size/apps/bloody-code.png"; done
 if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q "$prefix/share/applications" || true; fi

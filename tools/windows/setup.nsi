@@ -14,7 +14,7 @@ VIAddVersionKey "ProductName" "Bloody Code"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "Bloody Code Setup"
-VIAddVersionKey "LegalCopyright" "See LICENSE.txt"
+VIAddVersionKey "LegalCopyright" "MIT License"
 !define MUI_ICON "${ICON}"
 !define MUI_WELCOMEPAGE_TEXT "This installs Bloody Code ${VERSION} for you alone. It needs no administrator rights.$\r$\n$\r$\nIt adds an entry to the Start menu, the command bloody-code for terminals, and $\"Open with$\" in the Explorer. It does not change which program opens your files.$\r$\n$\r$\nTo remove it later, use Settings > Apps."
 !define MUI_FINISHPAGE_NOAUTOCLOSE
@@ -38,6 +38,8 @@ Section
     ; Out of the folder, or it could not be deleted at the end.
     SetOutPath "$TEMP"
     ; This program is a 32-bit one, and Sysnative is where it finds the 64-bit PowerShell.
+    ; Started from PowerShell 7, it would look for its modules in the wrong place.
+    System::Call 'kernel32::SetEnvironmentVariable(t "PSModulePath", p 0)'
     nsExec::ExecToLog '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\app\install.ps1"'
     Pop $0
     StrCmp $0 "0" done

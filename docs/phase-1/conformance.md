@@ -12,7 +12,7 @@ What stands between this and the end of the phase, all of it explained below:
 | The script and the budgets on a clean computer like the one the MVP names | Whoever has such a computer |
 | A real keyboard for Japanese or Chinese, a screen reader, the clipboard, resizing at several scalings | A person at the computer |
 | Tests by hand: 100 tabs, a full disk, a folder without permission | Claude, for the most part |
-| A license, and agreement to the three [architecture decisions](../adr/) | Youssef |
+| Agreement to the three [architecture decisions](../adr/) | Youssef |
 | Budgets measured on every change | Needs a computer that does it by itself. GitHub's checks are off since 2026-12-31, and before that they only ran the speed check of Phase 0 |
 | Gaps in the app that nobody has decided on yet | [Listed on the page of the phase](README.md#what-is-left) |
 

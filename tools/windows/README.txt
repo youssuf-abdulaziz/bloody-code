@@ -6,6 +6,8 @@ To start it:  bloody-code.exe, or in a terminal bin\bloody-code.exe FOLDER,
 What it keeps: settings, open files, logs and copies of unsaved text, all in
               the folder data here. Take the whole folder along to take them
               with you. Without the folder data it uses your profile.
+To update:    unpack the new version, delete its folder data, and move the
+              folder data from here into it.
 To remove it: delete this folder.
 
 For checking, testing and running Blood code, Blood 0.0.26 has to be

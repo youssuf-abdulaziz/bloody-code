@@ -41,6 +41,8 @@ foreach ($file in 'install.ps1', 'uninstall.ps1') { Copy-Item -LiteralPath (Join
 
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.txt') -Destination $portable
 Set-Content -LiteralPath (Join-Path $portable 'data\README.txt') -Value 'Settings, open files and copies of unsaved text are kept here. Without this folder they go to your profile.' -Encoding Ascii
+# Windows PowerShell 5.1 would write names with \ into the zip, which other systems do not take for folders.
+[AppContext]::SetSwitch('Switch.System.IO.Compression.ZipFile.UseBackslash', $false)
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($portable, "$portable.zip", 'Optimal', $true)
 $made = @("$portable.zip")

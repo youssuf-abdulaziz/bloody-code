@@ -15,5 +15,5 @@ Known limits:
 
 - No extensions, search across files, debugger, Git view or changeable shortcuts yet.
 - The Windows programs are not signed, so Windows may warn about them.
-- On Linux there are no dialogs for choosing files, no deleting from the tree and no screen reader support yet, and no input methods under Wayland.
+- On Linux there are no dialogs for choosing files, so a tab made with `Ctrl+N` cannot be saved: make new files in the file tree. There is also no deleting from the tree and no screen reader support yet, and no input methods under Wayland.
 - No package for macOS.

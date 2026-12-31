@@ -6,7 +6,8 @@
 set -eu
 prefix=$HOME/.local
 if [ $# -eq 2 ] && [ "$1" = --prefix ]; then prefix=$2; elif [ $# -ne 0 ]; then echo "usage: $0 [--prefix FOLDER]" >&2; exit 2; fi
-case $prefix in /*) ;; *) prefix=$PWD/$prefix;; esac
+mkdir -p "$prefix"
+prefix=$(cd "$prefix" && pwd)
 from=$(cd "$(dirname "$0")" && pwd)
 to=$prefix/lib/bloody-code
 [ -x "$from/bloody-code" ] || { echo "bloody-code is missing. Unpack the whole archive first." >&2; exit 1; }
@@ -16,21 +17,24 @@ fi
 if [ -e "$to" ] && [ ! -e "$to/version.txt" ]; then
     echo "$to is there already and is not from this installer. Nothing was changed." >&2; exit 1
 fi
+if [ -e "$to/data" ]; then
+    echo "$to is a portable copy: its folder data holds settings and maybe unsaved text. Move it elsewhere first. Nothing was changed." >&2; exit 1
+fi
 
 # The new one is whole before it takes the place of the old one, whose open windows go on.
 mkdir -p "$prefix/lib" "$prefix/bin" "$prefix/share/applications"
 new=$(mktemp -d "$prefix/lib/bloody-code.XXXXXX")
-trap 'rm -rf "${new:?}"' EXIT
+# Whatever stops this, the old one goes back when no new one is in its place.
+clean() { if [ -e "$new/old" ] && [ ! -e "$to" ]; then mv "$new/old" "$to" || exit 1; fi; rm -rf "${new:?}"; }
+trap clean EXIT
 trap 'exit 1' HUP INT PIPE TERM
 mkdir "$new/new"
 cp -R "$from/bloody-code" "$from/bin" "$from/lib" "$from/version.txt" "$from/uninstall.sh" "$from/LICENSE" "$from/THIRD-PARTY-NOTICES.md" "$new/new/"
 if [ -e "$to" ]; then mv "$to" "$new/old"; fi
-if ! mv "$new/new" "$to"; then
-    if [ -e "$new/old" ]; then mv "$new/old" "$to"; fi
-    exit 1
-fi
+mv "$new/new" "$to"
 rm -rf "${new:?}"
-ln -sfn ../lib/bloody-code/bin/bloody-code "$prefix/bin/bloody-code"
+# The whole path, because ~/.local/bin can itself be a link to another place.
+ln -sfn "$to/bin/bloody-code" "$prefix/bin/bloody-code"
 
 for size in 48 128 256; do
     mkdir -p "$prefix/share/icons/hicolor/${size}x$size/apps"

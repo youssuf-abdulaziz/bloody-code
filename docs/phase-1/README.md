@@ -51,7 +51,7 @@ In the order in which it is planned. Every single gap is in [conformance.md](con
 
 Not planned yet, to be decided before the release: text dropped from other programs, hard links and access rules on saving, limits for the queues, less motion, and the 2 seconds for an error to show.
 
-The packages are not signed yet. Three things need Youssef, not code: a license for the repository, agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
+The packages are not signed yet. The license is MIT. Two things need Youssef, not code: agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
 
 ## Decided on the way
 

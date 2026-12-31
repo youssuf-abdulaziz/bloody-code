@@ -52,8 +52,9 @@ jobs:
           $done = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
           if ($done.ExitCode -ne 0) { throw "The setup program ended with $($done.ExitCode)." }
           $to = Join-Path $env:LOCALAPPDATA 'Programs\Bloody Code'
-          & "$to\bin\bloody-code.exe" --version
+          $says = & "$to\bin\bloody-code.exe" --version
           if ($LASTEXITCODE -ne 0) { throw 'The command does not work.' }
+          if ($says -ne (Get-Content "$to\version.txt")) { throw "The command says $says, which is not the version of the app." }
           if (-not [Environment]::GetEnvironmentVariable('Path', 'User').Contains("$to\bin")) { throw 'The command is not in PATH.' }
           powershell -NoProfile -ExecutionPolicy Bypass -File "$to\uninstall.ps1"
           if ($LASTEXITCODE -ne 0 -or (Test-Path $to)) { throw 'It was not removed.' }
@@ -94,11 +95,11 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get install -y -qq ./dist/*.deb
-          bloody-code --version
+          [ "$(bloody-code --version)" = "$(cat /usr/lib/bloody-code/version.txt)" ]
           sudo apt-get remove -y -qq bloody-code
           tar xzf dist/bloody-code-*-linux-x64.tar.gz -C "$RUNNER_TEMP"
           "$RUNNER_TEMP"/bloody-code-*-linux-x64/install.sh
-          ~/.local/bin/bloody-code --version
+          [ "$(~/.local/bin/bloody-code --version)" = "$(cat ~/.local/lib/bloody-code/version.txt)" ]
           ~/.local/lib/bloody-code/uninstall.sh
 
       - uses: actions/upload-artifact@v4
