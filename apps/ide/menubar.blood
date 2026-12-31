@@ -19,7 +19,7 @@ const MENUS: Vec<Menu> = [
     Menu { name: "File", rows: [.Some(.NewFile), .None, .Some(.OpenFile), .Some(.OpenFolder), .None, .Some(.Save), .Some(.SaveAs), .None, .Some(.OpenPrefs), .Some(.OpenSettings), .None, .Some(.Close), .Some(.Exit)] },
     Menu { name: "Edit", rows: [.Some(.Undo), .Some(.Redo), .None, .Some(.Cut), .Some(.Copy), .Some(.Paste), .None, .Some(.Find), .Some(.Replace), .None, .Some(.ToggleComment), .Some(.Suggest)] },
     Menu { name: "Selection", rows: [.Some(.SelectAll), .None, .Some(.Fold), .Some(.Unfold), .Some(.FoldAll), .Some(.UnfoldAll)] },
-    Menu { name: "View", rows: [.Some(.ShowCommands), .None, .Some(.ShowTree), .Some(.ShowOutline), .Some(.ToggleSidebar), .None, .Some(.ToggleProblems), .Some(.ToggleOutput), .Some(.ToggleTerminal), .Some(.TogglePanel)] },
+    Menu { name: "View", rows: [.Some(.ShowCommands), .None, .Some(.ShowTree), .Some(.ShowOutline), .Some(.ToggleSidebar), .None, .Some(.ToggleProblems), .Some(.ToggleOutput), .Some(.ToggleTerminal), .Some(.TogglePanel), .Some(.EnlargePanel), .None, .Some(.Grow), .Some(.Shrink)] },
     Menu { name: "Go", rows: [.Some(.GoBack), .Some(.GoForward), .None, .Some(.GoToFile), .Some(.GoToSymbol), .Some(.GoToDefinition), .Some(.GoToLine), .None, .Some(.NextProblem), .Some(.LastProblem)] },
     Menu { name: "Run", rows: [.Some(.CheckProject), .Some(.RunTests), .Some(.RunFile), .Some(.StopTools), .None, .Some(.RestartLanguage)] },
     Menu { name: "Terminal", rows: [.Some(.NewTerminal), .Some(.KillTerminal)] },

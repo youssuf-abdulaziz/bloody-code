@@ -27,7 +27,7 @@ struct ProblemList {
 
 fn App.panel_open(s: App) -> bool { s.panel != .Closed }
 
-fn App.problem_rows(s: App) -> u64 { ((PANEL_H - PANEL_HEAD_H) / PROBLEM_ROW_H).to_u64() }
+fn App.problem_rows(s: App) -> u64 { (s.panel_body() / PROBLEM_ROW_H).to_u64() }
 
 fn App.problem_count(s: App) -> u64 {
     let n = 0u64

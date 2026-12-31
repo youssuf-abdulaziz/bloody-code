@@ -399,7 +399,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
                         if e.kind is .Move && s.dragging { .Send(.EditorDrag { x: e.x, y: e.y }) } else { editor_reply(move e) }
                     })
                     if s.panel_open() {
-                        v.col("panel", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_H } }) { mut v =>
+                        v.col("panel", ui.Box { w: .Fill, h: .Fixed { pt: s.panel_height() } }) { mut v =>
                             draw_panel_head(s, t, mut v)
                             if s.panel == .Problems { draw_problems(s, t, mut v) }
                             if s.panel == .Output { draw_output(s, t, mut v) }
@@ -420,6 +420,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
             }
             draw_status(s, t, mut v)
         }
+        draw_edges(s, t, mut v)
         if s.find.open { draw_find(s, t, mut v) }
         if s.help.shown is .Some(h) { draw_help(s, h, t, mut v) }
         if s.suggest.open { draw_suggest(s, t, mut v) }
