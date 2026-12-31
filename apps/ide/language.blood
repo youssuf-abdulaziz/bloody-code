@@ -13,6 +13,8 @@ const MAX_TOLD: u64 = 2_000_000u64
 const HOVER_AFTER_NS: u64 = 500_000_000u64
 /// A server that ran for this long and stops is started again. One that stops sooner would only do so again.
 const STEADY_NS: u64 = 30_000_000_000u64
+/// How long until a project that could not be checked is tried again.
+const RETRY_NS: u64 = 10_000_000_000u64
 /// How long until a project is looked for again where there was none.
 const LOOK_AGAIN_NS: u64 = 5_000_000_000u64
 /// How long an answer is waited for with little sleep.
@@ -96,6 +98,8 @@ struct Language {
     /// When something was sent that the server still looks at, and the question after it; 0 when it is done.
     sent_at: u64 = 0
     fence: u64 = 0
+    /// When the last check ended.
+    ended_at: u64 = 0
     /// It has looked at least once.
     checked: bool = false
     /// Why the server could not check the project the last time, and whether it said so since the last check.
@@ -293,6 +297,13 @@ fn App.restart_language(mut s: App) {
     s.status = if s.docs[s.active].is_blood() || root.len() > 0u64 { "" } else { "The Blood language server starts with the first Blood file" }
 }
 
+/// A reason with the files of the project named from its folder, so that the cause is not pushed out of sight.
+fn Language.without_root(l: Language, text: str) -> str {
+    if l.root.len() == 0u64 { return text.clone() }
+    // The server mixes separators on Windows.
+    text.replace("${l.root}/", "").replace("${l.root}\\", "").replace("${l.root.replace("\\", "/")}/", "")
+}
+
 /// Nothing is known about the project, and no answer is due.
 fn Language.forget_checks(mut l: Language) {
     l.trouble = ""
@@ -346,6 +357,7 @@ fn App.tell_files(mut s: App) {
     }
     // Closing makes it look again.
     if closed { if s.language.told.len() > 0u64 { s.await_check(0u64) } else { s.language.forget_checks() } }
+    let due: Option<(u64, u64)> = .None
     for i in 0u64..s.docs.len() {
         if !s.docs[i].is_blood() { continue }
         let revision = s.docs[i].buffer.revision()
@@ -359,16 +371,27 @@ fn App.tell_files(mut s: App) {
             continue
         }
         if s.language.told[k].latest != revision { s.language.told[k].latest = revision; s.language.told[k].latest_at = time }
-        if s.language.is_free() && time - s.language.told[k].latest_at >= TELL_AFTER_NS { let _ = s.tell_change(k, i) }
-        if s.language.is_free() && s.language.told[k].disk != s.docs[i].disk {
-            s.language.told[k].disk = s.docs[i].disk
-            // A new version is looked at anyway.
-            if !s.tell_change(k, i) {
-                s.language.say(ide_lsp.did_save(s.language.told[k].uri))
-                s.await_check(k)
-            }
-        }
+        let t = s.language.told[k]
+        if t.disk == s.docs[i].disk && (t.revision == revision || time - t.latest_at < TELL_AFTER_NS) { continue }
+        // The one that waits longest goes first, so that none waits for ever.
+        if due is .Some(old) { if s.language.told[old.0].latest_at <= t.latest_at { continue } }
+        due = .Some((k, i))
     }
+    if !s.language.is_free() { return }
+    if due is .Some((k, i)) {
+        s.language.told[k].disk = s.docs[i].disk
+        // A new version is looked at anyway.
+        if !s.tell_change(k, i) { s.look_again(k) }
+    } else if s.language.trouble.len() > 0u64 && s.language.told.len() > 0u64 && time - s.language.ended_at > RETRY_NS {
+        // The cause may be gone, such as a package that was missing.
+        s.look_again(0u64)
+    }
+}
+
+/// Makes the server look at the project without a change.
+fn App.look_again(mut s: App, k: u64) {
+    s.language.say(ide_lsp.did_save(s.language.told[k].uri))
+    s.await_check(k)
 }
 
 /// Asks the server about a place in the shown file. `.None` when it does not know the file.
@@ -515,6 +538,7 @@ fn App.end_check(mut s: App, id: u64) {
     s.language.fence = 0u64
     s.language.sent_at = 0u64
     s.language.checked = true
+    s.language.ended_at = now()
     if !s.language.complained { s.language.trouble = "" }
     s.language.complained = false
     s.language.words = ""
@@ -565,8 +589,8 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
         .Complains { text } => {
             s.language.words = text.clone()
             // Other lines are notices, such as about an older version that the project asks for.
-            if text.starts_with("blood lsp: ") && !text.ends_with("; using scratch store") {
-                s.language.trouble = text.replace("blood lsp: ", "")
+            if s.language.told.len() > 0u64 && text.starts_with("blood lsp: ") && !text.ends_with("; using scratch store") {
+                s.language.trouble = s.language.without_root(text.replace("blood lsp: ", "").replace("discover failed: ", ""))
                 s.language.complained = true
             }
         }

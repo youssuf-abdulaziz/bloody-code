@@ -87,6 +87,7 @@ test "a server runs beside us, and its end is told" {
             let _ = asks.send(.Say { run: 1, body: "{}" })
             for line in ["café", "no"] { assert heard(answers).event is .Complains { text } && text == line }
             assert heard(answers).event is .Nothing { id: 5u64 }
+            assert heard(answers).event is .Complains { text } && text == "more"
             assert heard(answers).event is .Stopped { .. }
             let _ = asks.send(.Start { run: 2, program: "/no/such/program", args: [], folder: "/" })
             let last = heard(answers)

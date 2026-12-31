@@ -364,9 +364,9 @@ test "F12 works from the find bar" {
 test "a project that could not be checked is not shown as free of errors" {
     provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
         let b = blood_project()?
-        b.hear(.Complains { text: "blood lsp: discover failed: no receipt" })
+        b.hear(.Complains { text: "blood lsp: discover failed: /w/package.blood: 4:2: no quote" })
         b.hear(.Nothing { id: b.fence() })
-        assert b.s.language.trouble == "discover failed: no receipt" && problems_label(b.s.language) == "Not checked"
+        assert b.s.language.trouble == "package.blood: 4:2: no quote" && problems_label(b.s.language) == "Not checked"
         b.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
         b.frame()
         // The next check goes well.
@@ -399,10 +399,20 @@ test "two failed checks in a row do not look like a good one" {
         b.hear(.Nothing { id: old })
         b.hear(.Nothing { id: b.fence() })
         assert problems_label(b.s.language) == "Not checked"
+        // It is tried again after a while, and goes well.
+        b.s.language.ended_at = 0u64
+        for i in 0u64..2u64 { b.s.language.told[i].revision = b.s.docs[i].buffer.revision(); b.s.language.told[i].disk = b.s.docs[i].disk }
+        let _ = b.sent()
+        b.s.tell_files()
+        assert b.sent().contains("didSave")
+        b.hear(.Nothing { id: b.fence() })
+        assert problems_label(b.s.language) == "Errors: 0   Warnings: 0"
         // Closing the last file leaves nothing to say.
         b.s.language.told.clear()
         b.s.language.forget_checks()
-        assert problems_label(b.s.language) == "Errors: 0   Warnings: 0"
+        assert problems_label(b.s.language) == "Not checked"
+        b.hear(.Complains { text: "blood lsp: too late" })
+        assert b.s.language.trouble == ""
     }
 }
 
@@ -417,5 +427,30 @@ test "a notice is not a failed check, but tells why a server stopped" {
         b.s.language.started = now()
         b.hear(.Stopped { why: "it closed the connection" })
         assert b.s.status.contains("a bad version") && problems_label(b.s.language) == "Not checked"
+    }
+}
+
+test "the file that waited longest is sent first, and once" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.s.open_path("/w/app/n.blood")
+        b.s.tell_files()
+        b.hear(.Nothing { id: b.fence() })
+        for i in 0u64..2u64 {
+            assert b.s.docs[i].buffer.insert(0u64, 0u64, "\n")
+            b.s.language.told[i].latest = b.s.docs[i].buffer.revision()
+            b.s.language.told[i].latest_at = 10u64 - i
+            b.s.language.told[i].disk = Digest.of("before")
+        }
+        for name in ["n.blood", "m.blood"] {
+            let _ = b.sent()
+            b.s.tell_files()
+            let text = b.sent()
+            assert text.contains("didChange") && text.contains(name) && !text.contains("didSave")
+            b.hear(.Nothing { id: b.fence() })
+        }
+        let _ = b.sent()
+        b.s.tell_files()
+        assert b.sent() == ""
     }
 }
