@@ -21,6 +21,7 @@ fi
 mkdir -p "$prefix/lib" "$prefix/bin" "$prefix/share/applications"
 new=$(mktemp -d "$prefix/lib/bloody-code.XXXXXX")
 trap 'rm -rf "${new:?}"' EXIT
+trap 'exit 1' HUP INT PIPE TERM
 mkdir "$new/new"
 cp -R "$from/bloody-code" "$from/bin" "$from/lib" "$from/version.txt" "$from/uninstall.sh" "$from/LICENSE" "$from/THIRD-PARTY-NOTICES.md" "$new/new/"
 if [ -e "$to" ]; then mv "$to" "$new/old"; fi
@@ -28,6 +29,7 @@ if ! mv "$new/new" "$to"; then
     if [ -e "$new/old" ]; then mv "$new/old" "$to"; fi
     exit 1
 fi
+rm -rf "${new:?}"
 ln -sfn ../lib/bloody-code/bin/bloody-code "$prefix/bin/bloody-code"
 
 for size in 48 128 256; do

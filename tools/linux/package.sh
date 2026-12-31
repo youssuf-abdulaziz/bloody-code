@@ -35,7 +35,7 @@ cat > "$work/cc/clang" <<END
 #!/bin/sh
 if [ "\$1" = -v ]; then exec clang-19 "\$@"; fi
 for a in "\$@"; do case \$a in -c|-E|-S|-fsyntax-only|-M|-MM|--version|-dump*|-print*|--print*) exec clang-19 "\$@";; esac; done
-exec clang-19 --sysroot='$sysroot' -L'$wgpu/lib' '-Wl,-rpath,\$ORIGIN/lib' "\$@"
+exec clang-19 --sysroot='$sysroot' -L'$wgpu/lib' '-Wl,-rpath,\$ORIGIN/lib' "\$@" -Wl,-z,nopack-relative-relocs
 END
 chmod +x "$work/cc/clang"
 
@@ -53,6 +53,7 @@ build apps/cli "$app/bin/bloody-code"
 cp "$wgpu/lib/libwgpu_native.so" "$app/lib/"
 chmod 755 "$app/bloody-code" "$app/bin/bloody-code"
 chmod 644 "$app/lib/libwgpu_native.so"
+if objdump -p "$app/bloody-code" "$app/bin/bloody-code" | grep GLIBC_ABI; then echo 'The program needs a newer system.' >&2; exit 1; fi
 newest=$(objdump -T "$app/bloody-code" "$app/bin/bloody-code" "$app/lib/libwgpu_native.so" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
 [ "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1)" = GLIBC_2.35 ] || { echo "The program needs $newest." >&2; exit 1; }
 readelf -d "$app/bloody-code" | grep -q 'libwgpu_native.so' || { echo 'The program was built without its window.' >&2; exit 1; }

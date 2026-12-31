@@ -1,0 +1,71 @@
+# User guide
+
+## From the terminal
+
+```
+bloody-code [options] [folder] [file...]
+```
+
+| Option | |
+|---|---|
+| `-g`, `--goto FILE:LINE[:COLUMN]` | Opens a file at a line, and at a column |
+| `-w`, `--wait` | Comes back only when the window is closed, for `git commit` and the like |
+| `-n`, `--new-window` | Accepted as in VS Code. Every start opens a new window |
+| `-v`, `--version` and `-h`, `--help` | Print the version, or this list |
+
+Without a folder or file it opens the folder you had last. Files have to exist; to make a new one, use `Ctrl+N` in the app. The exit status is 0 when the window opened, 1 when it did not, and 2 for an option it does not know.
+
+To write Git's commit messages with it:
+
+```sh
+git config --global core.editor "bloody-code --wait"
+```
+
+## Shortcuts
+
+Help > Keyboard Shortcuts shows them in the app. They cannot be changed yet.
+
+| | |
+|---|---|
+| `Ctrl+P` | Open a file by a part of its name |
+| `Ctrl+Shift+P`, `F1` | All commands |
+| `Ctrl+G`, `Ctrl+Shift+O` | Go to a line, to a symbol |
+| `Ctrl+Tab` | The tab used before |
+| `Ctrl+B`, `Ctrl+J` | Show or hide the side bar, the panel |
+| `` Ctrl+` ``, `` Ctrl+Shift+` `` | Terminal, new terminal |
+| `Ctrl+Shift+E`, `F6` | File tree, next part of the window |
+| `Ctrl+N`, `Ctrl+O`, `Ctrl+K Ctrl+O` | New file, open a file, open a folder |
+| `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+W` | Save, save as, close |
+| `Ctrl+F`, `Ctrl+H`, `F3` | Find, replace, next match |
+| `Ctrl+/`, `Ctrl+Space` | Comment lines, offer words |
+| `Ctrl+Shift+[`, `Ctrl+Shift+]` | Fold, unfold |
+| `F12`, `Alt+Left`, `Alt+Right` | Go to definition, back, forward |
+| `F8`, `Ctrl+Shift+M` | Next problem, all problems |
+| `Ctrl+Shift+B`, `Ctrl+F5` | Check the Blood project, run the open file |
+| `Ctrl+,` | Settings |
+
+## Blood projects
+
+In a folder with `workspace.blood` or `package.blood` the app runs `blood lsp`, which it looks up in `PATH` or at `blood.lsp.path` in your settings. Errors and warnings are underlined and counted in the status bar, a few seconds after a change. Rest the mouse on a name for help. "Blood: Test" in the list of commands runs the tests.
+
+## Settings
+
+`Ctrl+,` opens a page with every setting, and "Open settings.json" there shows the file itself. The names are those of VS Code, such as `editor.fontSize`, `editor.tabSize`, `workbench.colorTheme` and `files.exclude`. `.vscode/settings.json` in the open folder goes over your own settings.
+
+| | Your settings |
+|---|---|
+| Windows | `%APPDATA%\Bloody Code\User\settings.json` |
+| Linux | `~/.config/bloody-code/User/settings.json` |
+| Portable version | `data/settings.json` beside the program |
+
+## Your text after a crash
+
+Unsaved text is copied about once a second. After a crash, the next start offers to bring it back.
+
+## Privacy
+
+Bloody Code sends nothing anywhere: it has no telemetry and no updates by itself. Its log stays on your computer and holds names of files, but never their text or what you type.
+
+## Every detail
+
+[apps/ide/README.md](../apps/ide/README.md) describes each part of the app and its limits.
