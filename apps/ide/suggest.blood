@@ -194,7 +194,7 @@ fn App.open_suggest(mut s: App, asked: bool) {
 fn App.want_suggest(mut s: App) -> bool {
     let .Some(since) = s.suggest.since else { return false }
     if now() - since < SUGGEST_AFTER_NS { return false }
-    if s.suggest_is_old() || s.focus != .Editor || s.question is .Some(_) || s.pick is .Some(_) { s.close_suggest(); return false }
+    if s.suggest_is_old() || s.focus != .Editor || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) { s.close_suggest(); return false }
     s.drop_help()
     s.open_suggest(false)
     s.suggest.open

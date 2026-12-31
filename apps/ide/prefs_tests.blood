@@ -1,0 +1,195 @@
+namespace ide
+
+test "changing one value leaves the rest of the settings file as it was" {
+    let key = "editor.tabSize"
+    for (text, want) in [
+        ("", "{\n    \"editor.tabSize\": 2\n}\n"),
+        ("// mine", "// mine\n{\n    \"editor.tabSize\": 2\n}\n"),
+        ("{}", "{\n    \"editor.tabSize\": 2\n}"),
+        ("{\n    // hello\n}\n", "{\n    \"editor.tabSize\": 2\n    // hello\n}\n"),
+        ("{\n    \"a\": 1 // one\n}", "{\n    \"a\": 1, // one\n    \"editor.tabSize\": 2\n}"),
+        ("{\r\n    \"a\": \"}\\\",\",\r\n}", "{\r\n    \"a\": \"}\\\",\",\r\n    \"editor.tabSize\": 2\r\n}"),
+        ("{\"a\": 1}", "{\"a\": 1,\n    \"editor.tabSize\": 2\n}"),
+        ("{\"a\": 1 /* x\n y */}", "{\"a\": 1,\n    \"editor.tabSize\": 2 /* x\n y */}"),
+        // Not the one inside another object, nor a comment or a text.
+        ("{\"x\": {\"editor.tabSize\": 9}, /* \"editor.tabSize\": 7 */ \"editor.tabSize\" : 8 , \"b\": \"editor.tabSize\"}", "{\"x\": {\"editor.tabSize\": 9}, /* \"editor.tabSize\": 7 */ \"editor.tabSize\" : 2 , \"b\": \"editor.tabSize\"}"),
+        // The last one counts.
+        ("{\"editor.tabSize\": 3, \"editor.tabSize\": [1, {\"q\": 2}]}", "{\"editor.tabSize\": 3, \"editor.tabSize\": 2}"),
+        ("${BOM}{ }", "${BOM}{\n    \"editor.tabSize\": 2\n}"),
+    ] {
+        let got = with_setting(text, key, "2") ?? "none"
+        assert got == want
+        assert read_all(got)?.0.tab_size == 2u64
+    }
+    for bad in ["[1]", "{\"a\": 1", "{", "{\"a\": [1]] }", "{\"a\": 1]}", "{]]", "{\"editor.tabSize\": 8 // x\n \"b\": 1}"] { assert with_setting(bad, key, "2") is .None }
+}
+
+test "every setting on the page can be written and read back" {
+    for p in all_prefs() {
+        let values: Vec<str> = []
+        match p.control {
+            .Switch => { values = ["true", "false"] }
+            .Choice { options } => { for o in options { values.push(o.1.clone()) } }
+            .Number { least, most } => { values = [plain_number(least), plain_number(most)] }
+            .InFile => { assert STARTER.contains(p.key) || p.key == shell_key() }
+        }
+        let text = STARTER.clone()
+        for x in values {
+            text = with_setting(text, p.key, x) ?? ""
+            let (got, wrong) = read_all(text)?
+            assert wrong == "" && got.value_of(p.key) == x
+        }
+    }
+}
+
+test "searching settings" {
+    assert prefs_for("").len() == all_prefs().len()
+    assert prefs_for("Tab size").len() == 1u64 && prefs_for("TABSIZE").len() == 1u64 && prefs_for("zebra").len() == 0u64
+}
+
+fn Bench.set(mut b: Bench, key: str, value: str) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut b.s, set_pref(key, value), mut cmds)
+    b.serve()
+}
+
+test "the settings page writes the user's file and shows what the project says" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("a"))?
+        let b = opened(["/a"])
+        b.s.yours.path = "/me/User/settings.json"
+        b.press(',')
+        assert b.s.prefs is .Some(_) && b.s.focus_id() == prefs_field_id() && b.s.docs.len() == 1u64
+        b.set("editor.tabSize", "2")
+        assert b.s.settings.tab_size == 2u64 && std.sys.Fs.read_text("/me/User/settings.json")?.contains("// \"editor.fontSize\": 14,")
+        b.set("workbench.colorTheme", "\"Blood Light\"")
+        assert b.s.settings.light && b.s.settings.tab_size == 2u64
+        // Escape closes the page only.
+        b.key(.Escape, ui.Mods {})
+        assert b.s.prefs is .None && b.text() == "a"
+        // An open file with changes is not written over.
+        b.s.open_settings(false)
+        b.serve()
+        b.s.type_text(" ")
+        b.press(',')
+        b.set("editor.tabSize", "3")
+        assert b.s.settings.tab_size == 2u64 && (b.s.prefs is .Some(p) && p.error.contains("open with changes"))
+        b.press('w')
+        assert b.s.prefs is .None && b.s.docs.len() == 2u64
+        // A file with a mistake stays as it is.
+        std.sys.Fs.write("/bad.json", std.bytes.of_str("{ \"a\": }"))?
+        b.s.yours.path = "/bad.json"
+        b.wait()
+        b.press(',')
+        b.set("editor.tabSize", "3")
+        assert std.sys.Fs.read_text("/bad.json")? == "{ \"a\": }" && (b.s.prefs is .Some(q) && q.error.contains("mistake"))
+        // The list of files takes its place.
+        b.press('p')
+        assert b.s.prefs is .None && b.s.pick is .Some(_)
+    }
+}
+
+fn Bench.file(b: Bench) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text(b.s.yours.path)? }
+
+test "a file with a mistake loses nothing" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        for text in ["{\n \"editor.tabSize\": 8 // eight\n // mine\n \"editor.fontSize\": 20,\n \"files.eol\": \"auto\"\n}", "{ \"files.exclude\": [\"a\"]] }", "/* open"] {
+            std.sys.Fs.write("/set.json", std.bytes.of_str(text))?
+            let b = opened([])
+            b.s.yours.path = "/set.json"
+            b.wait()
+            b.press(',')
+            b.set("editor.tabSize", "2")
+            b.set("editor.lineNumbers", "\"on\"")
+            assert b.file()? == text
+        }
+    }
+}
+
+test "the open settings file follows the page, and a deleted one keeps its text" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"editor.tabSize\": 8}"))?
+        let b = opened(["/set.json"])
+        b.s.yours.path = "/set.json"
+        b.wait()
+        b.press(',')
+        b.set("editor.tabSize", "2")
+        assert b.text() == "{\"editor.tabSize\": 2}" && !b.s.docs[0].buffer.is_modified()
+        b.key(.Escape, ui.Mods {})
+        b.s.type_text(" ")
+        b.wait()
+        assert b.s.docs[0].conflict is .None
+        b.key(.Char { ch: 'z' }, CTRL)
+        std.sys.Fs.remove("/set.json")?
+        b.wait()
+        b.press(',')
+        b.set("editor.tabSize", "3")
+        assert !std.sys.Fs.exists("/set.json")? && b.text().contains("2")
+        // One that went away just now is about to come back.
+        let g = opened([])
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"editor.fontSize\": 20}"))?
+        g.s.yours.path = "/set.json"
+        g.wait()
+        std.sys.Fs.remove("/set.json")?
+        g.press(',')
+        g.set("editor.tabSize", "3")
+        assert !std.sys.Fs.exists("/set.json")?
+        // One that is emptied right now is about to be written.
+        std.sys.Fs.write("/set.json", std.bytes.of_str(""))?
+        let c = opened([])
+        c.s.yours = SettingsFile { path: "/set.json", good: "{\"editor.fontSize\": 20}" }
+        c.press(',')
+        c.set("editor.tabSize", "3")
+        assert c.file()? == ""
+    }
+}
+
+test "the settings page works with the keyboard alone" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = opened([])
+        b.s.yours.path = "/set.json"
+        b.press(',')
+        // Two quick steps are two steps.
+        b.key(.Down, ui.Mods {})
+        b.key(.Enter, ui.Mods {})
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert b.s.settings.font_size == 16.0
+        b.key(.Enter, SHIFT)
+        b.serve()
+        assert b.s.settings.font_size == 15.0
+        for _ in 0u64..40u64 { b.key(.Down, ui.Mods {}) }
+        assert b.s.prefs is .Some(p) && p.at + 1u64 == all_prefs().len() && p.first > 0u64
+        let h = b.s.height
+        b.s.resize(b.s.width, 5000.0)
+        assert b.s.prefs is .Some(q) && q.first == 0u64
+        b.s.resize(b.s.width, h)
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert b.s.prefs is .None && b.s.docs[0].path == "/set.json"
+    }
+}
+
+test "values the page has no button for are shown and kept" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"workbench.colorTheme\": \"GitHub Light\"}"))?
+        let b = opened([])
+        b.s.yours.path = "/set.json"
+        b.wait()
+        b.press(',')
+        b.set("workbench.colorTheme", "\"Blood Light\"")
+        assert b.file()?.contains("GitHub Light")
+        let all = all_prefs()
+        assert b.s.prefs is .Some(p) && pref_note(b.s, p, all[0], "\"Blood Light\"") == "Your file says \"GitHub Light\"."
+    }
+}
+
+test "the wheel takes the chosen row along" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = opened([])
+        b.s.yours.path = "/set.json"
+        b.press(',')
+        for _ in 0u64..5u64 { b.s.prefs_act(.Wheel { dy: wheel_points() * 3.0, precise: false }) }
+        assert b.s.prefs is .Some(p) && p.first > 0u64 && p.at == p.first && b.s.refocus
+    }
+}

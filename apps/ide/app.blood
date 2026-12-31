@@ -185,6 +185,8 @@ fn serve_requests(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: 
     let any = serve_queue(mut r, mut s, mut term)
     for msg in move std.mem.take(mut s.deferred) {
         if s.behind_question(msg) { continue }
+        // Typed after what now covers the editor was asked for.
+        if (s.prefs is .Some(_) || s.pick is .Some(_)) && (msg is .EditorText { .. } || msg is .EditorKey { .. } || msg is .EditorComposing { .. }) { continue }
         editor_input(mut s, msg)
         // One of them can be another paste.
         let _ = serve_queue(mut r, mut s, mut term)
@@ -237,7 +239,7 @@ fn App.see_cursor(mut s: App, t: ide_terminal.Session) { if t.pane.snap.cursor i
 
 /// Where the caret is in the window, for the input method's own windows.
 fn ime_cursor(mut s: App, term: Terminals) -> ui.ImeCursor {
-    if s.pick is .Some(_) || s.focus == .Tree || s.focus == .Outline || s.focus == .Find || s.focus == .Problems || s.focus == .Output { return ui.ImeCursor.inactive() }
+    if s.pick is .Some(_) || s.prefs is .Some(_) || s.focus == .Tree || s.focus == .Outline || s.focus == .Find || s.focus == .Problems || s.focus == .Output { return ui.ImeCursor.inactive() }
     let left = s.sidebar_width()
     if s.focus == .Editor {
         let d = s.docs[s.active]
@@ -263,7 +265,7 @@ fn place_ime(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, term: Terminals
     let cancel = s.ime_cancel
     s.ime_cancel = false
     // Text fields tell the input method themselves.
-    let naming = s.pick is .Some(_) || s.focus == .Find || s.focus == .Outline || (s.focus == .Tree && s.tree.edit is .Some(_))
+    let naming = s.pick is .Some(_) || s.prefs is .Some(_) || s.focus == .Find || s.focus == .Outline || (s.focus == .Tree && s.tree.edit is .Some(_))
     let _ = r.with_window(ui.app.MAIN) { mut sh =>
         if cancel { let _ = sh.set_ime_cursor(ui.ImeCursor.inactive()) }
         if !naming { let _ = sh.set_ime_cursor(at) }

@@ -1,0 +1,526 @@
+namespace ide
+
+// The settings page: one control for each setting, over everything else. It changes the user's own
+// `settings.json` and leaves the rest of that file as it was written.
+
+const PREFS_KEY: str = "prefs"
+const PREFS_W: f32 = 760.0
+const PREFS_ROW_H: f32 = 66.0
+const PREFS_HEAD_H: f32 = 52.0
+const PREFS_ERROR_H: f32 = 30.0
+
+/// What changes a setting. Values are written as they stand in the file.
+enum Control {
+    Switch
+    /// Names, and the value of each.
+    Choice { options: Vec<(str, str)> }
+    /// A number that goes up and down by one.
+    Number { least: f64, most: f64 }
+    /// Something the page has no control for.
+    InFile
+}
+
+struct Pref {
+    key: str
+    group: str
+    name: str
+    about: str
+    control: Control
+}
+
+struct Prefs {
+    field: ui.TextField = ui.TextField {}
+    /// The user's own settings, without those of the project.
+    own: Settings = Settings {}
+    /// Why the last change was not made.
+    error: str = ""
+    /// The row that Enter changes, and the one at the top.
+    at: u64 = 0
+    first: u64 = 0
+}
+
+enum PrefAct {
+    Open
+    Close
+    Typed { change: ui.FieldChange }
+    Move { by: i64 }
+    Wheel { dy: f32, precise: bool }
+    /// Enter: changes the chosen row.
+    Enter { back: bool }
+    Change { key: str, to: PrefChange }
+}
+
+enum PrefChange {
+    To { value: str }
+    /// The next value, or the one before it. Which one that is depends on what the file says by then.
+    Next { back: bool }
+}
+
+fn all_prefs() -> Vec<Pref> {
+    let shells: Vec<(str, str)> = [("Automatic", "\"\"")]
+    let names = if std.os.target() is .Windows { ["PowerShell", "Windows PowerShell", "Command Prompt"] } else { ["bash", "zsh", "fish"] }
+    for n in names { shells.push((n.clone(), "\"${n}\"")) }
+    [
+        Pref { key: "workbench.colorTheme", group: "Appearance", name: "Color Theme", about: "The colors of the whole window.", control: .Choice { options: [("Dark", "\"Blood Dark\""), ("Light", "\"Blood Light\"")] } }
+        Pref { key: "editor.fontSize", group: "Editor", name: "Font Size", about: "In points, from 8 to 40.", control: .Number { least: 8.0, most: 40.0 } }
+        Pref { key: "editor.lineHeight", group: "Editor", name: "Line Height", about: "In points. Automatic follows the font size.", control: .Number { least: 8.0, most: 150.0 } }
+        Pref { key: "editor.tabSize", group: "Editor", name: "Tab Size", about: "How many spaces a tab is as wide as.", control: .Number { least: 1.0, most: 16.0 } }
+        Pref { key: "editor.insertSpaces", group: "Editor", name: "Insert Spaces", about: "Tab writes spaces in files that do not show their own indentation.", control: .Switch }
+        Pref { key: "editor.lineNumbers", group: "Editor", name: "Line Numbers", about: "Numbers beside the lines.", control: .Choice { options: [("On", "\"on\""), ("Off", "\"off\"")] } }
+        Pref { key: "files.eol", group: "Files", name: "Line Endings", about: "For new files. Automatic is what the system uses.", control: .Choice { options: [("Automatic", "\"auto\""), ("LF", "\"\\n\""), ("CRLF", "\"\\r\\n\"")] } }
+        Pref { key: "files.encoding", group: "Files", name: "Encoding", about: "For new files.", control: .Choice { options: [("UTF-8", "\"utf8\""), ("UTF-8 with BOM", "\"utf8bom\"")] } }
+        Pref { key: "files.trimTrailingWhitespace", group: "Files", name: "Trim Trailing Whitespace", about: "Removes spaces at the ends of lines when saving.", control: .Switch }
+        Pref { key: "files.insertFinalNewline", group: "Files", name: "Insert Final Newline", about: "Ends the last line when saving.", control: .Switch }
+        Pref { key: "files.exclude", group: "Files", name: "Exclude", about: "Files and folders the explorer leaves out.", control: .InFile }
+        Pref { key: "files.associations", group: "Files", name: "Associations", about: "Languages of files, by their names.", control: .InFile }
+        Pref { key: "search.exclude", group: "Search", name: "Exclude", about: "Files and folders that opening by name leaves out as well.", control: .InFile }
+        Pref { key: shell_key(), group: "Terminal", name: "Default Profile", about: "The shell of the next terminal.", control: .Choice { options: move shells } }
+        Pref { key: "blood.lsp.path", group: "Blood", name: "Language Server Path", about: "The program that checks Blood files.", control: .InFile }
+    ]
+}
+
+/// The value of a setting as it would stand in the file. Empty for those without a control.
+fn Settings.value_of(s: Settings, key: str) -> str {
+    match key {
+        "workbench.colorTheme" => if s.light { "\"Blood Light\"" } else { "\"Blood Dark\"" }
+        "editor.fontSize" => plain_number(s.font_size)
+        "editor.lineHeight" => plain_number(s.line_height)
+        "editor.tabSize" => "${s.tab_size}"
+        "editor.insertSpaces" => "${s.spaces}"
+        "editor.lineNumbers" => if s.numbers { "\"on\"" } else { "\"off\"" }
+        "files.eol" => match s.crlf { .None => "\"auto\"", .Some(crlf) => if crlf { "\"\\r\\n\"" } else { "\"\\n\"" } }
+        "files.encoding" => if s.bom { "\"utf8bom\"" } else { "\"utf8\"" }
+        "files.trimTrailingWhitespace" => "${s.trim}"
+        "files.insertFinalNewline" => "${s.final_newline}"
+        _ => if key == shell_key() { "\"${s.shell}\"" } else { "" }
+    }
+}
+
+/// The settings whose name, group or key has every word of `query`.
+fn prefs_for(query: str) -> Vec<Pref> {
+    let words = query.lower()
+    let out: Vec<Pref> = []
+    for p in move all_prefs() {
+        let text = "${p.group} ${p.name} ${p.key} ${p.about}".lower()
+        let fits = true
+        for w in words.split(" ") { if !text.contains(w) { fits = false } }
+        if fits { out.push(move p) }
+    }
+    out
+}
+
+fn wrapped(at: u64, n: u64, back: bool) -> u64 { if back { (at + n - 1u64) % n } else { (at + 1u64) % n } }
+
+/// The value after the one in use, or before it. Empty when there is none.
+fn Pref.next(p: Pref, own: Settings, back: bool) -> str {
+    let value = own.value_of(p.key)
+    match p.control {
+        .Switch => if value == "true" { "false" } else { "true" }
+        .Choice { options } => {
+            let at = options.len() - 1u64
+            for i in 0u64..options.len() { if options[i].1 == value { at = i } }
+            options[wrapped(at, options.len(), back)].1.clone()
+        }
+        .Number { least, most } => {
+            let now = p.number(own)
+            // A line holds its letters.
+            let low = if p.key == "editor.lineHeight" { std.f64.max(least, std.f64.ceil(own.font_size)) } else { least }
+            plain_number(std.f64.clamp(if back { std.f64.ceil(now) - 1.0 } else { std.f64.floor(now) + 1.0 }, low, most))
+        }
+        .InFile => ""
+    }
+}
+
+fn Pref.number(p: Pref, own: Settings) -> f64 {
+    match p.key { "editor.fontSize" => own.font_size, "editor.lineHeight" => own.line_points(), _ => own.tab_size.to_f64() }
+}
+
+/// Where the last value of `key` is in the outermost braces of `plain`, where the last member ends, and
+/// where the closing brace is. `.None` when there are no such braces.
+fn find_member(plain: Vec<u8>, key: str) -> Option<(Option<(u64, u64)>, u64, u64)> {
+    let n = plain.len()
+    let i = 0u64
+    while i < n && is_space(plain[i]) { i += 1u64 }
+    if i == n || plain[i] != '{' { return .None }
+    let depth = 1u64
+    let end = i + 1u64
+    let naming = true
+    let hit = false
+    let from: Option<u64> = .None
+    let found: Option<(u64, u64)> = .None
+    i += 1u64
+    while i < n {
+        let b = plain[i]
+        if is_space(b) { i += 1u64; continue }
+        if depth == 1u64 && (b == ',' || b == '}') {
+            if hit && from is .Some(f) { found = .Some((f, end)) }
+            if b == '}' { return .Some((found, end, i)) }
+            naming = true
+            hit = false
+            from = .None
+            i += 1u64
+            continue
+        }
+        // A comma is missing, or a bracket is one too many.
+        if depth == 1u64 && ((from is .Some(_) && end < i) || b == ']') { return .None }
+        if depth == 1u64 && naming && b == ':' { naming = false; i += 1u64; continue }
+        if depth == 1u64 && !naming && from is .None { from = .Some(i) }
+        if b == '"' {
+            let start = i + 1u64
+            i = start
+            while i < n && plain[i] != '"' && plain[i] != '\n' { i += if plain[i] == '\\' { 2u64 } else { 1u64 } }
+            if depth == 1u64 && naming { hit = i <= n && i - start == key.len() && same_bytes(plain, start, key) }
+        } else if b == '{' || b == '[' { depth += 1u64 } else if b == '}' || b == ']' { depth -= 1u64 }
+        i += 1u64
+        end = i
+    }
+    .None
+}
+
+/// Whether a file holds only white space and comments.
+fn is_nothing(plain: Vec<u8>) -> bool {
+    for b in plain { if !is_space(b) { return false } }
+    true
+}
+
+fn is_space(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' || b == '\n' }
+
+fn same_bytes(bytes: Vec<u8>, at: u64, text: str) -> bool {
+    for k in 0u64..text.len() { if bytes[at + k] != text.byte(k) { return false } }
+    true
+}
+
+/// The text of a settings file with one value changed, and everything else as it was. `.None` when the
+/// file has a mistake.
+fn with_setting(text: str, key: str, value: str) -> Option<str> {
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let plain = plain_json(text)
+    if is_nothing(plain) {
+        let gap = if text.len() == 0u64 || text.ends_with("\n") || text == BOM { "" } else { nl }
+        return .Some("${text}${gap}{${nl}    \"${key}\": ${value}${nl}}${nl}")
+    }
+    let (found, end, close) = find_member(plain, key)?
+    if found is .Some((from, to)) { return .Some("${text[..from]}${value}${text[to..]}") }
+    // An empty pair of braces needs no comma, and neither does a member that has one after it already.
+    let first = plain[end - 1u64] == '{' && brace_opens(plain, end)
+    let at = end
+    let comma = if first { "" } else { "," }
+    if !first {
+        let c = after_comments(text, end)
+        if c < close && text.byte(c) == ',' { at = c + 1u64; comma = "" }
+    }
+    // A comment on the same line stays with what it is about.
+    let line = at
+    while line < close && text.byte(line) != '\n' && text.byte(line) != '\r' { line += 1u64 }
+    if text[at..line].contains("/*") { line = at }
+    let kept = if line == close { text[at..line].trim_end().clone() } else { text[at..line].clone() }
+    let rest = if line == close { nl } else { "" }
+    .Some("${text[..at]}${comma}${kept}${nl}    \"${key}\": ${value}${rest}${text[line..]}")
+}
+
+/// Whether only white space is in front of the brace that ends at `end`.
+fn brace_opens(plain: Vec<u8>, end: u64) -> bool {
+    for i in 0u64..end - 1u64 { if !is_space(plain[i]) { return false } }
+    true
+}
+
+/// The next place from `at` on that is not white space or a comment.
+fn after_comments(text: str, at: u64) -> u64 {
+    let n = text.len()
+    let i = at
+    while i < n {
+        if is_space(text.byte(i)) { i += 1u64; continue }
+        if text.byte(i) != '/' || i + 1u64 >= n { return i }
+        if text.byte(i + 1u64) == '/' { while i < n && text.byte(i) != '\n' { i += 1u64 } } else if text.byte(i + 1u64) == '*' {
+            i += 2u64
+            while i + 1u64 < n && !(text.byte(i) == '*' && text.byte(i + 1u64) == '/') { i += 1u64 }
+            i += 2u64
+        } else { return i }
+    }
+    n
+}
+
+fn prefs_field_id() -> ui.Id { ui.key("window").child(PREFS_KEY).child("panel").child("head").child("field") }
+
+/// Whether a message shows something the page would be in front of.
+fn leaves_prefs(msg: Msg) -> bool {
+    if msg is .Prefs { .. } || msg is .EditorUp || msg is .EditorBlur || msg is .Save { .. } { return false }
+    waits_for_paste(msg) || msg is .ToggleTerminal || msg is .ToggleSidebar || msg is .ToggleProblems || msg is .ToggleOutput || msg is .ShowTree
+}
+
+fn App.prefs_act(mut s: App, act: PrefAct) {
+    match act {
+        .Open => {
+            s.finish_composing()
+            s.end_edit(false)
+            s.pick = .None
+            s.tree.menu = .None
+            if s.prefs is .None { s.prefs = .Some(Prefs { own: s.own_settings() }) }
+            s.refocus = true
+        }
+        .Close => { s.prefs = .None; s.refocus = true }
+        .Typed { change } => {
+            let .Some(p) = std.mem.take(mut s.prefs) else { return }
+            let before = p.field.value.clone()
+            let _ = p.field.apply_change(change)
+            if p.field.value != before { p.at = 0u64; p.first = 0u64 }
+            s.prefs = .Some(move p)
+        }
+        .Move { by } => {
+            let rows = s.prefs_rows()
+            let .Some(p) = std.mem.take(mut s.prefs) else { return }
+            p.move_to(p.at.to_i64() + by, prefs_for(p.field.value).len(), rows)
+            s.prefs = .Some(move p)
+        }
+        .Wheel { dy, precise } => {
+            let rows = s.prefs_rows()
+            let by = s.wheel_lines(dy, precise, PREFS_ROW_H, rows)
+            let .Some(p) = std.mem.take(mut s.prefs) else { return }
+            let n = prefs_for(p.field.value).len()
+            // A notch is three lines of text, and a row is about as high.
+            let want = p.first.to_i64() + if precise { by } else { std.num.max<i64>(-1i64, std.num.min<i64>(by, 1i64)) }
+            p.first = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), if n > rows { n - rows } else { 0u64 }) }
+            // Enter changes a row that is on screen, and the button with the keyboard may be gone.
+            if n > 0u64 { p.at = std.num.min<u64>(std.num.max<u64>(p.at, p.first), std.num.min<u64>(p.first + rows, n) - 1u64) }
+            s.prefs = .Some(move p)
+            s.refocus = true
+        }
+        .Enter { back } => {
+            let .Some(p) = s.prefs else { return }
+            let shown = prefs_for(p.field.value)
+            if p.at >= shown.len() { return }
+            if shown[p.at].control is .InFile { s.requests.push(.OpenSettings { project: false }); s.prefs = .None } else { s.requests.push(.WriteSetting { key: shown[p.at].key.clone(), to: .Next { back } }) }
+        }
+        .Change { key, to } => {
+            let .Some(p) = std.mem.take(mut s.prefs) else { return }
+            let shown = prefs_for(p.field.value)
+            for i in 0u64..shown.len() { if shown[i].key == key { p.at = i } }
+            s.prefs = .Some(move p)
+            s.requests.push(.WriteSetting { key: key.clone(), to: to.clone() })
+        }
+    }
+}
+
+fn Prefs.move_to(mut p: Prefs, to: i64, n: u64, rows: u64) {
+    if n == 0u64 { return }
+    p.at = if to < 0i64 { 0u64 } else { std.num.min<u64>(to.to_u64(), n - 1u64) }
+    if p.at < p.first { p.first = p.at }
+    if p.at >= p.first + rows { p.first = p.at + 1u64 - rows }
+    p.first = std.num.min<u64>(p.first, if n > rows { n - rows } else { 0u64 })
+}
+
+fn App.prefs_height(s: App) -> f32 { std.f32.max(s.height - 64.0, 0.0) }
+
+/// Whole rows that fit.
+fn App.prefs_rows(s: App) -> u64 { std.num.max<u64>((std.f32.max(s.prefs_height() - PREFS_HEAD_H - PREFS_ERROR_H - 10.0, 0.0) / PREFS_ROW_H).to_u64(), 1u64) }
+
+/// The user's settings alone, from the last version of the file without a mistake.
+fn App.own_settings(s: App) -> Settings {
+    let own = Settings {}
+    let _ = own.read(s.yours.good) ?? ""
+    own
+}
+
+/// Writes one value into the user's settings file, and uses it.
+fn App.write_setting(mut s: App, key: str, to: PrefChange) needs { std.sys.Fs } {
+    let before = s.own_settings()
+    let value = ""
+    match to {
+        .To { value: v } => { value = v.clone() }
+        .Next { back } => { for p in all_prefs() { if p.key == key { value = p.next(before, back) } } }
+    }
+    // A button that is on already keeps what the file says in other words.
+    let why = if value == before.value_of(key) { "" } else { s.try_setting(key, value) }
+    let own = s.own_settings()
+    let .Some(p) = std.mem.take(mut s.prefs) else { if why.len() > 0u64 { s.status = why }; return }
+    p.error = why
+    p.own = move own
+    s.prefs = .Some(move p)
+}
+
+/// Returns what went wrong, or an empty string.
+fn App.try_setting(mut s: App, key: str, value: str) -> str needs { std.sys.Fs } {
+    let path = s.yours.path.clone()
+    if path.len() == 0u64 { return "The system does not say where settings go." }
+    if s.tab_of(path) is .Some(i) { if s.docs[i].holds_unsaved() { return "${SETTINGS_NAME} is open with changes, or its file is gone. Save that tab first." } }
+    try {
+        let (real, now) = look_up(path)?
+        // Some programs delete a file before they write it.
+        if now is .None && s.yours.stamp is .Some(_) { return "${SETTINGS_NAME} is just being written. Try again." }
+        let old = if now is .Some(_) { read_file(real)? } else { STARTER.clone() }
+        // Emptied by a program that is about to write it.
+        if is_nothing(plain_json(old)) && !is_nothing(plain_json(s.yours.good)) { return "${SETTINGS_NAME} is just being written. Try again." }
+        let new = with_setting(old, key, value) ?? ""
+        // Nothing is written that cannot be read back.
+        if !only_changes(old, new, (key.clone(), value.clone())) { return "${SETTINGS_NAME} has a mistake. Open it to repair it." }
+        if new != old || now is .None {
+            if now is .None { std.sys.Fs.make_dir_all(folder_of(path))? }
+            if look_up(path)?.1 != now { return "${SETTINGS_NAME} is just being written. Try again." }
+            let stamp = write_file(real, now is .Some(_), new)?
+            // The tab with the file shows it at once, or it would seem that another program wrote it.
+            if s.tab_of(path) is .Some(i) && stamp is .Some(st) {
+                s.docs[i].take(new, Version { stamp: st, digest: Digest.of(new) })
+                s.docs[i].seen = stamp
+                s.docs[i].colored = false
+            }
+        }
+        let _ = s.check_settings(path)
+        ""
+    } catch {
+        std.sys.IoError { kind, .. } => "Could not write ${SETTINGS_NAME}: ${kind.message()}"
+        std.Malformed { .. } => "${SETTINGS_NAME} is not a text file."
+    }
+}
+
+/// Reads a file, and says whether it has no mistake.
+fn Settings.takes(mut s: Settings, text: str) -> bool { try { let _ = s.read(text)?; true } catch { std.json.Bad { .. } => false } }
+
+/// Whether both files are right, and all they differ in is `key`, which is `value` in the new one.
+fn only_changes(old: str, new: str, member: (str, str)) -> bool {
+    let (key, value) = member
+    let a = Settings {}
+    let b = Settings {}
+    if !a.takes(old) || !b.takes(new) { return false }
+    // It could have landed in a comment that is never closed.
+    let found = if find_member(plain_json(new), key) is .Some((at, _, _)) { at is .Some(_) } else { false }
+    if !found || b.value_of(key) != value { return false }
+    for p in all_prefs() { if p.key != key && a.value_of(p.key) != b.value_of(p.key) { return false } }
+    a.hidden == b.hidden && a.skipped == b.skipped && a.languages == b.languages && a.server == b.server
+}
+
+fn send_pref(move change: ui.FieldChange) -> Msg { .Prefs { act: .Typed { change: move change } } }
+
+fn small_text(ink: u32, size: f32) -> ui.Style { ui.Style { font: ui.Font.sized(size, 0u8), color: .Some(color(ink)), pad: ui.Insets.xy(0.0, 2.0) } }
+
+fn set_pref(key: str, value: str) -> Msg { .Prefs { act: .Change { key: key.clone(), to: .To { value: value.clone() } } } }
+
+fn step_pref(key: str, back: bool) -> Msg { .Prefs { act: .Change { key: key.clone(), to: .Next { back } } } }
+
+@derive(Copy)
+struct PrefLook { name: ui.StyleId, about: ui.StyleId, value: ui.StyleId }
+
+fn draw_prefs(s: App, p: Prefs, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let behind = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0u32, 0.35)) })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 8.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45 })
+    let bar = v.style(ui.Style { bg: .Some(color(t.surface)) })
+    let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
+    let field = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(if p.field.value.len() == 0u64 { t.text_muted } else { t.text_primary })), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 3.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let look = PrefLook {
+        name: v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
+        about: v.style(small_text(t.text_secondary, 11.5))
+        value: v.style(ui.Style { font: ui.Font.aligned(12.5, 0u8, .Center), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 5.0) })
+    }
+    let w = std.f32.min(PREFS_W, std.f32.max(s.width - 32.0, 0.0))
+    let h = s.prefs_height()
+    let rows = s.prefs_rows()
+    let page = rows.to_i64()
+    let shown = prefs_for(p.field.value)
+    v.col(PREFS_KEY, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: behind }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: panel }) { mut v =>
+            v.describe_dialog()
+            if s.question is .None && s.pick is .None {
+                // Nothing behind the page hears keys.
+                let ctrl = ui.Mods { cmd: true }
+                v.key(.Escape, ui.Mods {}, .Prefs { act: .Close })
+                v.key(.Char { ch: 'w' }, ctrl, .Prefs { act: .Close })
+                v.key(.Up, ui.Mods {}, .Prefs { act: .Move { by: -1i64 } })
+                v.key(.Down, ui.Mods {}, .Prefs { act: .Move { by: 1i64 } })
+                v.key(.PageUp, ui.Mods {}, .Prefs { act: .Move { by: -page } })
+                v.key(.PageDown, ui.Mods {}, .Prefs { act: .Move { by: page } })
+                v.key(.Char { ch: 'p' }, ctrl, .Pick { act: .Open { text: "" } })
+                v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .Pick { act: .Open { text: ">" } })
+                v.key(.F { n: 1u8 }, ui.Mods {}, .Pick { act: .Open { text: ">" } })
+            }
+            v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PREFS_HEAD_H }, align: .Center, gap: 10.0, pad: ui.Insets.xy(20.0, 0.0), style: bar }) { mut v =>
+                let wide = w >= 520.0
+                if wide { v.text("title", "Settings", title); v.describe_heading() }
+                v.text_field("field", "Search settings", p.field, ui.FieldSpec { h: .Fixed { pt: 30.0 }, style: field }, send_pref)
+                v.on_key(.Enter, ui.Mods {}, .Prefs { act: .Enter { back: false } })
+                v.on_key(.Enter, ui.Mods { shift: true }, .Prefs { act: .Enter { back: true } })
+                pref_button(mut v, t, "file", if wide { "Open ${SETTINGS_NAME}" } else { "File" }, false, .OpenSettings { project: false })
+                if s.project.stamp is .Some(_) { pref_button(mut v, t, "project", if wide { "Project's" } else { "P" }, false, .OpenSettings { project: true }); v.describe_label("Open the project's settings") }
+                pref_button(mut v, t, "close", if wide { "Close" } else { "×" }, false, .Prefs { act: .Close })
+                v.describe_label("Close")
+            }
+            if p.error.len() > 0u64 {
+                v.row("error", ui.Box { w: .Fill, h: .Fixed { pt: PREFS_ERROR_H }, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+                    v.text("text", p.error, v.style(small_text(t.error, 12.0)))
+                    v.describe_live_polite()
+                }
+            }
+            v.col("list", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                if shown.len() == 0u64 { v.text("none", "No settings found", v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), ..small_text(t.text_secondary, 12.5) })) }
+                // One more than fits, for the part of a row at the bottom.
+                for i in p.first..std.num.min<u64>(p.first + rows + 1u64, shown.len()) { draw_pref(s, p, shown[i], i == p.at, look, t, mut v) }
+            }
+        }
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+            match e.kind { .Wheel { dy, precise, .. } => .Send(.Prefs { act: .Wheel { dy, precise } }), .Down { .. } => .Take, .Up { .. } => .Send(.FocusPane { pane: s.focus }), _ => .Pass }
+        })
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { if e.kind is .Down { .. } { .Send(.Prefs { act: .Close }) } else { .Pass } })
+}
+
+/// A number without a needless fraction.
+fn plain_number(n: f64) -> str { if n == std.f64.round(n) { "${n.to_i64()}" } else { "${n}" } }
+
+/// A button that shows when it is on, and when the keyboard is on it.
+fn pref_button(mut v: ui.View<Msg>, t: ide_theme.Theme, key: str, label: str, on: bool, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let look = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(if on { t.text_on_accent } else { t.text_primary })), bg: .Some(color(if on { t.accent_bg } else { t.raised })), hover_bg: .Some(color(if on { t.accent_bg } else { t.active })), border_w: 1.0, border: .Some(color(if on { t.accent_bg } else { t.border_strong })), radius: 4.0, pad: ui.Insets.xy(10.0, 5.0), focus_for: id })
+    v.button_styled(key, label, look, move msg)
+}
+
+/// What the page says about a setting besides its name in the file.
+fn pref_note(s: App, p: Prefs, row: Pref, value: str) -> str {
+    let used = s.settings.value_of(row.key)
+    if value != used { return "This project uses ${used}." }
+    if !(row.control is .Choice { .. }) { return "" }
+    // Another word for the same, or one that is on no button.
+    let .Some((.Some((from, to)), _, _)) = find_member(plain_json(s.yours.good), row.key) else { return "" }
+    let raw = s.yours.good[from..to]
+    if raw == value && row.offers(value) { "" } else { "Your file says ${raw}." }
+}
+
+fn Pref.offers(p: Pref, value: str) -> bool {
+    if p.control is .Choice { options } { return options.any(|o| o.1 == value) }
+    true
+}
+
+fn draw_pref(s: App, p: Prefs, row: Pref, at: bool, look: PrefLook, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let value = p.own.value_of(row.key)
+    let note = pref_note(s, p, row, value)
+    let back = v.style(ui.Style { bg: .Some(if at { color(t.hover) } else { ui.Color.clear() }), radius: 6.0 })
+    v.row(row.key, ui.Box { w: .Fill, h: .Fixed { pt: PREFS_ROW_H }, align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0), style: back }) { mut v =>
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.text("name", "${row.group}: ${row.name}", look.name)
+            v.text("about", row.about, look.about)
+            v.text("key", if note.len() > 0u64 { "${row.key}   ${note}" } else { row.key }, v.style(small_text(if note.len() > 0u64 { t.warning } else { t.text_muted }, 11.0)))
+        }
+        match row.control {
+            .Switch => {
+                let on = value == "true"
+                pref_button(mut v, t, "switch", if on { "On" } else { "Off" }, on, step_pref(row.key, false))
+                v.describe_switch(on)
+                v.describe_label(row.name)
+            }
+            .Choice { options } => {
+                for o in options {
+                    let on = o.1 == value
+                    pref_button(mut v, t, o.0, o.0, on, set_pref(row.key, o.1))
+                    v.describe_radio(on)
+                    v.describe_label("${row.name}: ${o.0}")
+                }
+            }
+            .Number { .. } => {
+                if row.key == "editor.lineHeight" { pref_button(mut v, t, "auto", "Automatic", p.own.line_height == 0.0, set_pref(row.key, "0")); v.describe_label("${row.name}: Automatic") }
+                pref_button(mut v, t, "less", "−", false, step_pref(row.key, true))
+                v.describe_label("${row.name}: less")
+                v.text_box("value", plain_number(row.number(p.own)), .Fixed { pt: 36.0 }, .Hug, look.value)
+                pref_button(mut v, t, "more", "+", false, step_pref(row.key, false))
+                v.describe_label("${row.name}: more")
+            }
+            .InFile => pref_button(mut v, t, "edit", "Edit in ${SETTINGS_NAME}", false, .OpenSettings { project: false })
+        }
+    }
+}

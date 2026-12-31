@@ -45,7 +45,9 @@ commands, the last used first, and `Ctrl+G` goes to a line, or to a line and a c
 at the start gives the commands and `:` a line. On macOS `Cmd` takes the place of `Ctrl`. `Ctrl+P`, `Ctrl+Shift+P` and
 `F1` also work while the keyboard is in the terminal, so the shell does not get them.
 
-`Ctrl+,` opens your `settings.json`, with every setting in it to switch on, and saving it changes the app at once. It is
+`Ctrl+,` opens the settings page. It has a search box and a control for each setting, and every change counts at once: `Up` and `Down` choose a row, and `Enter` and `Shift+Enter` change it. The
+page writes your own `settings.json` and leaves comments and other settings in it alone; it says so when the open project
+uses another value. "Open settings.json" shows the file itself, which works as well: saving it changes the app at once. It is
 in `%APPDATA%\Bloody Code\User` on Windows, `~/Library/Application Support/Bloody Code/User` on macOS and
 `~/.config/bloody-code/User` on Linux. `.vscode/settings.json` in the open folder goes over it. The names are those of
 VS Code: `editor.fontSize` (also for the terminal), `editor.lineHeight`, `editor.tabSize`, `editor.insertSpaces`, `editor.lineNumbers`,

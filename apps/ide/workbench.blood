@@ -58,6 +58,8 @@ enum Msg {
     ToggleSidebar
     ShowTree
     OpenFolder
+    /// The page with the settings, and what is done there.
+    Prefs { act: PrefAct }
     OpenSettings { project: bool }
     /// The bar about a mistake in the settings was answered.
     SettingsProblem { open: bool }
@@ -102,6 +104,7 @@ enum Request {
     /// With `chars` the column counts characters, not bytes.
     GoToColumn { path: str, line: u64, column: u64, chars: bool }
     Travel { back: bool }
+    WriteSetting { key: str, to: PrefChange }
     OpenSettings { project: bool }
     SwitchFolder { path: str }
     /// `keep` opens it for good and moves the keyboard to it. Otherwise it is a preview.
@@ -164,6 +167,7 @@ struct App {
     find: Find = Find {}
     /// The box for files, commands and lines, while it is open.
     pick: Option<Pick> = .None
+    prefs: Option<Prefs> = .None
     index: Index = Index {}
     /// Files that were shown, the last one first, by their whole path.
     recent: Vec<str> = []
@@ -284,6 +288,7 @@ fn App.new(move docs: Vec<Document>) -> App {
 fn App.focus_id(s: App) -> ui.Id {
     if s.question is .Some(q) { return default_button_id(q) }
     if s.pick is .Some(_) { return pick_field_id() }
+    if s.prefs is .Some(_) { return prefs_field_id() }
     if s.tree.menu is .Some(_) { return ui.key("window").child(MENU_KEY).child("panel") }
     if s.focus == .Find && s.find.in_with { return find_field_id(true) }
     let id = pane_id(s.focus)
@@ -340,6 +345,7 @@ fn App.resize(mut s: App, width: f32, height: f32) -> bool {
         p.move_to(p.at.to_i64(), s.pick_height())
         s.pick = .Some(move p)
     }
+    if s.prefs is .Some(_) { s.prefs_act(.Move { by: 0i64 }) }
     true
 }
 
@@ -554,6 +560,10 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if !keeps_suggest(msg) { s.close_suggest(); if s.status == NO_WORDS && !is_blur(msg) { s.status = "" } }
     // Whatever else the user does settles on the tab that is shown.
     if s.cycle is .Some(_) && !(msg is .CycleTab { .. } || msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorBlur || is_blur(msg)) { s.cycle = .None }
+    if s.prefs is .Some(_) && s.question is .None && leaves_prefs(msg) {
+        s.prefs = .None
+        s.refocus = true
+    }
     if s.behind_question(msg) {
         // Sent before the question took the keyboard.
     } else if (s.deferred.len() > 0u64 || s.pasting()) && waits_for_paste(msg) {
@@ -601,7 +611,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .Snippet { .. } || msg is .EndSnippet || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .Prefs { .. } || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .Snippet { .. } || msg is .EndSnippet || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -659,6 +669,7 @@ fn editor_input(mut s: App, msg: Msg) {
         .Output { act } => s.log_act(act)
         .Tool { act } => { s.finish_composing(); s.end_edit(false); s.want_tool(act) }
         .OpenRecent { index } => { s.finish_composing(); if index < s.folders.len() { s.requests.push(.SwitchFolder { path: s.folders[index].clone() }) } }
+        .Prefs { act } => s.prefs_act(act)
         .OpenSettings { project } => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenSettings { project }) }
         // Also a second click, on the bar that took the place of another.
         .SettingsProblem { .. } if now() - s.bar_answered < DOUBLE_CLICK_NS => {}

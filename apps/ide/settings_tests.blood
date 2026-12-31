@@ -108,11 +108,12 @@ test "the project's settings go over the user's, and a mistake keeps the last go
     }
 }
 
-test "Ctrl+, makes the settings file, and saving it changes the editor at once" {
+test "opening the settings makes the file, and saving it changes the editor at once" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = opened([])
         b.s.yours.path = "/home/me/User/settings.json"
-        b.press(',')
+        b.s.open_settings(false)
+        b.serve()
         assert b.s.docs[0].path == "/home/me/User/settings.json" && b.text() == STARTER
         assert b.s.settings == Settings {}
         let gutter = b.s.gutter()
@@ -168,7 +169,7 @@ test "globs count from the root of a drive" {
     if std.os.target() is .Windows { assert path_within("C:\\", "C:\\a\\.git") == "a/.git" && path_within("C:\\p", "C:\\p\\a") == "a" }
 }
 
-test "saving another file does not take in settings that are still being written, and Ctrl+, keeps a deleted file's text" {
+test "saving another file does not take in settings that are still being written, and opening them keeps a deleted file's text" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.write("/set.json", std.bytes.of_str("{\"editor.tabSize\": 2}"))?
         std.sys.Fs.write("/a", std.bytes.of_str("a"))?
@@ -180,7 +181,8 @@ test "saving another file does not take in settings that are still being written
         b.press('s')
         assert b.s.settings.tab_size == 2u64
         std.sys.Fs.remove("/set.json")?
-        b.press(',')
+        b.s.open_settings(false)
+        b.serve()
         assert b.s.active == 1u64 && !std.sys.Fs.exists("/set.json")? && b.text().contains("tabSize")
     }
 }
