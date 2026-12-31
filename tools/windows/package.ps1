@@ -24,12 +24,12 @@ foreach ($old in $portable, "$portable.zip", "$portable.zip.sha256", $setup, "$s
 New-Item -ItemType Directory -Force -Path (Join-Path $portable 'bin'), (Join-Path $portable 'data'), $setup | Out-Null
 Push-Location -LiteralPath $root
 try {
-    foreach ($part in @('apps/ide', 'bloody-code.exe'), @('apps/cli', 'bin\bloody-code.exe')) {
+    foreach ($part in @('apps/ide', 'bloody-code.exe', 'Bloody Code'), @('apps/cli', 'bin\bloody-code.exe', 'Bloody Code command')) {
         $exe = Join-Path $portable $part[1]
         & blood build --release $part[0] -o $exe
         if ($LASTEXITCODE -ne 0) { throw "blood build $($part[0]) ended with $LASTEXITCODE." }
         if (-not (Test-Path -LiteralPath $exe)) { throw "blood build made no $exe." }
-        & (Join-Path $PSScriptRoot 'icon.ps1') -Program $exe -Icon (Join-Path $root 'assets\bloody-code.ico')
+        & (Join-Path $PSScriptRoot 'icon.ps1') -Program $exe -Icon (Join-Path $root 'assets\bloody-code.ico') -Version $version -Name $part[2]
     }
 } finally { Pop-Location }
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $portable 'LICENSE.txt')
