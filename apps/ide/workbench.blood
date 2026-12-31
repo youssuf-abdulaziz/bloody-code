@@ -121,6 +121,10 @@ struct App {
     for_files: bool = false
     remembered: Option<Space> = .None
     next_remember: u64 = 0
+    /// Files that could not be read when they should have been opened again. They stay on the list.
+    absent: Vec<OpenFile> = []
+    /// What was open in the folders this window left.
+    left: Vec<Space> = []
     /// The line that was last copied without a selection.
     line_copy: str = ""
     /// A command that was chosen and has to be carried out.
@@ -414,6 +418,7 @@ fn App.select_tab(mut s: App, index: u64) {
     if index < s.docs.len() { s.active = index }
     s.focus = .Editor
     s.relayout()
+    if std.mem.replace(mut s.docs[s.active].unseen, false) { s.reveal_caret() }
 }
 
 fn App.type_text(mut s: App, text: str) {

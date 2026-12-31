@@ -4,6 +4,12 @@ fn say(text: str) needs { std.sys.Stdio } {
     let _ = std.sys.Stdio.write_out("${text}\n") ?? ()
 }
 
+/// A path from the command line that does not depend on the folder the app was started in.
+fn whole_path(path: str) -> str needs { std.sys.Fs } {
+    let whole = path.starts_with("/") || path.starts_with("\\") || (path.len() > 1u64 && path.byte(1u64) == ':')
+    if whole { path.clone() } else { std.sys.Fs.resolve(path) ?? path.clone() }
+}
+
 fn is_folder(path: str) -> bool needs { std.sys.Fs } {
     let real = std.sys.Fs.resolve(path) ?? path.clone()
     try { std.sys.Fs.stat(real)?.kind == .Dir } catch { std.sys.IoError { .. } => false }
@@ -26,6 +32,7 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
     let term: Vec<ide_terminal.Session> = []
     let opened = open_window(mut r, mut s, mut term)
     if opened {
+        s.opened_well()
         let jobs: std.sync.Channel<Job> = std.sync.Channel.new(1u64)
         let failed: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
         let asks: std.sync.Channel<Look> = std.sync.Channel.new(0u64)
@@ -89,7 +96,7 @@ pub fn main() -> u8 {
         let i = 0u64
         loop {
             let arg = std.sys.Env.arg(i) ?? break
-            if arg == "--measure-typing" { measure = true } else { paths.push(arg) }
+            if arg == "--measure-typing" { measure = true } else { paths.push(whole_path(arg)) }
             i += 1u64
         }
         if measure { measure_typing(if paths.len() > 0u64 { paths[0] } else { "" }) } else {

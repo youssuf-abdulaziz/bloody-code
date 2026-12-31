@@ -20,7 +20,7 @@ fn editor_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
 
 fn terminal_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
     if e.kind is .Key { key, .. } {
-        if is_toggle(key, e.mods) || is_pick(key, e.mods) { return .Pass }
+        if is_toggle(key, e.mods) || is_pick(key, e.mods) || is_cycle(key, e.mods) { return .Pass }
     }
     if terminal_takes(e.kind) { .Send(.TerminalEvent { event: move e }) } else { .Pass }
 }
@@ -351,6 +351,8 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
                         if s.welcome() { draw_welcome(s, t, mut v) } else { ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, d.caret, d.decorations, look) }
                     }
                     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+                        // The keyboard is always here while tabs are chosen, and only its owner hears this.
+                        if s.cycle is .Some(_) && e.kind is .Mods && !(e.mods.cmd || e.mods.ctrl) { return .Send(.EndCycle) }
                         // A captured pointer moving is a drag; an uncaptured one is only passing over.
                         if e.kind is .Move && s.dragging { .Send(.EditorDrag { x: e.x, y: e.y }) } else { editor_reply(move e) }
                     })
@@ -382,7 +384,4 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
         if s.pick is .Some(p) { draw_pick(s, p, t, mut v) }
         if s.question is .Some(q) { draw_question(s, q, t, mut v) }
     }
-    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
-        if s.cycle is .Some(_) && e.kind is .Mods && !(e.mods.cmd || e.mods.ctrl) { .Send(.EndCycle) } else { .Pass }
-    })
 }

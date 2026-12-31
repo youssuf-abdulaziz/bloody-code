@@ -50,6 +50,9 @@ fn is_pick(key: ui.KeyIn, mods: ui.Mods) -> bool {
     (mods.cmd && is_letter(key, 'p')) || (key == .F { n: 1u8 } && !mods.cmd && !mods.shift)
 }
 
+/// `Ctrl+Tab` changes the tab, also from the terminal.
+fn is_cycle(key: ui.KeyIn, mods: ui.Mods) -> bool { key is .Tab && !mods.opt && (if std.os.target() is .MacOs { mods.ctrl } else { mods.cmd }) }
+
 fn terminal_takes(kind: ui.InputKind) -> bool {
     match kind {
         .Key { key, .. } => !(key is .Hotkey { .. })
