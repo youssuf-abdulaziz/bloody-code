@@ -1,0 +1,83 @@
+ 1 |
+ 1 | File  Edit  Selection View  Go  Run  Terminal  Help
+ 1 |
+ 1 |  **           **
+ 1 |  **
+ 1 |  **      Settings  Search settings                                         Open settings.json Close
+ 1 |
+ 1 |  *
+ 1 |   *
+ 1 |  *       Appearance: Color Theme
+ 1 |
+ 1 |          The colors of the whole window. Automatic follows the system.       Automatic Dark   Light
+ 1 |
+ 1 |          workbench.colorTheme
+ 1 |
+ 1 |          Editor: Font Size
+ 1 |
+ 1 |          In points, from 8 to 40.                                                       − 14     +
+ 1 |
+ 1 |          editor.fontSize
+ 2 |
+ 1 |          Editor: Font Family
+ 1 |                                                                                  Edit in settings.jso
+ 1 |          Names of installed fonts, the best one first. All letters must be as w
+ 1 |
+ 1 |          editor.fontFamily
+ 1 |
+ 1 |          Editor: Line Height
+ 1 |
+ 1 |          In points. Automatic follows the font size.                         Automatic  − 21     +
+ 1 |
+ 1 |          editor.lineHeight
+ 1 |
+ 1 |          Editor: Tab Size
+ 1 |
+ 1 |          How many spaces a tab is as wide as.                                           − 4      +
+ 1 |
+ 1 |          editor.tabSize
+ 1 |
+ 1 |          Editor: Insert Spaces
+ 1 |
+ 1 |          Tab writes spaces in files that do not show their own indentation.                     On
+ 1 |
+ 1 |          editor.insertSpaces
+ 2 |
+ 1 |          Editor: Line Numbers
+ 1 |
+ 1 |          Numbers beside the lines.                                                        On   Off
+ 1 |
+ 1 |          editor.lineNumbers
+ 2 |  **
+ 1 |
+ 1 | Ln 1, Col 1Spaces: 4UTF-8  LF  Plain TextFiles   Terminal
+ 1 |
+
+ 3 |dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+ 1 |dddddddabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdddddddd
+ 3 |dddddddabbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabeeeeeeeeeeeeeeeeebeeeeeeebbdddddddd
+ 1 |dddddddabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdddddddd
+ 2 |dddddddafffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffadddddddd
+ 3 |dddddddaffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffccccccccccfeeeeeeeeeeeeefadddddddd
+ 2 |dddddddafffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffadddddddd
+ 2 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaadddddddd
+ 2 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeaaaaaaeeeaadddddddd
+ 4 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaadddddddd
+ 2 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeeeeaadddddddd
+ 4 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaadddddddd
+ 3 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccceeeeaaaaaaeeeaadddddddd
+ 4 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaadddddddd
+ 2 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeaaaaaaeeeaadddddddd
+ 4 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaadddddddd
+ 2 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccaadddddddd
+ 4 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaadddddddd
+ 3 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccaeeeeeaadddddddd
+ 3 |dddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaadddddddd
+ 3 |dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+
+a #141215
+b #1b181d
+c #c93145
+d #000000 at 35%
+e #242027
+f #2b2630

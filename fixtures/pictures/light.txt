@@ -1,0 +1,42 @@
+ 1 |
+ 1 | File  Edit  Selection View  Go  Run  Terminal  Help
+ 1 |
+ 1 |  **                         ** **  ****          **
+ 1 |  **   w                     ** ** * ***   Welcome
+ 1 |  **
+ 1 |       * src                             1       namespace app
+ 1 |  *
+ 1 |   *     README.md                       2
+ 1 |  *
+ 1 |                                         3       /// Greets.
+ 1 |
+ 1 |                                         4    ▾  fn greet(name: str) -> str {
+ 1 |
+ 1 |                                         5           let words = "Hello"
+ 1 |
+ 1 |                                         6           words
+ 1 |
+ 1 |                                         7       }
+ 1 |
+ 1 |                                         8
+ 1 |
+ 1 |                                         9       fn main() { greet("you") }
+ 1 |
+ 1 |                                         10
+27 |
+ 1 |  **
+ 1 |  **   * OUTLINE
+ 1 |
+ 1 | Ln 4, Col 9Spaces: 4UTF-8  LF  Blood  Files  Terminal  Errors: 1   Warnings: 0
+ 1 |
+
+ 6 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ 6 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ 2 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+41 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ 2 |dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+
+a #fbf9fb
+b #f3eff4
+c #f4eff6
+d #b02437
