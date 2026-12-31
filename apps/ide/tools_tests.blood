@@ -389,3 +389,22 @@ test "the shell of a reopened window waits for the size of the window" {
         assert !started && s.panel == .Terminal
     }
 }
+
+test "a line taller than the panel stays where it is clicked" {
+    provide { std.sys.MemFs } {
+        let b = bench("one")
+        b.s.show_log(.Server)
+        let k = Log.Server.index()
+        b.s.log(.Server, ["above", "x".repeat(20_000u64), "below"])
+        let rows = b.s.log_rows()
+        assert b.s.logs[k].rows.len() > 3u64 * rows
+        b.s.logs[k].first = rows + 3u64
+        b.s.log_act(.Click { y: LOG_ROW_H * 2.5 })
+        assert b.s.logs[k].at == .Some(1u64) && b.s.logs[k].first == rows + 3u64
+        b.s.log_act(.Up)
+        assert b.s.logs[k].first == 0u64
+        // The keys show its start.
+        b.s.log_act(.Down)
+        assert b.s.logs[k].at == .Some(1u64) && b.s.logs[k].first == 1u64
+    }
+}

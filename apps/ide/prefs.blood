@@ -77,6 +77,7 @@ fn all_prefs() -> Vec<Pref> {
         Pref { key: "search.exclude", group: "Search", name: "Exclude", about: "Files and folders that opening by name leaves out as well.", control: .InFile }
         Pref { key: shell_key(), group: "Terminal", name: "Default Profile", about: "The shell of the next terminal.", control: .Choice { options: move shells } }
         Pref { key: "blood.lsp.path", group: "Blood", name: "Language Server Path", about: "The program that checks Blood files.", control: .InFile }
+        Pref { key: "blood.trace.server", group: "Blood", name: "Language Server Log", about: "What Output lists of the talk with it. Verbose shows text of your files.", control: .Choice { options: [("Off", "\"off\""), ("Messages", "\"messages\""), ("Verbose", "\"verbose\"")] } }
     ]
 }
 
@@ -93,6 +94,7 @@ fn Settings.value_of(s: Settings, key: str) -> str {
         "files.encoding" => if s.bom { "\"utf8bom\"" } else { "\"utf8\"" }
         "files.trimTrailingWhitespace" => "${s.trim}"
         "files.insertFinalNewline" => "${s.final_newline}"
+        "blood.trace.server" => match s.trace { .Off => "\"off\"", .Messages => "\"messages\"", .Verbose => "\"verbose\"" }
         _ => if key == shell_key() { "\"${s.shell}\"" } else { "" }
     }
 }

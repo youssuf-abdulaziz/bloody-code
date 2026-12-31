@@ -200,7 +200,10 @@ fn App.choose_line(mut s: App, to: i64) {
     let end = s.logs[k].row_of(line + 1u64)
     let rows = s.log_rows()
     s.logs[k].follows = false
-    if row < s.logs[k].first { s.logs[k].first = row } else if end > s.logs[k].first + rows { s.logs[k].first = end - rows }
+    if end - row > rows {
+        // It does not fit. Its start shows, unless the user is further down in it.
+        if s.logs[k].first < row || s.logs[k].first >= end { s.logs[k].first = row }
+    } else if row < s.logs[k].first { s.logs[k].first = row } else if end > s.logs[k].first + rows { s.logs[k].first = end - rows }
 }
 
 fn App.log_act(mut s: App, act: LogAct) {
@@ -227,7 +230,13 @@ fn App.log_act(mut s: App, act: LogAct) {
         .Click { y } => {
             s.focus = .Output
             let row = s.logs[k].first + (std.f32.max(y, 0.0) / LOG_ROW_H).to_u64()
-            if row < s.logs[k].rows.len() { s.choose_line(s.logs[k].rows[row].line.to_i64()); s.visit_line() }
+            if row >= s.logs[k].rows.len() { return }
+            let line = s.logs[k].rows[row].line
+            let first = s.logs[k].first
+            s.choose_line(line.to_i64())
+            // What was clicked stays under the mouse.
+            if s.logs[k].row_of(line + 1u64) - s.logs[k].row_of(line) > rows { s.logs[k].first = first }
+            s.visit_line()
         }
         .Wheel { dy, precise } => {
             let want = s.logs[k].first.to_i64() + s.wheel_lines(dy, precise, LOG_ROW_H, rows)

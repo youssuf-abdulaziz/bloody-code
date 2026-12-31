@@ -120,3 +120,10 @@ test "a server runs beside us, and its end is told" {
         std.sync.Channel.release(move answers)
     }
 }
+
+test "a message is summed up without what is in it" {
+    assert summary(did_open("u", "blood", 1u64, "secret")) == "notification textDocument/didOpen"
+    assert summary(initialize("/a", 4u64)) == "request initialize (1)"
+    assert summary("{\"id\":3,\"error\":{\"message\":\"no\"}}") == "error (3)"
+    assert summary("{\"id\":3,\"result\":[]}") == "answer (3)" && summary("{") == "something that is not a message"
+}

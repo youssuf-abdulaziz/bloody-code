@@ -88,7 +88,9 @@ In a Blood project (a folder with `workspace.blood` or `package.blood`) the app 
 seconds after a change in a project of this size. `Ctrl+Shift+M` lists them, and `Enter` or a click goes to one. Rest the
 mouse on a name for help. `F12` or `Ctrl` and a click goes to where the name is defined, `Alt+Left` goes back and `Alt+Right`
 forward (`Ctrl+-` and `Ctrl+Shift+-` on macOS). When Blood cannot check the project at all,
-the status bar says "Not checked", and the list says why. It is tried again every ten seconds. `Ctrl+Shift+O` searches what the open file declares (functions, types, constants and tests) and goes to it; `@` at the start does
+the status bar says "Not checked", and the list says why. It is tried again every ten seconds. With `blood.trace.server` set to
+`messages`, "Language Server" in Output lists what goes to and from the server, and `verbose` adds the messages themselves, which
+hold text of your files. It is off at first. `Ctrl+Shift+O` searches what the open file declares (functions, types, constants and tests) and goes to it; `@` at the start does
 the same in the box of `Ctrl+P`. "Outline", below the file tree, lists it all the time: it follows the caret, a click goes to a line,
 and its field filters by name. "View: Show Outline" moves the keyboard there, and `Escape` back. Both are as new as the last check
 by the server. While something in the project has a mistake they come from the text itself, and show only what starts at the left edge.

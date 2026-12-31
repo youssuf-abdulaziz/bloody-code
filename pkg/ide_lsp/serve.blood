@@ -12,6 +12,8 @@ pub struct Answer {
     /// The number of the server that says it.
     pub run: u64
     pub event: Event
+    /// The message as it came. Empty when the server did not send one.
+    pub body: str = ""
 }
 
 /// How long to wait for the server's words before looking for something to tell it.
@@ -117,7 +119,8 @@ priv fn run_server(words: std.sync.Channel<str>, answers: std.sync.Channel<Answe
         try {
             while frames.next()? is .Some(body) {
                 // One message that cannot be read does not make the rest useless.
-                tell(answers, run, try { Event.read(body)? } catch { std.json.Bad { .. } => .Other })
+                let event: Event = try { Event.read(body)? } catch { std.json.Bad { .. } => .Other }
+                let _ = answers.send(Answer { run, event, body })
             }
         } catch { NotFramed { why } => { failed = "it answered with ${why}"; break } }
     }
