@@ -114,6 +114,27 @@ test "an edge that goes away lets go of the mouse" {
     assert b.s.pointer() == .Default
 }
 
+test "a drag ends when the window loses the mouse, and a maximized panel dragged shut opens with its old size" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one", "")
+        b.s.resize(1200.0, 800.0)
+        b.s.set_sidebar(true)
+        b.frame()
+        b.w.input_with(mut b.s, .Down { x: 280.0, y: 300.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Move { x: 330.0, y: 300.0 }, no_terminal, on)
+        b.frame()
+        b.w.input_with(mut b.s, .Cancel, no_terminal, on)
+        b.w.input_with(mut b.s, .Move { x: 600.0, y: 300.0 }, no_terminal, on)
+        assert b.s.sizes.held is .None && b.s.pointer() == .Default && b.s.sidebar_width() == 330.0
+        b.s.show_panel(.Problems)
+        b.s.enlarge_panel(true)
+        b.drag((700.0, panel_top(b.s)), [(700.0, 770.0)])
+        assert b.s.panel == .Closed
+        b.s.show_panel(.Problems)
+        assert b.s.panel_height() == PANEL_H
+    }
+}
+
 test "passing over an edge ends nothing, the wheel goes through it, and a click does not move it" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = typing(numbered(200), "")

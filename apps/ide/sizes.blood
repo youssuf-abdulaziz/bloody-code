@@ -29,6 +29,8 @@ enum EdgeAct {
     /// Where the mouse is in the window while it is held.
     Drag { x: f32, y: f32 }
     Up
+    /// The window lost the mouse, which may be anywhere now.
+    Lost
     /// Back to the size it had at first.
     Reset
 }
@@ -113,6 +115,7 @@ fn App.edge_act(mut s: App, edge: Edge, act: EdgeAct) {
             s.sizes.before = if edge == .Side { s.sizes.side } else { s.sizes.panel }
         }
         .Up => { s.sizes.held = .None; s.refocus = true }
+        .Lost => { s.sizes.held = .None; s.sizes.over = .None; s.refocus = true }
         .Reset => {
             let end = s.visible_end()
             s.sizes.held = .None
@@ -129,7 +132,7 @@ fn App.edge_act(mut s: App, edge: Edge, act: EdgeAct) {
             let least = if edge == .Side { s.side_range().0 } else { s.panel_range().0 }
             if want >= least / 2.0 { s.set_size(edge, want); return }
             // Dragged shut. It opens again with the size it had before the drag.
-            if edge == .Side { s.sizes.side = s.sizes.before; s.set_sidebar(false) } else { s.sizes.panel = s.sizes.before; s.show_panel(.Closed) }
+            if edge == .Side { s.sizes.side = s.sizes.before; s.set_sidebar(false) } else { s.sizes.panel = s.sizes.before; s.sizes.large = false; s.show_panel(.Closed) }
             s.refocus = true
         }
     }
@@ -164,7 +167,8 @@ fn edge_reply(s: App, edge: Edge, e: ui.InputEvent) -> ui.Reply<Msg> {
             .Send(.Edge { edge, act: .Down { off: (if edge == .Side { e.x } else { e.y }) - EDGE_W / 2.0 } })
         }
         .Move => if held { .Send(.Edge { edge, act: .Drag { x: e.rect.x + e.x, y: e.rect.y + e.y } }) } else if s.sizes.over != .Some(edge) { .Send(.Edge { edge, act: .Over { on: true } }) } else { .Pass }
-        .Up { .. } | .Cancel => .Send(.Edge { edge, act: .Up })
+        .Up { .. } => .Send(.Edge { edge, act: .Up })
+        .Cancel => .Send(.Edge { edge, act: .Lost })
         .Leave => if s.sizes.over == .Some(edge) { .Send(.Edge { edge, act: .Over { on: false } }) } else { .Pass }
         _ => .Pass
     }
