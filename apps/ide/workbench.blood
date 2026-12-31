@@ -72,6 +72,8 @@ enum Msg {
     TogglePanel
     /// The edge of the side bar or the panel.
     Edge { edge: Edge, act: EdgeAct }
+    /// The mouse came over an icon at the left, or left it.
+    Rail { over: Option<RailItem> }
     EnlargePanel
     Grow { larger: bool }
     NewTerminal
@@ -194,6 +196,9 @@ struct App {
     chord: bool = false
     chord_at: u64 = 0
     sizes: Sizes = Sizes {}
+    /// The icon under the mouse, and whether its name shows.
+    rail_over: Option<RailItem> = .None
+    rail_hint: bool = false
     /// The part of the panel that was open last.
     last_panel: Panel = .Terminal
     /// Asks for a new terminal in place of one that has ended, or to end the one there is.
@@ -350,7 +355,7 @@ fn App.editor_height(s: App) -> f32 {
 }
 
 /// Width of the tabs, the editor and the terminal.
-fn App.main_width(s: App) -> f32 { s.width - s.sidebar_width() }
+fn App.main_width(s: App) -> f32 { std.f32.max(s.width - s.main_left(), 0.0) }
 
 /// Rows of the tree that fit.
 fn App.tree_rows(s: App) -> u64 { (std.f32.max(s.height - TREE_TOP - STATUS_H - s.outline_height(), 0.0) / TREE_ROW_H).to_u64() }
@@ -370,8 +375,15 @@ fn App.text_width(s: App) -> f64 { std.f64.max(s.main_width().to_f64() - s.gutte
 fn App.resize(mut s: App, width: f32, height: f32) -> bool {
     if width == s.width && height == s.height { return false }
     let first = s.width == 0.0
+    let rail = s.rail_width()
     s.width = width
     s.height = height
+    if !first && s.rail_width() != rail {
+        // An icon may have had the keyboard.
+        s.refocus = true
+        s.rail_over = .None
+        if s.bar is .Some(b) { if b.side { s.bar = .None } }
+    }
     s.relayout()
     if first { s.reveal_caret() }
     s.tree.clamp(s.tree_rows())
@@ -595,6 +607,7 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
 fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // The mouse only passes over an edge, which ends nothing.
     if msg is .Edge { edge, act } { if act is .Over { .. } { s.edge_act(edge, act); return } }
+    if msg is .Rail { over } { s.rail_over = over; s.rail_hint = true; return }
     let first = msg is .Chord
     let waits = msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .EditorUp
     // Help goes away with anything but more of the same.
@@ -615,6 +628,8 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     // Only the very next key is the second one.
     if first { s.chord = true; s.chord_at = now(); s.status = FIRST_KEY } else if !waits { s.end_chord() }
+    // Read by now, and in the way of what was opened.
+    if !waits { s.rail_hint = false }
     s.ime_refresh = 2u8
     s.settle()
 }
@@ -838,6 +853,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleOutput => { s.end_edit(false); s.toggle_panel(.Output); cmds.focus(s.focus_id()) }
         .TogglePanel => { s.end_edit(false); s.flip_panel(); cmds.focus(s.focus_id()) }
         .Edge { edge, act } => s.edge_act(edge, act)
+        .Rail { .. } => {}
         .EnlargePanel => { if s.panel_open() { s.enlarge_panel(!s.sizes.large) } else { s.end_edit(false); s.flip_panel(); s.enlarge_panel(true) }; cmds.focus(s.focus_id()) }
         .Grow { larger } => s.grow(larger)
         .NewTerminal => { s.end_edit(false); s.new_terminal = true; s.show_panel(.Terminal); cmds.focus(s.focus_id()) }

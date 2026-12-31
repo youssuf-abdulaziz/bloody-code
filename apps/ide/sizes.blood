@@ -53,7 +53,7 @@ struct Sizes {
 /// The sizes the side bar can have in this window.
 fn App.side_range(s: App) -> (f32, f32) {
     let least = std.f32.min(SIDE_LEAST, s.width / 2.0)
-    let most = std.f32.min(SIDE_MOST, s.width - TEXT_LEAST)
+    let most = std.f32.min(SIDE_MOST, s.width - s.rail_width() - TEXT_LEAST)
     if s.width < 900.0 { most = std.f32.min(most, s.width * 0.4) }
     (least, std.f32.max(least, most))
 }
@@ -125,7 +125,7 @@ fn App.edge_act(mut s: App, edge: Edge, act: EdgeAct) {
         }
         .Drag { x, y } => {
             if s.sizes.held != .Some(edge) { return }
-            let want = if edge == .Side { x - s.sizes.off } else { s.height - STATUS_H - y + s.sizes.off }
+            let want = if edge == .Side { x - s.sizes.off - s.rail_width() } else { s.height - STATUS_H - y + s.sizes.off }
             let size = if edge == .Side { s.sidebar_width() } else { s.panel_height() }
             if !s.sizes.moved && std.f32.abs(want - size) < DRAG_FROM { return }
             s.sizes.moved = true
@@ -177,10 +177,10 @@ fn edge_reply(s: App, edge: Edge, e: ui.InputEvent) -> ui.Reply<Msg> {
 /// The two edges, in front of what they part. Each shows a line while the mouse is on it.
 fn draw_edges(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     if s.sidebar_open {
-        draw_edge(s, .Side, ui.Insets { left: s.sidebar_width() - EDGE_W / 2.0, top: MENU_BAR_H, right: 0.0, bottom: 0.0 }, t, mut v)
+        draw_edge(s, .Side, ui.Insets { left: s.main_left() - EDGE_W / 2.0, top: MENU_BAR_H, right: 0.0, bottom: 0.0 }, t, mut v)
     }
     if s.panel_open() {
-        draw_edge(s, .Panel, ui.Insets { left: s.sidebar_width() + EDGE_W, top: s.height - STATUS_H - s.panel_height() - EDGE_W / 2.0, right: 0.0, bottom: 0.0 }, t, mut v)
+        draw_edge(s, .Panel, ui.Insets { left: s.main_left() + EDGE_W, top: s.height - STATUS_H - s.panel_height() - EDGE_W / 2.0, right: 0.0, bottom: 0.0 }, t, mut v)
     }
 }
 

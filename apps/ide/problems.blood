@@ -247,7 +247,7 @@ fn draw_help(s: App, h: HelpBox, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let y = top + ide_editor.row_y(d.vp, d.row_of(h.at.line), s.metrics).to_f32()
     let w = std.f32.min(HELP_W, std.f32.max(s.main_width() - 24.0, 0.0))
     let cell = ide_editor.cell_at(d.buffer.line(h.at.line), h.at.col, d.tab_size)
-    let x = s.sidebar_width() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32(), 0.0)
+    let x = s.main_left() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32(), 0.0)
     x = std.f32.max(std.f32.min(x, s.width - w - 12.0), 0.0)
     let below = y < s.height / 2.0
     let place = v.style(ui.Style { overlay: true, blocks_input: false })

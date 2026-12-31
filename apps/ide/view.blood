@@ -381,6 +381,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
             draw_menu_bar(s, t, mut v)
             v.row("middle", ui.Box { w: .Fill, h: .Fixed { pt: std.f32.max(s.height - MENU_BAR_H - STATUS_H, 0.0) } }) { mut v =>
+                if s.rail_width() > 0.0 { draw_rail(s, t, mut v) }
                 if s.sidebar_open { draw_sidebar(s, t, mut v) }
                 v.col("main", ui.Box { w: .Fixed { pt: s.main_width() }, h: .Fill }) { mut v =>
                     draw_tabs(s, t, mut v)
@@ -424,6 +425,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
             draw_status(s, t, mut v)
         }
         draw_edges(s, t, mut v)
+        if s.rail_width() > 0.0 { draw_rail_hint(s, t, mut v) }
         if s.find.open { draw_find(s, t, mut v) }
         if s.help.shown is .Some(h) { draw_help(s, h, t, mut v) }
         if s.suggest.open { draw_suggest(s, t, mut v) }

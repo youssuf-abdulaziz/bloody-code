@@ -302,7 +302,7 @@ fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     for i in first..end { widest = std.num.max<u64>(widest, ide_editor.cell_at(s.suggest.list[i], s.suggest.list[i].len(), 4u64)) }
     let w = std.f32.min(std.f32.max(widest.to_f32() * 7.8 + 28.0, 180.0), std.f32.min(480.0, s.width))
     let cell = ide_editor.cell_at(d.buffer.line(s.suggest.start.line), s.suggest.start.col, d.tab_size)
-    let x = s.sidebar_width() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32() - 13.0, 0.0)
+    let x = s.main_left() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32() - 13.0, 0.0)
     x = std.f32.max(std.f32.min(x, s.width - w - 8.0), 0.0)
     let place = v.style(ui.Style { overlay: true, blocks_input: false })
     // Blocking would keep clicks from everything else in the window too.

@@ -31,11 +31,15 @@ const MENUS: Vec<Menu> = [
 struct Bar {
     menu: u64
     at: u64
+    /// It is beside the bar with icons, and not below its name.
+    side: bool = false
 }
 
 @derive(Copy)
 enum BarAct {
     Open { menu: u64 }
+    /// Opens it beside the bar with icons.
+    Side { menu: u64 }
     /// The mouse went to another name while a menu was open.
     Over { menu: u64 }
     Key { key: ui.KeyIn }
@@ -103,8 +107,9 @@ fn App.open_bar(mut s: App, menu: u64) {
 
 fn App.bar_act(mut s: App, act: BarAct) {
     match act {
-        .Open { menu } => { if s.bar is .Some(b) { if b.menu == menu { s.bar = .None; s.refocus = true; return } }; s.open_bar(menu) }
-        .Over { menu } => { if s.bar is .Some(b) { if b.menu != menu { s.open_bar(menu) } } }
+        .Open { menu } => { if s.bar is .Some(b) { if b.menu == menu && !b.side { s.bar = .None; s.refocus = true; return } }; s.open_bar(menu) }
+        .Over { menu } => { if s.bar is .Some(b) { if b.menu != menu && !b.side { s.open_bar(menu) } } }
+        .Side { menu } => { s.open_bar(menu); if s.bar is .Some(b) { s.bar = .Some(Bar { side: true, ..b }) } }
         .Close => { s.bar = .None; s.refocus = true }
         .Take { command } => s.run_from_bar(command)
         .Key { key } => {
@@ -112,10 +117,10 @@ fn App.bar_act(mut s: App, act: BarAct) {
             let n = MENUS.len()
             let rows = MENUS[b.menu].rows
             match key {
-                .Up | .Down => { s.bar = .Some(Bar { menu: b.menu, at: s.bar_row(b.menu, b.at, key is .Up) }) }
-                .Home => { s.bar = .Some(Bar { menu: b.menu, at: s.bar_row(b.menu, rows.len() - 1u64, false) }) }
-                .End => { s.bar = .Some(Bar { menu: b.menu, at: s.bar_row(b.menu, 0u64, true) }) }
-                .Left | .Right => s.open_bar(wrapped(b.menu, n, key is .Left))
+                .Up | .Down => { s.bar = .Some(Bar { at: s.bar_row(b.menu, b.at, key is .Up), ..b }) }
+                .Home => { s.bar = .Some(Bar { at: s.bar_row(b.menu, rows.len() - 1u64, false), ..b }) }
+                .End => { s.bar = .Some(Bar { at: s.bar_row(b.menu, 0u64, true), ..b }) }
+                .Left | .Right => if !b.side { s.open_bar(wrapped(b.menu, n, key is .Left)) }
                 .Enter | .Space => { if rows[b.at] is .Some(c) { s.run_from_bar(c) } }
                 _ => { s.bar = .None; s.refocus = true }
             }
@@ -134,7 +139,7 @@ fn draw_menu_bar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { bg: .Some(color(t.surface)) })
     v.row(BAR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: MENU_BAR_H }, align: .Center, pad: ui.Insets { left: BAR_LEFT, top: 0.0, right: 0.0, bottom: 0.0 }, style: bar }) { mut v =>
         for i in 0u64..MENUS.len() {
-            let open = if s.bar is .Some(b) { b.menu == i } else { false }
+            let open = if s.bar is .Some(b) { b.menu == i && !b.side } else { false }
             let look = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(if open { t.text_primary } else { t.text_secondary })), bg: .Some(if open { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(color(t.hover)), radius: 4.0, pad: ui.Insets.xy(0.0, 3.0) })
             v.button_box(MENUS[i].name, MENUS[i].name, .Fixed { pt: menu_width(MENUS[i].name) }, .Fixed { pt: 22.0 }, look, .Bar { act: .Open { menu: i } })
         }
@@ -142,13 +147,20 @@ fn draw_menu_bar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
 }
 
+fn menu_height(menu: u64) -> f32 {
+    let h = 2.0 * MENU_PAD
+    for r in MENUS[menu].rows { h += if r is .Some(_) { BAR_ROW_H } else { BAR_LINE_H } }
+    h
+}
+
 /// The open menu, in front of everything.
 fn draw_open_menu(s: App, b: Bar, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let behind = v.style(ui.Style { overlay: true, blocks_input: true })
     let panel = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.all(MENU_PAD), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
     let w = std.f32.min(BAR_MENU_W, s.width)
-    let left = std.f32.max(std.f32.min(menu_left(b.menu), s.width - w), 0.0)
-    v.col("menus", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top: MENU_BAR_H, right: 0.0, bottom: 0.0 }, style: behind }) { mut v =>
+    let left = std.f32.max(std.f32.min(if b.side { RAIL_W } else { menu_left(b.menu) }, s.width - w), 0.0)
+    let top = if b.side { std.f32.max(std.f32.min(s.rail_top(.Run), s.height - menu_height(b.menu)), 0.0) } else { MENU_BAR_H }
+    v.col("menus", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 }, style: behind }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: panel }) { mut v =>
             for i in 0u64..MENUS[b.menu].rows.len() { draw_bar_row(s, i, MENUS[b.menu].rows[i], i == b.at, t, mut v) }
         }
@@ -160,7 +172,7 @@ fn draw_open_menu(s: App, b: Bar, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         // The names are behind this, so it stands in for them.
         let over = menu_at(e.x, e.y)
         match e.kind {
-            .Move => if over is .Some(menu) { if menu != b.menu { .Send(.Bar { act: .Over { menu } }) } else { .Pass } } else { .Pass }
+            .Move => if over is .Some(menu) { if menu != b.menu && !b.side { .Send(.Bar { act: .Over { menu } }) } else { .Pass } } else { .Pass }
             .Down { .. } => if over is .Some(menu) { .Send(.Bar { act: .Open { menu } }) } else { .Send(.Bar { act: .Close }) }
             _ => .Pass
         }

@@ -21,7 +21,7 @@ test "dragging the edges changes the side bar and the panel" {
         b.s.set_sidebar(true)
         b.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
         // One point beside the edge, which stays that far from the mouse.
-        b.drag((281.0, 300.0), [(300.0, 310.0), (401.0, 320.0)])
+        b.drag((RAIL_W + 281.0, 300.0), [(RAIL_W + 300.0, 310.0), (RAIL_W + 401.0, 320.0)])
         assert b.s.sidebar_width() == 400.0 && b.s.sizes.held is .None && b.s.docs[0].selected_text() == ""
         let rows = b.s.problem_rows()
         let y = panel_top(b.s)
@@ -29,7 +29,7 @@ test "dragging the edges changes the side bar and the panel" {
         assert b.s.panel_height() == PANEL_H + 110.0 && b.s.problem_rows() > rows
         assert b.s.docs[0].vp.rows == (b.s.editor_height().to_f64() / b.s.metrics.line_height).to_u64()
         // Not past what leaves room for the text.
-        b.drag((400.0, 300.0), [(1150.0, 300.0)])
+        b.drag((RAIL_W + 400.0, 300.0), [(1150.0, 300.0)])
         assert b.s.sidebar_width() == 640.0
         b.drag((700.0, panel_top(b.s)), [(700.0, 60.0)])
         assert b.s.panel_height() == std.f32.round((800.0 - MAIN_TOP - STATUS_H) * PANEL_SHARE)
@@ -41,8 +41,8 @@ test "an edge that is dragged shut opens again with its size, and a double click
         let b = typing("one", "")
         b.s.resize(1200.0, 800.0)
         b.s.set_sidebar(true)
-        b.drag((280.0, 300.0), [(350.0, 300.0)])
-        b.drag((350.0, 300.0), [(200.0, 300.0), (60.0, 300.0), (20.0, 300.0)])
+        b.drag((RAIL_W + 280.0, 300.0), [(RAIL_W + 350.0, 300.0)])
+        b.drag((RAIL_W + 350.0, 300.0), [(RAIL_W + 200.0, 300.0), (RAIL_W + 60.0, 300.0), (RAIL_W + 20.0, 300.0)])
         assert !b.s.sidebar_open && b.s.sidebar_width() == 0.0
         b.s.set_sidebar(true)
         assert b.s.sidebar_width() == 350.0
@@ -86,7 +86,7 @@ test "sizes fit any window, and come back when it grows" {
     b.s.set_size(.Side, 600.0)
     b.s.show_panel(.Problems)
     b.s.set_size(.Panel, 600.0)
-    let small: Vec<(f32, f32)> = [(400.0, 300.0), (120.0, 90.0), (1.0, 1.0)]
+    let small: Vec<(f32, f32)> = [(RAIL_W + 400.0, 300.0), (120.0, 90.0), (1.0, 1.0)]
     for w in small {
         b.s.resize(w.0, w.1)
         b.frame()
@@ -120,8 +120,8 @@ test "a drag ends when the window loses the mouse, and a maximized panel dragged
         b.s.resize(1200.0, 800.0)
         b.s.set_sidebar(true)
         b.frame()
-        b.w.input_with(mut b.s, .Down { x: 280.0, y: 300.0 }, no_terminal, on)
-        b.w.input_with(mut b.s, .Move { x: 330.0, y: 300.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Down { x: RAIL_W + 280.0, y: 300.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Move { x: RAIL_W + 330.0, y: 300.0 }, no_terminal, on)
         b.frame()
         b.w.input_with(mut b.s, .Cancel, no_terminal, on)
         b.w.input_with(mut b.s, .Move { x: 600.0, y: 300.0 }, no_terminal, on)
@@ -142,12 +142,12 @@ test "passing over an edge ends nothing, the wheel goes through it, and a click 
         b.s.set_sidebar(true)
         b.frame()
         b.key(.Char { ch: 'k' }, CTRL)
-        b.w.input_with(mut b.s, .Move { x: 281.0, y: 300.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Move { x: RAIL_W + 281.0, y: 300.0 }, no_terminal, on)
         assert b.s.sizes.over == .Some(.Side) && b.s.chord
-        b.w.input_with(mut b.s, .Wheel { x: 281.0, y: 300.0, dy: wheel_points() * 3.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Wheel { x: RAIL_W + 281.0, y: 300.0, dy: wheel_points() * 3.0 }, no_terminal, on)
         assert b.s.docs[0].vp.first_line == 3u64
         b.s.set_size(.Side, 300.0)
-        b.drag((300.0, 300.0), [(301.0, 300.0), (299.0, 300.0)])
+        b.drag((RAIL_W + 300.0, 300.0), [(RAIL_W + 301.0, 300.0), (RAIL_W + 299.0, 300.0)])
         assert b.s.sidebar_width() == 300.0
     }
 }

@@ -1,0 +1,104 @@
+namespace ide
+
+/// The middle of an icon.
+fn icon_at(s: App, i: RailItem) -> (f32, f32) { (RAIL_W / 2.0, s.rail_top(i) + RAIL_ITEM_H / 2.0) }
+
+test "the icons at the left open the explorer, what Blood can run, and the settings" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.s.resize(1000.0, 700.0)
+        b.frame()
+        let (x, y) = icon_at(b.s, .Explorer)
+        b.point(x, y, true)
+        b.serve()
+        assert b.s.sidebar_open && b.s.focus == .Tree && b.s.main_left() == RAIL_W + SIDEBAR_W
+        b.point(x, y, true)
+        b.serve()
+        assert !b.s.sidebar_open && b.s.focus == .Editor && b.s.main_left() == RAIL_W
+        let (rx, ry) = icon_at(b.s, .Run)
+        b.point(rx, ry, true)
+        b.serve()
+        assert b.s.bar is .Some(o) && o.side && MENUS[o.menu].name == "Run"
+        // The keys work there, and it stays where it is.
+        b.key(.Down, ui.Mods {})
+        assert b.s.bar is .Some(o) && o.side && o.at == 1u64
+        // The name in the bar at the top opens it there.
+        b.point(menu_left(RUN_MENU) + 5.0, 10.0, true)
+        assert b.s.bar is .Some(o) && !o.side
+        b.key(.Escape, ui.Mods {})
+        b.serve()
+        let (sx, sy) = icon_at(b.s, .Settings)
+        b.point(sx, sy, true)
+        assert b.s.prefs is .Some(_) && b.text() == "one"
+    }
+}
+
+test "a very narrow window has no bar with icons" {
+    let b = typing("one|", "")
+    b.s.resize(390.0, 500.0)
+    b.s.set_sidebar(true)
+    b.frame()
+    assert b.s.rail_width() == 0.0 && b.s.main_left() == b.s.sidebar_width() && b.s.main_width() > 0.0
+}
+
+test "the name of an icon shows while the mouse is on it, until something is done" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.s.resize(1000.0, 700.0)
+        b.frame()
+        let (x, y) = icon_at(b.s, .Settings)
+        b.point(x, y, false)
+        assert b.s.rail_over == .Some(.Settings) && b.s.rail_hint
+        let (ex, ey) = icon_at(b.s, .Explorer)
+        b.point(ex, ey, true)
+        assert b.s.rail_over == .Some(.Explorer) && !b.s.rail_hint && b.s.sidebar_open
+        b.point(600.0, 300.0, false)
+        assert b.s.rail_over is .None
+    }
+}
+
+test "the menu beside the icons stays there, fits a low window, and goes when they do" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.s.resize(1000.0, 160.0)
+        b.s.bar_act(.Side { menu: RUN_MENU })
+        b.s.bar_act(.Key { key: .Right })
+        assert b.s.bar is .Some(o) && o.side && o.menu == RUN_MENU
+        b.frame()
+        b.s.refocus = false
+        b.s.resize(390.0, 160.0)
+        assert b.s.bar is .None && b.s.refocus
+    }
+}
+
+test "the menu of the tree opens at the mouse, beside the icons" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.s.resize(1000.0, 700.0)
+        // The tree tells places from its own left edge.
+        b.s.open_menu(100.0, 3.5 * TREE_ROW_H)
+        assert b.s.tree.menu is .Some(m) && m.x == RAIL_W + 100.0
+        b.s.close_menu()
+        b.s.menu_at_selection()
+        assert b.s.tree.menu is .Some(m) && m.x == RAIL_W + 40.0
+    }
+}
+
+test "all of an icon's part can be clicked, and only the mouse over it lights it" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.s.resize(1000.0, 700.0)
+        b.frame()
+        let spots: Vec<(f32, f32)> = [(0.5, 48.0), (47.0, 48.0), (24.0, MENU_BAR_H + 1.0), (24.0, MENU_BAR_H + RAIL_ITEM_H - 1.0)]
+        for at in spots {
+            let was = b.s.sidebar_open
+            b.point(at.0, at.1, true)
+            b.serve()
+            assert b.s.sidebar_open != was
+        }
+        // A press on the empty part, and a drag over the text.
+        b.w.input_with(mut b.s, .Down { x: 20.0, y: 300.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Move { x: 500.0, y: 88.0 }, no_terminal, on)
+        assert b.s.rail_over is .None
+    }
+}
