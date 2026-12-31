@@ -15,6 +15,9 @@
 
 #define FAILED_CODE (-2)
 #define NO_TRASH_CODE (-3)
+#define RULES_CODE (-4)
+/* Below it stands an error number as `errno` has them. */
+#define ERRNO_CODE (-100)
 /* Room for many long paths chosen at once. */
 #define FILE_CHARS 65536u
 
@@ -335,13 +338,26 @@ int64_t ide_dialog_own_rules(const uint8_t *path, uint64_t path_len) {
     return own;
 }
 
+/* The last error of Windows, as a code for dialogs.blood. */
+static int64_t last_error(void) {
+    switch (GetLastError()) {
+    case ERROR_ACCESS_DENIED: case ERROR_WRITE_PROTECT: case ERROR_NETWORK_ACCESS_DENIED: return ERRNO_CODE - 13; /* EACCES */
+    case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_BAD_NETPATH: return ERRNO_CODE - 2; /* ENOENT */
+    case ERROR_SHARING_VIOLATION: case ERROR_LOCK_VIOLATION: return ERRNO_CODE - 16; /* EBUSY */
+    case ERROR_DISK_FULL: case ERROR_HANDLE_DISK_FULL: case ERROR_DISK_QUOTA_EXCEEDED: return ERRNO_CODE - 28; /* ENOSPC */
+    default: return ERRNO_CODE - 5; /* EIO */
+    }
+}
+
 /* Makes the empty file `to`, which must not exist, with exactly the rules and the hidden bits of `from`.
- * Leaves nothing behind when that does not work. */
+ * Leaves nothing behind when that does not work. RULES_CODE means that it can't have these rules, or could
+ * not be put in the place of another file with them. */
 int64_t ide_dialog_make_alike(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len) {
     wchar_t *old = long_path(from, from_len);
     wchar_t *file = long_path(to, to_len);
-    int64_t result = FAILED_CODE;
+    int64_t result = ERRNO_CODE - 5;
     DWORD bits = old == NULL ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(old);
+    if (old != NULL && bits == INVALID_FILE_ATTRIBUTES) result = last_error();
     if (file != NULL && bits != INVALID_FILE_ATTRIBUTES) {
         BOOL ruled = disk_has_rules(old);
         PSECURITY_DESCRIPTOR held = ruled ? read_rules(old) : NULL;
@@ -350,8 +366,10 @@ int64_t ide_dialog_make_alike(const uint8_t *from, uint64_t from_len, const uint
         /* Nobody else can open it before its rules are right. DELETE, so that it can always be taken away. */
         HANDLE h = ruled && held == NULL ? INVALID_HANDLE_VALUE
                  : CreateFileW(file, GENERIC_WRITE | DELETE, 0, held == NULL ? NULL : &made, CREATE_NEW, hide, NULL);
-        if (h != INVALID_HANDLE_VALUE) {
+        if (h == INVALID_HANDLE_VALUE) result = ruled && held == NULL ? RULES_CODE : last_error();
+        else {
             BOOL ok = TRUE;
+            result = RULES_CODE;
             if (ruled) {
                 PACL rules;
                 SECURITY_DESCRIPTOR_CONTROL control = 0;
@@ -370,7 +388,13 @@ int64_t ide_dialog_make_alike(const uint8_t *from, uint64_t from_len, const uint
             CloseHandle(h);
             /* It must be possible to put it in the old one's place, or to take it away again. */
             if (ok) {
-                h = CreateFileW(file, GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+                /* A virus scanner may look at a new file for a moment. */
+                for (int i = 0; i < 5; i++) {
+                    h = CreateFileW(file, GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+                    if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+                    Sleep(8);
+                }
+                if (h == INVALID_HANDLE_VALUE && GetLastError() != ERROR_ACCESS_DENIED) result = last_error();
                 if (h != INVALID_HANDLE_VALUE) {
                     CloseHandle(h);
                     result = 0;

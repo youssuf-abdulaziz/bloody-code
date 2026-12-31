@@ -49,11 +49,11 @@ pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     fn put_window(to: Place) -> bool { place.with_mutex { mut p => p = .Some(to) }; true }
     fn guard(paths: Vec<str>, copies: bool) { guarded.with_mutex { mut g => g = paths.clone() }; copying.with_mutex { mut c => c = copies } }
     fn has_own_rules(path: str) -> bool { guarded.with_mutex { mut g => g.contains(path) } }
-    fn make_alike(_from: str, to: str) -> bool {
+    fn make_alike(_from: str, to: str) -> Alike {
         done.with_mutex { mut d => d.push(to.clone()) }
         let ok: bool = copying.with_mutex { mut c => c }
-        if ok { try { std.sys.Fs.write(to, [])? } catch { std.sys.IoError { .. } => return false } }
-        ok
+        if !ok { return .Rules }
+        try { std.sys.Fs.write(to, [])?; .Made } catch { std.sys.IoError { .. } => .Failed { errno: 5 } }
     }
     fn handled() -> Vec<str> { done.with_mutex { mut d => d.clone() } }
     fn trash(path: str) fails { DialogError } {

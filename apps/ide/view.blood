@@ -208,7 +208,10 @@ fn App.spoken_question(s: App, q: Question) -> str {
     match q {
         .Delete { folder } => "Delete the ${if folder { "folder" } else { "file" }} ${file_name(s.deleting)}? You can restore it from the ${trash_name()}."
         .Open { lossy } => if s.waiting.len() == 0u64 { "Open" } else if lossy { "Open ${file_name(s.waiting[0].path)} anyway? It is not UTF-8 text." } else { "Open ${file_name(s.waiting[0].path)}? It is large." }
-        .Replace { id } => "Replace the version of ${if s.index_of(id) is .Some(i) { s.docs[i].name() } else { "the file" }} on disk? Another program changed it."
+        .Replace { id, rules } => {
+            let name = if s.index_of(id) is .Some(i) { s.docs[i].name() } else { "the file" }
+            if rules { "Save ${name} without its own access rules? ${RULES_LOST}" } else { "Replace the version of ${name} on disk? Another program changed it." }
+        }
         .Unsaved => {
             let names: Vec<str> = []
             for id in s.unsaved() { if names.len() < 5u64 && s.index_of(id) is .Some(i) { names.push(s.docs[i].name()) } }
@@ -262,12 +265,16 @@ fn dialog_look(t: ide_theme.Theme, mut v: ui.View<Msg>) -> DialogLook {
     }
 }
 
+/// What saving without the rules of a file means.
+const RULES_LOST: str = "This file is hidden or has its own rules about who may use it, and they can't be kept. After saving, it gets the rules of its folder, so others may be able to read it."
+
 /// Asks a question in front of everything else.
 fn draw_question(s: App, q: Question, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let ids = s.unsaved()
-    if q is .Replace { id } { ids = [id] }
+    if q is .Replace { id, .. } { ids = [id] }
     let many = ids.len() > 1u64
     let replace = q is .Replace { .. }
+    let rules = q is .Replace { rules: true, .. }
     let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0u32, 0.5)) })
     let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 8.0, pad: ui.Insets.all(20.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45 })
     let title = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(color(t.text_primary)) })
@@ -279,7 +286,7 @@ fn draw_question(s: App, q: Question, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             v.key(.Escape, ui.Mods {}, .Answer { answer: .Cancel })
             if q is .Delete { folder } { draw_delete(s, folder, t, mut v); return }
             if q is .Open { lossy } { draw_open(s, lossy, t, mut v); return }
-            v.text("title", if replace { "Replace the version on disk?" } else if many { "Save changes to the following ${ids.len()} files?" } else { "Save changes to the following file?" }, title)
+            v.text("title", if rules { "Save without its own access rules?" } else if replace { "Replace the version on disk?" } else if many { "Save changes to the following ${ids.len()} files?" } else { "Save changes to the following file?" }, title)
             v.scroll("files", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min<u64>(ids.len(), DIALOG_ROWS).to_f32() * DIALOG_ROW_H } }) { mut v =>
                 v.describe_label("Files")
                 for i in 0u64..ids.len() {
@@ -293,11 +300,11 @@ fn draw_question(s: App, q: Question, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            v.text("warning", if replace { "Another program changed this file. Saving replaces those changes with yours." } else { "If you don't save, your changes will be lost." }, v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0) }))
+            v.text("warning", if rules { RULES_LOST } else if replace { "Another program changed this file. Saving replaces those changes with yours." } else { "If you don't save, your changes will be lost." }, v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0) }))
             v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
                 if replace {
                     // Cancel is where "Save" was, so a double click there does not replace anything.
-                    answer_button(mut v, "save", "Replace", t.error, t.active, t.border_strong, .Save)
+                    answer_button(mut v, "save", if rules { "Save Anyway" } else { "Replace" }, t.error, t.active, t.border_strong, .Save)
                     answer_button(mut v, "cancel", "Cancel", t.text_on_accent, t.accent_bg, t.accent_bg, .Cancel)
                 } else {
                     answer_button(mut v, "cancel", "Cancel", t.text_primary, t.active, t.border_strong, .Cancel)

@@ -274,10 +274,10 @@ test "Save All saves every changed file, asks new ones for a name, and says what
         update(mut b.s, .SaveAll, mut cmds)
         update(mut b.s, .CloseTab { id: .Some(b.s.docs[0].id) }, mut cmds)
         b.serve()
-        assert b.s.question == .Some(.Replace { id: b.s.docs[0].id })
+        assert b.s.question == .Some(.Replace { id: b.s.docs[0].id, rules: false })
         update(mut b.s, .Answer { answer: .Save }, mut cmds)
         b.serve()
-        assert b.s.question == .Some(.Replace { id: b.s.docs[1].id }) && on_disk("/a") == "12xold"
+        assert b.s.question == .Some(.Replace { id: b.s.docs[1].id, rules: false }) && on_disk("/a") == "12xold"
         update(mut b.s, .Answer { answer: .Cancel }, mut cmds)
         b.serve()
         assert on_disk("/b") == "again" && b.s.question is .None && b.s.saving_all is .None
@@ -431,14 +431,37 @@ test "saving keeps the rules of a file that has its own, or says that they are l
         // Only the first one was made beside the old file, and nothing is left there.
         let copies = ide_dialogs.DialogScript.handled()
         assert copies.len() == 1u64 && copies[0].starts_with("/~") && !std.sys.Fs.exists(copies[0])?
-        // When they can't be kept, the first save only says so.
+        // When they can't be kept, neither a repeated shortcut nor Enter is enough.
         ide_dialogs.DialogScript.guard(["/own"], false)
         b.s.select_tab(0u64)
         b.s.type_text("2")
         b.press('s')
-        assert on_disk("/own") == "1one\n" && b.s.docs[0].buffer.is_modified() && b.s.notices.any(|n| n.text.contains("Save again"))
+        assert b.s.question == .Some(.Replace { id: b.s.docs[0].id, rules: true })
         b.press('s')
-        assert on_disk("/own").contains("2") && !b.s.docs[0].buffer.is_modified() && b.s.notices.any(|n| n.text.contains("without its own"))
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert on_disk("/own") == "1one\n" && b.s.docs[0].buffer.is_modified() && b.s.question is .None
+        // Another program changed it too, so there are two questions, also in Save All.
+        let cmds = ui.Cmds.new<Msg>()
+        std.sys.Fs.write("/own", std.bytes.of_str("someone else's"))?
+        ide_dialogs.DialogScript.guard(["/own"], false)
+        b.s.select_tab(1u64)
+        b.s.type_text("3")
+        update(mut b.s, .SaveAll, mut cmds)
+        b.serve()
+        for rules in [false, true] {
+            assert b.s.question == .Some(.Replace { id: b.s.docs[0].id, rules }) && on_disk("/own") == "someone else's"
+            update(mut b.s, .Answer { answer: .Save }, mut cmds)
+            b.serve()
+        }
+        assert on_disk("/own").contains("2") && !b.s.docs[0].buffer.is_modified() && b.s.question is .None && b.s.saving_all is .None
+        // Another file that is replaced on purpose keeps its rules, or is not replaced.
+        std.sys.Fs.write("/other", std.bytes.of_str("other"))?
+        ide_dialogs.DialogScript.guard(["/other"], false)
+        ide_dialogs.DialogScript.answer(["/other"])
+        b.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true })
+        b.serve()
+        assert on_disk("/other") == "other" && b.s.question is .None && b.s.status.contains("access rules")
         // The settings page has no second time.
         std.sys.Fs.write("/set.json", std.bytes.of_str("{}"))?
         ide_dialogs.DialogScript.guard(["/set.json"], false)

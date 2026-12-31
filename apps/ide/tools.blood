@@ -592,8 +592,8 @@ fn App.save_for_tools(mut s: App, act: ToolAct) -> bool needs { std.sys.Fs, ide_
         // One that was deleted on disk stays deleted.
         if s.docs[i].path.len() == 0u64 || !s.docs[i].buffer.is_modified() || s.docs[i].gone { continue }
         if s.docs[i].conflict is .Some(_) { s.status = "Nothing was run: first choose which version of ${s.docs[i].name()} to keep"; return false }
-        if s.store(i, s.docs[i].path.clone(), false) { continue }
-        if s.question is .Some(.Replace { id }) { s.act_after = .Some((act, id)) }
+        if s.store(i, s.docs[i].path.clone(), .Plain) { continue }
+        if s.question is .Some(.Replace { id, .. }) { s.act_after = .Some((act, id)) }
         return false
     }
     true

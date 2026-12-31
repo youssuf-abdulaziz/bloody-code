@@ -123,9 +123,9 @@ only in the output.
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
 Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
 common one is used throughout. A file that another program changed is only
-replaced after asking. On Windows a file keeps its hidden flag and its own access rules. If that is not possible, nothing is
-saved at first, and a message says that saving again gives them up. A file that was moved here with the rules
-of its old folder gets those of the new one. The owner, extra data streams and the encryption by Windows (EFS)
+replaced after asking. On Windows a file keeps its hidden flag and its own access rules. If that is not possible, it
+asks before it gives them up. A file that was moved here with the rules
+of its old folder gets those of the new one. The owner, audit rules, extra data streams and the encryption by Windows (EFS)
 of a file are not kept. A file with several names (hard links) is replaced under the name it was opened with, and the other
 names keep the old text.
 
