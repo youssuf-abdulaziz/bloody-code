@@ -47,9 +47,9 @@ In the order in which it is planned. Every single gap is in [conformance.md](con
 
 1. **The acceptance script and the measurements on a clean, slower computer** like the one the MVP names. On the fast laptop [all budgets that were measured pass](measurements.md).
 2. **By hand on Windows,** because a program can't show it: an input method for Japanese or Chinese, a screen reader, pasting into PowerShell, the clipboard, and resizing at several scalings. Also 100 tabs, a full disk and a folder without permission.
-3. **The check** in [conformance.md](conformance.md) once more, on the version that is to be released.
+3. **The check** in [conformance.md](conformance.md) once more, on the released version 0.1.0.
 
-Not planned yet, to be decided before the release: text dropped from other programs, hard links and access rules on saving, limits for the queues, less motion, and the 2 seconds for an error to show.
+Not planned and not in 0.1.0, still to be decided: text dropped from other programs, hard links and access rules on saving, limits for the queues, less motion, and the 2 seconds for an error to show.
 
 The packages are not signed yet. The license is MIT. Two things need Youssef, not code: agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
 
