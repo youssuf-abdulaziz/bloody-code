@@ -36,6 +36,8 @@ enum Command {
     RefreshTree
     CollapseTree
     RestartLanguage
+    ClearNotices
+    OpenLog
     CheckProject
     RunTests
     RunFile
@@ -68,7 +70,7 @@ enum Command {
     Snippet { index: u64 }
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .SaveAll, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .ShowOpen, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .NextPart, .LastPart, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .AllFeatures, .SwitchEol, .TogglePanel, .NewTerminal, .KillTerminal, .EnlargePanel, .Grow, .Shrink, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .SaveAll, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .ShowOpen, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .ClearNotices, .OpenLog, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .NextPart, .LastPart, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .AllFeatures, .SwitchEol, .TogglePanel, .NewTerminal, .KillTerminal, .EnlargePanel, .Grow, .Shrink, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -95,6 +97,8 @@ fn Command.title(c: Command) -> str {
         .GoBack => "Go: Back"
         .GoForward => "Go: Forward"
         .RestartLanguage => "Blood: Restart Language Server"
+        .ClearNotices => "Notifications: Clear All Notifications"
+        .OpenLog => "Developer: Open Log File"
         .CheckProject => "Blood: Check Workspace"
         .RunTests => "Blood: Test"
         .RunFile => "Blood: Run Active File"
@@ -175,6 +179,8 @@ fn Command.id(c: Command) -> str {
         .RefreshTree => "workbench.files.action.refreshFilesExplorer"
         .CollapseTree => "workbench.files.action.collapseExplorerFolders"
         .RestartLanguage => "bloodIde.restartLanguageServer"
+        .ClearNotices => "notifications.clearAll"
+        .OpenLog => "bloodIde.openLogFile"
         .CheckProject => "bloodIde.checkWorkspace"
         .RunTests => "bloodIde.test"
         .RunFile => "bloodIde.runActiveFile"
@@ -252,7 +258,7 @@ fn Command.keys(c: Command) -> str {
         .TogglePanel => "Ctrl+J"
         .NewTerminal => return "Ctrl+Shift+`"
         .OpenFolder => "Ctrl+K Ctrl+O"
-        .SaveAll | .ShowKeys | .KillTerminal | .EnlargePanel | .Grow | .Shrink | .AllFeatures | .SwitchEol | .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenSettings | .OpenProjectSettings | .ShowOutline | .ShowOpen | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
+        .SaveAll | .ShowKeys | .KillTerminal | .EnlargePanel | .Grow | .Shrink | .AllFeatures | .SwitchEol | .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenSettings | .OpenProjectSettings | .ShowOutline | .ShowOpen | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .ClearNotices | .OpenLog | .RunTests | .StopTools => ""
     }
     if mac { keys.replace("Ctrl", "Cmd") } else { keys }
 }
@@ -311,6 +317,8 @@ fn Command.message(c: Command) -> Msg {
         .GoBack => .Travel { back: true }
         .GoForward => .Travel { back: false }
         .RestartLanguage => .RestartLanguage
+        .ClearNotices => .Notice { act: .CloseAll }
+        .OpenLog => .OpenLog
         .CheckProject => .Tool { act: .Start { log: .Check } }
         .RunTests => .Tool { act: .Start { log: .Tests } }
         .RunFile => .Tool { act: .RunFile }

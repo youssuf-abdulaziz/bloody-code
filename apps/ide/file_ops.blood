@@ -323,7 +323,7 @@ fn App.use_name(mut s: App, id: u64, what: Naming, folder: str, old: str, name: 
         } catch { std.sys.IoError { kind, .. } => { problem = kind.message() } }
     }
     if problem.len() > 0u64 {
-        s.status = if what == .Rename { "Could not rename ${file_name(old)} to ${name}: ${problem}" } else { "Could not create ${name}: ${problem}" }
+        s.warn(if what == .Rename { "Could not rename ${file_name(old)} to ${name}: ${problem}" } else { "Could not create ${name}: ${problem}" })
         if here {
             let e = std.mem.take(mut s.tree.edit).unwrap_or(Edit { id, what, folder: folder.clone(), old: old.clone() })
             e.failed = true
@@ -414,9 +414,9 @@ fn App.delete_path(mut s: App, path: str) needs { std.sys.Fs, ide_dialogs.Dialog
     for (id, _) in open { let _ = s.check_document(s.index_of(id) ?? continue) }
     s.refocus = true
     try { ide_dialogs.Dialogs.trash(path)? } catch {
-        ide_dialogs.DialogError.Unsupported => { s.status = "Deleting files is not supported on this system yet"; return }
-        ide_dialogs.DialogError.NoTrash => { s.status = "${name} was not deleted: it cannot go to the ${trash_name()}"; return }
-        ide_dialogs.DialogError.Failed => { s.status = "${name} was not deleted. A program may be using it."; return }
+        ide_dialogs.DialogError.Unsupported => { s.warn("Deleting files is not supported on this system yet"); return }
+        ide_dialogs.DialogError.NoTrash => { s.warn("${name} was not deleted: it cannot go to the ${trash_name()}"); return }
+        ide_dialogs.DialogError.Failed => { s.warn("${name} was not deleted. A program may be using it."); return }
     }
     s.status = ""
     let recent: Vec<str> = []
@@ -436,6 +436,6 @@ fn App.delete_path(mut s: App, path: str) needs { std.sys.Fs, ide_dialogs.Dialog
 fn App.reveal(mut s: App, path: str) needs { ide_dialogs.Dialogs } {
     try { ide_dialogs.Dialogs.reveal(path)? } catch {
         ide_dialogs.DialogError.Unsupported => { s.status = "Showing files in the file manager is not supported on this system yet" }
-        ide_dialogs.DialogError.NoTrash | ide_dialogs.DialogError.Failed => { s.status = "Could not show ${file_name(path)} in the file manager" }
+        ide_dialogs.DialogError.NoTrash | ide_dialogs.DialogError.Failed => { s.warn("Could not show ${file_name(path)} in the file manager") }
     }
 }

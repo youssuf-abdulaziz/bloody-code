@@ -35,20 +35,18 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Many tabs, dragging text, dropping files | [#29](https://github.com/youssuf-abdulaziz/bloody-code/pull/29), [#30](https://github.com/youssuf-abdulaziz/bloody-code/pull/30), [#32](https://github.com/youssuf-abdulaziz/bloody-code/pull/32) |
 | Pasted lines, limit of undo, restart button, version of Blood | [#40](https://github.com/youssuf-abdulaziz/bloody-code/pull/40) |
 | Measuring all budgets, faster typing in huge files | [#41](https://github.com/youssuf-abdulaziz/bloody-code/pull/41) |
+| Log file, messages in the corner, pictures to compare with | [#42](https://github.com/youssuf-abdulaziz/bloody-code/pull/42) |
 | Names for screen readers | [#34](https://github.com/youssuf-abdulaziz/bloody-code/pull/34) |
 
 ## What is left
 
 In the order in which it is planned. Every single gap is in [conformance.md](conformance.md).
 
-1. **Small gaps in the app:** a test for renaming only capitals.
-2. **Measurements on a slower computer** like the one the MVP names. On the fast laptop [all budgets but the cold start are measured](measurements.md).
-3. **Pictures to compare with** (golden frames) for the main views.
-4. **Log files,** with times for each step and a line for settings that are not known, and notifications.
-5. **Window size and position.** Blood's window library does not tell where the window is or whether it is maximized. The size alone may be possible; the rest needs a change in Blood or our own Windows code.
-6. **A package to install,** with "Open with" in Windows and instructions in the README for building and packaging from a fresh copy.
-7. **The whole acceptance script** by hand on Windows, steps 1 to 9 with the keyboard alone, with an input method for Japanese or Chinese, a screen reader, and pasting into PowerShell.
-8. **The check** in [conformance.md](conformance.md) once more, on the version that is to be released.
+1. **Measurements on a slower computer** like the one the MVP names. On the fast laptop [all budgets but the cold start are measured](measurements.md).
+2. **Window size and position.** Blood's window library does not tell where the window is or whether it is maximized. The size alone may be possible; the rest needs a change in Blood or our own Windows code.
+3. **A package to install,** with "Open with" in Windows and instructions in the README for building and packaging from a fresh copy.
+4. **The whole acceptance script** by hand on Windows, steps 1 to 9 with the keyboard alone, with an input method for Japanese or Chinese, a screen reader, and pasting into PowerShell.
+5. **The check** in [conformance.md](conformance.md) once more, on the version that is to be released.
 
 Not planned yet, to be decided before the release: text dropped from other programs, controls for the five settings that only the file has, hard links and access rules on saving, limits for the queues, less motion, clipboard and resizing at several scalings, and the 2 seconds for an error to show.
 

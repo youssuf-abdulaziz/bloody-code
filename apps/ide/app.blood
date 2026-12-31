@@ -50,7 +50,7 @@ fn measure_cells(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: T
     if !std.mem.replace(mut s.recolored, false) && s.width > 0.0 { s.reveal_caret() }
 }
 
-fn terminal_failed(mut s: App, what: str, e: std.sys.IoError) { s.status = "${what}: ${e}" }
+fn terminal_failed(mut s: App, what: str, e: std.sys.IoError) { s.warn("${what}: ${e}") }
 
 /// The running terminals: the shell, and the file that was run. Each has at most one session.
 struct Terminals {
@@ -76,7 +76,7 @@ fn start_shell(mut s: App, mut term: Terminals) -> bool needs { std.sys.Fs, pty.
             t.pane.set_metrics(s.cells, s.font_points())
             s.terminal_name = t.profile.name.clone()
             let wanted = s.settings.shell.clone()
-            if wanted.len() > 0u64 && t.profile.name != wanted { s.status = "The terminal could not start \"${wanted}\" from the settings, so this is ${t.profile.name}" }
+            if wanted.len() > 0u64 && t.profile.name != wanted { s.warn("The terminal could not start \"${wanted}\" from the settings, so this is ${t.profile.name}") }
             term.shell.push(move t)
             // A new one takes itself for the owner of the keyboard, also when the last session opened it.
             if s.focus != .Terminal { s.requests.push(.ToTerminal { input: .Focus(false), program: false }) }
@@ -218,7 +218,7 @@ fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Ter
             .Copy { text } => {
                 let ok = false
                 let _ = r.with_window(ui.app.MAIN) { mut sh => ok = sh.clipboard_write(text) }
-                if !ok { s.status = "Copying to the clipboard failed" }
+                if !ok { s.warn("Copying to the clipboard failed") }
             }
             .Paste { pane } => {
                 let got: Option<str> = .None
@@ -296,6 +296,8 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env }
 {
     if s.quit { return false }
+    let began = now()
+    s.diary.aside = 0u64
     let redraw = false
     if s.follow_system() { redraw = true }
     if r.window(ui.app.MAIN) is .Some(info) {
@@ -310,6 +312,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     if s.tend_language() { redraw = true }
     if s.want_suggest() { redraw = true }
     if s.chord_is_old(now()) { redraw = true }
+    if s.drop_notices(now()) { redraw = true }
     if s.find_due() {
         s.settle()
         redraw = true
@@ -339,6 +342,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     s.drop_edges()
     let shape = s.pointer()
     let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_cursor(shape) }
+    s.diary.busy = now() - began
     let open = r.next(
         mut s,
         |s, mut sh| {
@@ -347,8 +351,14 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
             sh.on_quit(.CloseWindow)
         },
         |_id, s, mut v| draw(s, mut v, |mut v| { draw_terminal(s, term, mut v) }),
-        |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds),
+        |mut s, move msg, mut cmds| {
+            let began = now()
+            update(mut s, move msg, mut cmds)
+            s.diary.busy += now() - began
+        },
     )
+    let busy = s.diary.busy - std.num.min<u64>(s.diary.aside, s.diary.busy)
+    s.note_turn(busy)
     if open {
         for (text, polite) in s.take_said() { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.a11y_announce(text, polite) } }
         // The terminal only accepts an answer to its paste warning once the warning was on screen.

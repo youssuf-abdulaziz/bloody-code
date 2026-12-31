@@ -28,6 +28,8 @@ enum Msg {
     /// To the place where the caret was before, or forward again.
     Travel { back: bool }
     RestartLanguage
+    Notice { act: NoticeAct }
+    OpenLog
     /// Turns on what a large file was opened without.
     AllFeatures
     /// Changes how the lines of the shown file end.
@@ -87,6 +89,8 @@ enum Msg {
     Tip { tip: Tip, over: bool }
     /// The same for the keyboard.
     TipKey { tip: Tip, on: bool }
+    /// The keyboard comes to a notice or leaves it.
+    NoticeKey { id: u64, on: bool }
     EnlargePanel
     Grow { larger: bool }
     NewTerminal
@@ -278,6 +282,12 @@ struct App {
     /// The keyboard must move to `focus_id` after the next frame.
     refocus: bool = false
     status: str = ""
+    /// What did not work, and the number of the last one.
+    notices: Vec<Notice> = []
+    next_notice: u64 = 0
+    /// The notice that has the keyboard on one of its buttons.
+    notice_key: Option<u64> = .None
+    diary: Diary = Diary {}
     /// The document saved last, by id.
     saved: u64 = 0
     /// How often one was.
@@ -395,7 +405,7 @@ fn Document.unreadable_text(d: Document) -> str { "${d.name()} is no longer a te
 /// What the status bar says: a problem, or that the shown file was just saved.
 fn App.status_text(s: App) -> str {
     let d = s.docs[s.active]
-    if s.status.len() > 0u64 { return s.status.clone() }
+    if s.status.len() > 0u64 { return if s.is_noticed(s.status) { "" } else { s.status.clone() } }
     if d.unreadable { return d.unreadable_text() }
     if s.saved == d.id && !d.gone && !d.buffer.is_modified() { "Saved ${d.name()}" } else { "" }
 }
@@ -677,6 +687,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg is .Tip { tip, over } { if over { s.tip = .Some(tip); s.hint = true } else if s.tip == .Some(tip) { s.tip = .None }; return }
     // A click brings the keyboard along, which is no reason to show the hint again.
     if msg is .TipKey { tip, on } { if on { if s.tip != .Some(tip) { s.tip_key = .Some(tip); s.hint = true } } else if s.tip_key == .Some(tip) { s.tip_key = .None }; return }
+    if msg is .NoticeKey { id, on } { if on { s.notice_key = .Some(id) } else if s.notice_key == .Some(id) { s.notice_key = .None }; return }
     let first = msg is .Chord
     let waits = msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .EditorUp
     // Help goes away with anything but more of the same.
@@ -939,7 +950,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleOutput => { s.end_edit(false); s.toggle_panel(.Output); cmds.focus(s.focus_id()) }
         .TogglePanel => { s.end_edit(false); s.flip_panel(); cmds.focus(s.focus_id()) }
         .Edge { edge, act } => s.edge_act(edge, act)
-        .Rail { .. } | .Tip { .. } | .TipKey { .. } => {}
+        .Rail { .. } | .Tip { .. } | .TipKey { .. } | .NoticeKey { .. } => {}
         .EnlargePanel => { if s.panel_open() { s.enlarge_panel(!s.sizes.large) } else { s.end_edit(false); s.flip_panel(); s.enlarge_panel(true) }; cmds.focus(s.focus_id()) }
         .Grow { larger } => s.grow(larger)
         .NewTerminal => { s.end_edit(false); s.new_terminal = true; s.show_panel(.Terminal); cmds.focus(s.focus_id()) }
@@ -948,6 +959,8 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleProgram => { s.end_edit(false); s.toggle_panel(.Program); cmds.focus(s.focus_id()) }
         .ClosePanel => { s.show_panel(.Closed); cmds.focus(s.focus_id()) }
         .RestartLanguage => s.restart_language()
+        .Notice { act } => s.notice_act(act)
+        .OpenLog => { if s.diary.path.len() > 0u64 { s.requests.push(.OpenDropped { paths: [s.diary.path.clone()] }) } }
         .AllFeatures => s.use_all_features()
         .SwitchEol => s.switch_eol()
         .EditorHover { x, y } => { s.drop_help(); s.help = s.help_over(s.name_under(x, y), now()) }

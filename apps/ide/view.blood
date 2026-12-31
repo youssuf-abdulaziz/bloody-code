@@ -441,6 +441,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
         if s.bar is .Some(b) { draw_open_menu(s, b, t, mut v) }
         if s.keys_shown { draw_keys(s, t, mut v) }
         if s.prefs is .Some(p) { draw_prefs(s, p, t, mut v) }
+        draw_notices(s, t, mut v)
         if s.pick is .Some(p) { draw_pick(s, p, t, mut v) }
         if s.question is .Some(q) { draw_question(s, q, t, mut v) }
     }

@@ -148,6 +148,7 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
     let first = s.docs[s.active].id
     for f in space.files {
         if s.tab_of(f.path) is .Some(_) { continue }
+        let began = now()
         let d = try {
             let now = look_up(f.path)?.1
             if now is .None && (is_folder(folder_of(f.path)) || (space.folder.len() > 0u64 && is_under(f.path, space.folder))) { continue }
@@ -161,6 +162,7 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
             std.sys.IoError { .. } => { s.absent.push(f.clone()); continue }
             std.Malformed { .. } => { s.status = "${file_name(f.path)} is not UTF-8 text, so it was not opened again"; continue }
         }
+        s.note_opened(d, began)
         d.caret = d.clamped(pos(f.line, f.col))
         d.anchor = d.clamped(pos(f.anchor_line, f.anchor_col))
         let folds: Vec<ide_editor.Fold> = []
@@ -196,7 +198,7 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
 fn App.stored_spaces(mut s: App) -> Vec<Space> needs { std.sys.Fs } {
     let had = std.sys.Fs.exists(s.session_file) ?? false
     let spaces: Vec<Space> = read_spaces(s.session_file) ?? []
-    if had && !(std.sys.Fs.exists(s.session_file) ?? true) { s.status = "What was open before could not be read. It is kept beside ${SESSION_NAME}, with .bak in its name." }
+    if had && !(std.sys.Fs.exists(s.session_file) ?? true) { s.warn("What was open before could not be read. It is kept beside ${SESSION_NAME}, with .bak in its name.") }
     spaces
 }
 
@@ -207,7 +209,7 @@ fn App.reopen_last(mut s: App) needs { std.sys.Fs } {
     if s.for_files && s.tree.root.len() == 0u64 { return }
     if s.tree.root.len() == 0u64 && spaces.len() > 0u64 && spaces[0].folder.len() > 0u64 {
         if !is_folder(spaces[0].folder) {
-            s.status = "${spaces[0].folder} is gone or cannot be read"
+            s.warn("${spaces[0].folder} is gone or cannot be read")
             // It stays the last folder until another one is opened.
             s.for_files = true
             return
@@ -235,7 +237,7 @@ fn App.opened_well(s: App) needs { std.sys.Fs } { if s.session_file.len() > 0u64
 /// Goes to another folder: closes the files of this one, except those with unsaved changes, and opens the
 /// ones that were open there.
 fn App.switch_folder(mut s: App, path: str) needs { std.sys.Fs } {
-    if !is_folder(path) { s.status = "${path} is gone or cannot be read"; return }
+    if !is_folder(path) { s.warn("${path} is gone or cannot be read"); return }
     let real = std.sys.Fs.resolve(path) ?? path.clone()
     if s.session_file.len() == 0u64 || same_folder(real, s.tree.root) { s.open_folder(path); return }
     s.remember(true)

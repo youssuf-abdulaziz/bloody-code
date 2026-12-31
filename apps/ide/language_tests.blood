@@ -187,7 +187,7 @@ test "a server that stops is started again when it ran for a while" {
         assert b.s.language.phase == .Failed && b.s.status.contains("was not found")
         b.s.language.started = now()
         b.hear(.Stopped { why: "it stopped" })
-        assert b.s.status.contains("Restart Language Server")
+        assert b.s.notices[b.s.notices.len() - 1u64].remedy == .RestartLanguage
         b.s.choose_language()
         assert b.s.language.phase == .Failed
     }

@@ -14,7 +14,7 @@ How fast the app is, against the [budgets of the MVP](../mvp.md#performance-budg
 |---|---|---|
 | Start with nothing open, 20 times | 168 ms p90, 198 ms at most | 800 ms |
 | Start with 10 tabs, 20 times | 228 ms p90, 237 ms at most | 1,500 ms |
-| Typing lost when the app is killed, 20 times | 1,263 ms at most, nothing else lost (on Linux; the keys come faster and slower since the last run on Windows) | 2,000 ms |
+| Typing lost when the app is killed, 20 times | 1,261 ms at most, nothing else lost (at `ef88f14`, where the keys come fast and slow) | 2,000 ms |
 | Folder with 10,000 files, all in one folder | 25 ms | 1,000 ms |
 | Unfold a folder with 100 files | 12 ms | 50 ms |
 | Quick open among 50,000 files | 10 ms p95 | 100 ms |

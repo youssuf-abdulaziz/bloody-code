@@ -1,0 +1,143 @@
+namespace ide
+
+// Notes in the corner about what did not work. They go away by themselves, unless there is something to do.
+
+const MAX_NOTICES: u64 = 3u64
+const NOTICE_STAYS_NS: u64 = 12_000_000_000u64
+const NOTICE_W: f32 = 380.0
+/// Longer texts are cut.
+const MAX_NOTICE: u64 = 300u64
+const NOTICES_KEY: str = "notices"
+
+/// What the button in a notice does.
+@derive(Copy, Eq, Show)
+enum Remedy { None, RestartLanguage, OpenSettings }
+
+fn Remedy.title(r: Remedy) -> str { match r { .None => "", .RestartLanguage => "Restart", .OpenSettings => "Open Settings" } }
+
+@derive(Eq)
+struct Notice {
+    id: u64
+    text: str
+    remedy: Remedy
+    since: u64
+}
+
+@derive(Copy)
+enum NoticeAct {
+    /// Does what the button says.
+    Use { id: u64 }
+    Close { id: u64 }
+    CloseAll
+}
+
+/// Says that something did not work: in the corner, to screen readers and in the log.
+fn App.warn(mut s: App, text: str) { s.warn_with(text, .None) }
+
+fn App.warn_with(mut s: App, text: str, remedy: Remedy) {
+    s.note(.Error, "app", text)
+    s.notify(text, remedy)
+}
+
+/// The same without a line in the log, for texts that can have a piece of a file in them.
+fn App.notify(mut s: App, text: str, remedy: Remedy) {
+    // Screen readers hear it from there. The status bar does not show it twice.
+    s.status = text.clone()
+    let kept: Vec<Notice> = []
+    for n in move std.mem.take(mut s.notices) { if n.text != text && (remedy == .None || n.remedy != remedy) { kept.push(move n) } }
+    if kept.len() >= MAX_NOTICES {
+        let newer: Vec<Notice> = []
+        for i in 1u64..kept.len() { newer.push(kept[i].clone()) }
+        kept = move newer
+    }
+    s.next_notice += 1u64
+    kept.push(Notice { id: s.next_notice, text: text.clone(), remedy, since: now() })
+    s.notices = move kept
+    s.leave_notice()
+}
+
+/// Takes away what was there long enough. Returns true when something went.
+fn App.drop_notices(mut s: App, time: u64) -> bool {
+    let kept: Vec<Notice> = []
+    let had = s.notices.len()
+    if had == 0u64 { return false }
+    for n in move std.mem.take(mut s.notices) { if n.remedy != .None || time - n.since < NOTICE_STAYS_NS { kept.push(move n) } else if s.status == n.text { s.status = "" } }
+    s.notices = move kept
+    s.leave_notice()
+    s.notices.len() != had
+}
+
+/// Gives the keyboard back when it was on a button of a notice that went away. In any other place it stays,
+/// because the user is doing something there.
+fn App.leave_notice(mut s: App) {
+    let .Some(id) = s.notice_key else { return }
+    for n in s.notices { if n.id == id { return } }
+    s.notice_key = .None
+    s.refocus = true
+}
+
+/// Takes away the notices with this button, because there is nothing left to do about them.
+fn App.drop_remedy(mut s: App, remedy: Remedy) {
+    let kept: Vec<Notice> = []
+    for n in move std.mem.take(mut s.notices) { if n.remedy != remedy { kept.push(move n); continue }; if s.status == n.text { s.status = "" } }
+    s.notices = move kept
+    s.leave_notice()
+}
+
+/// Whether the status bar can leave `text` out, because it shows in the corner.
+fn App.is_noticed(s: App, text: str) -> bool {
+    for n in s.notices { if n.text == text { return true } }
+    false
+}
+
+fn App.notice_act(mut s: App, act: NoticeAct) {
+    let chosen = Remedy.None
+    let kept: Vec<Notice> = []
+    for n in move std.mem.take(mut s.notices) {
+        let mine = match act { .Use { id } | .Close { id } => id == n.id, .CloseAll => true }
+        if !mine { kept.push(move n); continue }
+        if act is .Use { .. } { chosen = n.remedy }
+        if s.status == n.text { s.status = "" }
+    }
+    s.notices = move kept
+    // The button that had the keyboard is gone.
+    s.refocus = true
+    match chosen {
+        .None => {}
+        .RestartLanguage => s.restart_language()
+        .OpenSettings => s.requests.push(.OpenSettings { project: false })
+    }
+}
+
+/// Tells when the keyboard comes to the button drawn just before, or leaves it.
+fn tell_notice(id: u64, mut v: ui.View<Msg>) {
+    v.on_input_masked(ui.InputMask.of(.Focus).with(.Blur), |move e: ui.InputEvent| -> ui.Reply<Msg> { .Send(.NoticeKey { id, on: e.kind is .Focus }) })
+}
+
+fn draw_notices(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    if s.notices.len() == 0u64 { return }
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    let panel = v.style(ui.Style { overlay: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.xy(12.0, 8.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
+    let mark = v.style(ui.Style { bg: .Some(color(t.warning)) })
+    let look = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(t.text_primary)) })
+    let button = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), bg: .Some(color(t.active)), radius: 4.0, pad: ui.Insets.xy(10.0, 4.0) })
+    let w = std.f32.min(NOTICE_W, std.f32.max(s.width - 24.0, 0.0))
+    v.col(NOTICES_KEY, ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .End, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 12.0, bottom: STATUS_H + 12.0 }, style: place }) { mut v =>
+        for n in s.notices {
+            v.col_ix(n.id, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, style: panel }) { mut v =>
+                v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                    v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 16.0 }, style: mark })
+                    v.text_box("text", if n.text.len() > MAX_NOTICE { cut_text(n.text, MAX_NOTICE, mut 1u64) } else { n.text }, .Fill, .Hug, look)
+                    mark_button(mut v, "close", .Close, "Close this message", .Some(.Notice { id: n.id }), false, ICON_BUTTON, color(t.text_secondary), color(t.active), .Notice { act: .Close { id: n.id } })
+                }
+                if n.remedy != .None {
+                    v.row("buttons", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        v.button_styled("use", n.remedy.title(), button, .Notice { act: .Use { id: n.id } })
+                        tell_notice(n.id, mut v)
+                    }
+                }
+            }
+            v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+        }
+    }
+}

@@ -260,14 +260,14 @@ fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
     let last = std.mem.replace(mut s.language, Language {})
     s.language = Language { run: last.run + 1u64, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, out: move last.out, last_id: last.last_id }
     s.drop_marks(.None)
-    let before = s.status.clone()
-    let .Some(program) = s.find_blood() else {
+    // Said once, and not again for every project.
+    let .Some(program) = s.find_blood(s.language.warned) else {
         s.language.phase = .Failed
         s.language.out.push(.Stop)
-        if s.language.warned { s.status = before }
         s.language.warned = true
         return
     }
+    s.drop_remedy(.RestartLanguage)
     s.log(.Server, ["> blood lsp   (in ${root})"])
     // A start is no news.
     s.logs[Log.Server.index()].unread = false
@@ -301,6 +301,7 @@ fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
 
 /// Ends the server. The next Blood file that is shown starts one again.
 fn App.restart_language(mut s: App) {
+    s.drop_remedy(.RestartLanguage)
     let root = s.language.root.clone()
     s.language.phase = .Off
     s.language.forget_checks()
@@ -584,6 +585,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             s.language.note = ""
             s.language.utf8 = utf8
             s.language.phase = .Ready
+            s.note(.Info, "language server", "ready after ${since_ms(s.language.started)} ms, from Blood ${version}")
             s.language.say(ide_lsp.initialized())
             s.tell_files()
         }
@@ -628,6 +630,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
         .Stopped { why } => {
             let steady = now() - s.language.started > STEADY_NS
             s.log(.Server, ["The server stopped: ${why}"])
+            s.note(.Error, "language server", "stopped: ${why}")
             if s.language.jump is .Some(_) { s.status = "" }
             s.language.phase = .Failed
             // It may only have refused to work here.
@@ -640,7 +643,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             s.language.jump = .None
             s.language.symbols = .None
             s.drop_marks(.None)
-            if steady { s.restart_language() } else { s.status = "The Blood language server stopped: ${reason}. Run \"Blood: Restart Language Server\" to try again." }
+            if steady { s.restart_language() } else { s.notify("The Blood language server stopped: ${reason}.", .RestartLanguage) }
         }
     }
 }

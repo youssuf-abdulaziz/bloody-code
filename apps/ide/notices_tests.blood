@@ -1,0 +1,107 @@
+namespace ide
+
+fn texts(s: App) -> str {
+    let out = ""
+    for n in s.notices { out.push("${n.text}|") }
+    out
+}
+
+test "a notice shows what failed until its time is over, and the status bar does not repeat it" {
+    let b = bench("text")
+    b.s.warn("Could not save a.txt: denied")
+    b.frame()
+    assert texts(b.s) == "Could not save a.txt: denied|" && b.s.status_text() == ""
+    let since = b.s.notices[0].since
+    assert !b.s.drop_notices(since + NOTICE_STAYS_NS - 1u64) && b.s.notices.len() == 1u64
+    assert b.s.drop_notices(since + NOTICE_STAYS_NS) && b.s.notices.len() == 0u64 && b.s.status == ""
+    assert !b.s.drop_notices(since + NOTICE_STAYS_NS)
+}
+
+test "the same failure shows once, and the oldest of four goes" {
+    let b = bench("text")
+    for text in ["one", "two", "one"] { b.s.warn(text) }
+    assert texts(b.s) == "two|one|"
+    for text in ["three", "four"] { b.s.warn(text) }
+    assert texts(b.s) == "one|three|four|"
+    b.key(.F { n: 1u8 }, ui.Mods {})
+    b.s.notice_act(.CloseAll)
+    assert b.s.notices.len() == 0u64
+}
+
+test "the button in a notice restarts the server, and the cross only closes it" {
+    let b = bench("text")
+    b.s.language.phase = .Failed
+    b.s.warn_with("The server stopped.", .RestartLanguage)
+    b.s.warn("other")
+    assert !b.s.drop_notices(now() + NOTICE_STAYS_NS * 2u64) || texts(b.s) == "The server stopped.|"
+    b.frame()
+    let id = b.s.notices[0].id
+    let place = ui.key("window").child(NOTICES_KEY).index(id)
+    b.click_id(place.child("buttons").child("use"))
+    assert b.s.notices.len() == 0u64 && b.s.language.phase == .Off
+    b.s.warn_with("Not found", .OpenSettings)
+    b.frame()
+    b.click_id(ui.key("window").child(NOTICES_KEY).index(b.s.notices[0].id).child("top").child("close").child("button"))
+    assert b.s.notices.len() == 0u64 && b.s.requests.len() == 0u64
+}
+
+test "restarting the server by its command takes the notice away" {
+    let b = bench("text")
+    b.s.warn_with("The server stopped.", .RestartLanguage)
+    b.s.restart_language()
+    assert b.s.notices.len() == 0u64
+}
+
+test "a click on the words of a notice leaves the keyboard where it was" {
+    let b = bench("text")
+    b.s.warn("Could not do it")
+    b.frame()
+    let words = b.w.rect_of(ui.key("window").child(NOTICES_KEY).index(b.s.notices[0].id).child("top").child("text")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    b.w.input_with(mut b.s, .Move { x: words.x + 20.0, y: words.y + 5.0 }, no_terminal, on)
+    b.w.input_with(mut b.s, .Down { x: words.x + 20.0, y: words.y + 5.0 }, no_terminal, on)
+    b.w.input_with(mut b.s, .Up { x: words.x + 20.0, y: words.y + 5.0 }, no_terminal, on)
+    b.frame()
+    assert words.w > 1.0 && b.w.focused() == b.s.focus_id() && b.s.notices.len() == 1u64
+}
+
+test "the keyboard goes back when a notice goes away with its button" {
+    let b = bench("text")
+    b.s.warn("Could not do it")
+    b.frame()
+    let close = ui.key("window").child(NOTICES_KEY).index(b.s.notices[0].id).child("top").child("close").child("button")
+    b.w.input_with(mut b.s, .Focus { id: close }, no_terminal, on)
+    assert b.w.focused() == close && b.s.notice_key == .Some(b.s.notices[0].id)
+    b.s.refocus = false
+    assert b.s.drop_notices(b.s.notices[0].since + NOTICE_STAYS_NS) && b.s.refocus && b.s.notice_key is .None
+}
+
+test "a notice that goes away leaves the keyboard where the user put it" {
+    let b = bench("text")
+    b.s.warn("Could not do it")
+    b.s.warn_with("gone", .OpenSettings)
+    b.frame()
+    let close = ui.key("window").child(NOTICES_KEY).index(b.s.notices[0].id).child("top").child("close").child("button")
+    b.w.input_with(mut b.s, .Focus { id: close }, no_terminal, on)
+    b.w.input_with(mut b.s, .Focus { id: pane_id(.Editor) }, no_terminal, on)
+    b.s.refocus = false
+    b.s.drop_remedy(.OpenSettings)
+    assert b.s.drop_notices(b.s.notices[0].since + NOTICE_STAYS_NS) && b.s.notices.len() == 0u64 && !b.s.refocus
+}
+
+test "a missing Blood is told once, and no longer when it is there" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = bench("text")
+        b.s.start_language("/a")
+        assert b.s.notices.len() == 1u64 && b.s.notices[0].remedy == .OpenSettings
+        b.s.notice_act(.CloseAll)
+        b.s.start_language("/b")
+        assert b.s.notices.len() == 0u64 && b.s.language.phase == .Failed
+        // What the user asks for says it every time.
+        assert b.s.find_blood(false) is .None && b.s.notices.len() == 1u64
+    }
+    let b = bench("text")
+    b.s.warn_with("gone", .OpenSettings)
+    b.s.warn("other")
+    b.s.drop_remedy(.OpenSettings)
+    assert texts(b.s) == "other|"
+}

@@ -1,0 +1,129 @@
+namespace ide
+
+// The app's own log, a file for finding out later what went wrong or took long. It never holds the text of
+// a file or what was typed.
+
+/// The same as in package.blood.
+const APP_VERSION: str = "0.1.0"
+const DIARY_NAME: str = "bloody-code.log"
+/// A file that has grown larger is kept under another name, in place of the one before it.
+const DIARY_LIMIT: u64 = 1_000_000u64
+/// Lines that wait for the thread that writes them. More are left out.
+const MAX_ENTRIES: u64 = 500u64
+/// A turn of the window that took longer is written down, but not each one while they go on.
+const SLOW_TURN_NS: u64 = 50_000_000u64
+const SLOW_TURN_EVERY_NS: u64 = 10_000_000_000u64
+
+@derive(Copy, Eq, Show)
+enum Level { Info, Warning, Error }
+
+struct DiaryLine {
+    /// On the clock that only counts up.
+    at: u64
+    level: Level
+    /// The part of the app it is about.
+    part: str
+    text: str
+}
+
+struct Diary {
+    /// Empty when nothing is written, as in tests.
+    path: str = ""
+    process: u64 = 0
+    entries: Vec<DiaryLine> = []
+    /// Settings that are not known, each named once.
+    unknown: Vec<str> = []
+    next_slow: u64 = 0
+    /// What the turn of the window has taken so far, without waiting for input and drawing.
+    busy: u64 = 0
+    /// When a dialog of the system opened, or 0. The user takes that time, not the app.
+    asked: u64 = 0
+    aside: u64 = 0
+}
+
+/// Where the logs go, beside the copies of unsaved text.
+fn diary_path(backups: Option<str>) -> str {
+    let .Some(root) = backups else { return "" }
+    join_path(join_path(folder_of(root), if root.ends_with("backups") { "logs" } else { "Logs" }), DIARY_NAME)
+}
+
+fn since_ms(at: u64) -> u64 { (now() - at) / 1_000_000u64 }
+
+fn App.note(mut s: App, level: Level, part: str, text: str) {
+    if s.diary.path.len() == 0u64 || s.diary.entries.len() >= MAX_ENTRIES { return }
+    s.diary.entries.push(DiaryLine { at: now(), level, part: part.clone(), text: text.clone() })
+}
+
+/// Tells about a turn that held the window for long.
+fn App.note_turn(mut s: App, ns: u64) {
+    let time = now()
+    if ns <= SLOW_TURN_NS || time < s.diary.next_slow { return }
+    s.diary.next_slow = time + SLOW_TURN_EVERY_NS
+    s.note(.Warning, "window", "did not look at input for ${ns / 1_000_000u64} ms")
+}
+
+fn App.note_opened(mut s: App, d: Document, began: u64) { s.note(.Info, "files", "opened ${d.path}, ${d.buffer.line_count()} lines, in ${since_ms(began)} ms") }
+
+fn App.dialog_opens(mut s: App) { s.diary.asked = now() }
+
+fn App.dialog_closed(mut s: App) { if s.diary.asked > 0u64 { s.diary.aside += now() - s.diary.asked; s.diary.asked = 0u64 } }
+
+/// Names settings that nothing is done with, once each.
+fn App.note_unknown(mut s: App, path: str, keys: Vec<str>) {
+    for k in keys {
+        // Settings of VS Code and its extensions are kept in the file for them.
+        if s.diary.unknown.contains(k) { continue }
+        s.diary.unknown.push(k.clone())
+        s.note(.Info, "settings", "${path}: \"${k}\" is not known and has no effect")
+    }
+}
+
+/// One line. `wall` is the time of day when the other clock was at `mono`.
+fn DiaryLine.line(e: DiaryLine, process: u64, wall: std.time.Timestamp, mono: u64) -> str {
+    let ago = if mono > e.at { mono - e.at } else { 0u64 }
+    let t = std.time.Timestamp { ns: wall.ns - ago.to_i64() }
+    let part = (t.ns % 1_000_000_000i64 / 1_000_000i64).to_u64()
+    let zeros = if part < 10u64 { "00" } else if part < 100u64 { "0" } else { "" }
+    let second = std.time.format_rfc3339(std.time.Timestamp { ns: t.ns - t.ns % 1_000_000_000i64 }).replace("Z", ".${zeros}${part}Z")
+    let level = match e.level { .Info => "info", .Warning => "warning", .Error => "error" }
+    // A name of a file can have a line break in it.
+    let text = e.text.replace("\r", " ").replace("\n", " ")
+    "${second} ${process} ${level} ${e.part}: ${text}\n"
+}
+
+/// Hands what was noted to the thread that writes.
+fn App.send_diary(mut s: App) needs { std.sys.Clock } {
+    if s.diary.entries.len() == 0u64 || s.diary.path.len() == 0u64 { return }
+    let wall = std.sys.Clock.wall()
+    let mono = now()
+    let text = ""
+    for e in s.diary.entries { text.push(e.line(s.diary.process, wall, mono)) }
+    s.diary.entries = []
+    s.jobs.push(.Note { path: s.diary.path.clone(), text })
+}
+
+fn diary_len(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { if std.sys.Fs.exists(path)? { std.sys.Fs.stat(path)?.len } else { 0u64 } }
+
+/// Adds to the end of the file. Several windows write to the same one.
+fn append_to_diary(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = folder_of(path)
+    if !std.sys.Fs.exists(folder)? {
+        std.sys.Fs.make_dir_all(folder_of(folder))?
+        // Only for this user, because it names their files. Another window may have made it just now.
+        std.sys.Fs.create_dir_mode(folder, 448u32) ?? ()
+    }
+    if diary_len(path)? > DIARY_LIMIT {
+        // One window at a time, and only while it is still large. Otherwise the second one would put the new
+        // file in place of the old one.
+        if take_lock(folder, .Exclusive) is .Some(fd) {
+            if (diary_len(path) ?? 0u64) > DIARY_LIMIT { std.sys.Fs.rename(path, "${path}.old") ?? () }
+            std.sys.Fs.close(move fd) ?? ()
+        }
+        // Another program keeps it from being moved. It must not fill the disk.
+        if diary_len(path)? > DIARY_LIMIT * 10u64 { return }
+    }
+    let fd = std.sys.Fs.open(path, .Append)?
+    let done: Result<(), std.sys.IoError> = try { std.sys.Fs.write_all(fd, std.bytes.of_str(text))? }
+    std.sys.Fs.close(move fd) ?? ()
+    if done is .Err(e) { fail e }
+}

@@ -4,7 +4,7 @@ namespace ide
 
 /// Does what `plan` says. False when a budget was missed.
 fn carry_out(plan: Plan, shot: str, mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines) -> bool
-    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Stdio }
 {
     let ok = true
     match plan {
@@ -50,7 +50,7 @@ fn carry_out(plan: Plan, shot: str, mut r: ui.app.Runner<ui.app.Main, Msg>, mut 
 
 /// Runs the app until a frame is on screen that was drawn while `ready` held. Returns the time since `from`.
 fn until_drawn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines, mut w: Waits, from: u64, ready: |App| -> bool) -> u64
-    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env }
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env }
 {
     r.invalidate(ui.app.MAIN)
     while now() - from < PATIENCE_NS / 3u64 {
@@ -84,7 +84,7 @@ fn act(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut w: Waits, move ms
 }
 
 fn measure_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines) -> bool
-    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Stdio }
 {
     let ok = true
     let root = folder_of(s.yours.path)

@@ -1,0 +1,48 @@
+ 1 |
+ 1 | File  Edit  Selection View  Go  Run  Terminal  Help
+ 1 |
+ 1 |  **                         ** **  ****            **
+ 1 |  **   w                     ** ** * ***   README.md     main.blood*
+ 1 |  **
+ 1 |       * src                             1       namespace app
+ 1 |  *
+ 1 |   *     README.md                       2
+ 1 |  *
+ 1 |                                         3       /// Greets.
+ 1 |
+ 1 |                                         4    ▾  fn greetx(name: str) -> str {
+ 1 |
+ 1 |                                         5           let words = "Hello"
+ 1 |
+ 1 |                                         6           words
+ 1 |
+ 1 |                                         7       }
+ 3 |
+ 1 |                           Save changes to the following file?
+ 3 |
+ 1 |                           main.blood /w/src/
+ 2 |
+ 1 |                           If you don't save, your changes will be lost.
+ 3 |
+ 1 |                                                Cancel      Don't Save  Save
+18 |
+ 1 |  **
+ 1 |  **   * OUTLINE
+ 1 |
+ 1 | Ln 4, Col 10Spaces: 4UTF-8 LF   Blood Files   Terminal Errors: 1   Warnings: 0
+ 1 |
+
+20 |ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+12 |fffffffffffffffffffffffffggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggfffffffffffffffffffffffff
+ 3 |fffffffffffffffffffffffffgggggggggggggggggggggghhhhhhhhhhhghhhhhhhhhhhgeeeeeeeeeeegggfffffffffffffffffffffffff
+ 2 |fffffffffffffffffffffffffggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggfffffffffffffffffffffffff
+20 |ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+
+a #141215
+b #1b181d
+c #1f1b22
+d #3b2f45
+e #c93145
+f #000000 at 50%
+g #242027
+h #352d39

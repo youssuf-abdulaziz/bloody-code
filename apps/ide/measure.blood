@@ -68,7 +68,7 @@ fn frame_drawn(mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
 }
 
 fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines, mut w: Waits, size: Size) -> bool
-    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Stdio }
 {
     s.docs[0] = Document.new("sample.blood", sample_text(size.lines))
     let line = size.lines / 2u64 / 6u64 * 6u64 + 5u64
@@ -152,7 +152,7 @@ fn sample_marks(line: u64) -> Vec<Mark> {
 
 /// Types into files of three sizes. Whether every size is within its limits.
 fn measure_typing(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines, shot: str) -> bool
-    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Stdio }
 {
     let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut Waits {}, now(), |_s| true)
     say("typing in a live window, key due to ${if std.os.target() is .Linux { "frame handed over" } else { "GPU done" }}; window ${s.width}x${s.height} at scale ${s.scale}")

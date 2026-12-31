@@ -30,15 +30,19 @@ fn icon_button(mut v: ui.View<Msg>, key: str, i: Icon, name: str, w: f32, ink: u
 
 /// One that also shows its name while the mouse is over it or the keyboard is on it.
 fn tip_button(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>, key: str, i: Icon, tip: Tip, move msg: Msg) {
-    mark_button(mut v, key, i, s.tip_text(tip), .Some(tip), s.tip == .Some(tip), ICON_BUTTON, color(t.text_secondary), color(t.active), move msg)
+    mark_button(mut v, key, i, s.tip_text(tip), .Some(.Tip { tip }), s.tip == .Some(tip), ICON_BUTTON, color(t.text_secondary), color(t.active), move msg)
 }
 
-fn mark_button(mut v: ui.View<Msg>, key: str, i: Icon, name: str, tip: Option<Tip>, tipped: bool, w: f32, ink: ui.Color, over: ui.Color, move msg: Msg) {
+/// What a button tells the app about the mouse or the keyboard on it.
+@derive(Copy)
+enum Tells { Tip { tip: Tip }, Notice { id: u64 } }
+
+fn mark_button(mut v: ui.View<Msg>, key: str, i: Icon, name: str, tells: Option<Tells>, tipped: bool, w: f32, ink: ui.Color, over: ui.Color, move msg: Msg) {
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: ICON_BUTTON } }) { mut v =>
         let look = v.style(ui.Style { font: ui.Font.sized(1.0, 0u8), bg: .Some(ui.Color.clear()), hover_bg: .Some(over), radius: 3.0, focus_for: v.scope_id().child("button") })
         v.button_box("button", "", .Fill, .Fill, look, move msg)
         v.describe_label(name)
-        if tip is .Some(which) { tell_tip(which, tipped, mut v) }
+        match tells { .Some(.Tip { tip }) => tell_tip(tip, tipped, mut v), .Some(.Notice { id }) => tell_notice(id, mut v), .None => {} }
         v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => draw_mark(mut v, "icon", i, ink) }
     }
 }

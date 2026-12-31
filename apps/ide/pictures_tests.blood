@@ -1,0 +1,242 @@
+namespace ide
+
+// Whole windows, drawn without a graphics card and compared with what is kept in `fixtures/pictures`. A
+// picture is two grids of letters: the text with the places of icons, and the colors behind it. After a change that is
+// meant to be seen, run the tests with BLESS_PICTURES=1 and look at what git says about the files.
+
+const PICTURE_W: f32 = 880.0
+const PICTURE_H: f32 = 600.0
+/// Points for one letter. A row of the editor is two of them high.
+const DOT_W: f32 = 8.0
+const DOT_H: f32 = 10.5
+const COLS: u64 = 110u64
+const ROWS: u64 = 57u64
+
+/// What one frame shows.
+struct Picture {
+    text: Vec<str>
+    ground: Vec<str>
+    /// Colors in the order they were met.
+    colors: Vec<str>
+}
+
+fn first_dot(v: f32, size: f32, most: u64) -> u64 {
+    let n = std.f32.ceil(v / size - 0.5)
+    if n <= 0.0 { 0u64 } else { std.num.min<u64>(n.to_u64(), most) }
+}
+
+/// The part of a rectangle that its clip lets through, as first and last column and row.
+fn dots(rect: [f32; 4], clip: [f32; 4]) -> (u64, u64, u64, u64) {
+    let (x0, y0, x1, y1) = (rect[0u64], rect[1u64], rect[0u64] + rect[2u64], rect[1u64] + rect[3u64])
+    if clip[0u64] != 0.0 || clip[1u64] != 0.0 || clip[2u64] != 0.0 || clip[3u64] != 0.0 {
+        x0 = std.f32.max(x0, clip[0u64])
+        y0 = std.f32.max(y0, clip[1u64])
+        x1 = std.f32.min(x1, clip[0u64] + clip[2u64])
+        y1 = std.f32.min(y1, clip[1u64] + clip[3u64])
+    }
+    // A dot belongs to what covers its middle.
+    (first_dot(x0, DOT_W, COLS), first_dot(x1, DOT_W, COLS), first_dot(y0, DOT_H, ROWS), first_dot(y1, DOT_H, ROWS))
+}
+
+const DOT_NAMES: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+fn dot_name(i: u64) -> str { let k = i % DOT_NAMES.len(); DOT_NAMES[k..k + 1u64].clone() }
+
+fn Picture.color(mut p: Picture, name: str) -> str {
+    for i in 0u64..p.colors.len() { if p.colors[i] == name { return dot_name(i) } }
+    p.colors.push(name.clone())
+    dot_name(p.colors.len() - 1u64)
+}
+
+fn two_digits(n: u8) -> str { let d = "0123456789abcdef"; let hi = (n / 16u8).to_u64(); let lo = (n % 16u8).to_u64(); "${d[hi..hi + 1u64]}${d[lo..lo + 1u64]}" }
+
+fn clip_of(fb: ui.engine.FrameBuffers, clip: [f32; 4], indexed: bool) -> [f32; 4] {
+    if !indexed { return clip }
+    let slot = clip[0u64].to_bits()
+    if slot == ui.engine.NO_CLIP { [0.0, 0.0, 0.0, 0.0] } else { std.simd.f32x4.to_array(fb.clips[slot.to_u64()].rect) }
+}
+
+fn Picture.paint(mut p: Picture, fb: ui.engine.FrameBuffers, bytes: Vec<u8>, over: bool) {
+    for q in fb.quads {
+        if ((q.flags & ui.engine.QUAD_OVERLAY) != 0u32) != over { continue }
+        let ink = std.simd.f16x4.to_array(q.fill)
+        let alpha = ink[3u64].to_f32()
+        if alpha <= 0.02 { continue }
+        let (c0, c1, r0, r1) = dots(std.simd.f32x4.to_array(q.rect), std.simd.f32x4.to_array(q.clip))
+        if c0 >= c1 || r0 >= r1 { continue }
+        let name = "#"
+        for i in 0u64..3u64 { name.push(two_digits(ui.linear_to_srgb_u8(ink[i].to_f32() / alpha))) }
+        if alpha < 0.98 { name.push(" at ${(alpha * 100.0 + 0.5).to_u64()}%") }
+        let dot = p.color(name)
+        for r in r0..r1 { for c in c0..c1 {
+            // What shines through keeps the text under it.
+            if alpha >= 0.98 { p.text[r * COLS + c] = " " }
+            p.ground[r * COLS + c] = dot.clone()
+        } }
+    }
+    for run in fb.runs {
+        if ((run.align & 128u8) != 0u8) != over { continue }
+        let rect = std.simd.f32x4.to_array(run.rect)
+        let clip = clip_of(fb, std.simd.f32x4.to_array(run.clip), (run.align & ui.engine.RUN_CLIP_INDEX) != 0u8)
+        let at = run.byte_off.to_u64()
+        let text = std.text.from_utf8_lossy(if fb.text.len() > 0u64 { fb.text[at..at + run.byte_len.to_u64()] } else { bytes[at..at + run.byte_len.to_u64()] })
+        // The letters of this test are narrower than real ones, so only the clip ends them.
+        let (c0, _, r0, r1) = dots(rect, clip)
+        let (_, c1, _, _) = dots([0.0, 0.0, PICTURE_W, PICTURE_H], clip)
+        if r0 >= r1 { continue }
+        let r = (r0 + r1 - 1u64) / 2u64
+        // Letters are set side by side, whatever their real width is.
+        let c = c0
+        let i = 0u64
+        while i < text.len() && c < c1 {
+            let end = after_char(text, i)
+            p.text[r * COLS + c] = text[i..end].clone()
+            i = end
+            c += 1u64
+        }
+    }
+}
+
+/// Icons are lines, and each one leaves a star where it is.
+fn Picture.mark(mut p: Picture, fb: ui.engine.FrameBuffers, over: bool) {
+    for l in fb.strokes {
+        let meta = std.simd.u32x4.to_array(l.meta)
+        if ((meta[1u64] & ui.engine.QUAD_OVERLAY) != 0u32) != over { continue }
+        let at = std.simd.f32x4.to_array(l.ctrl)
+        let clip = if meta[0u64] == ui.engine.NO_CLIP { [0.0f32, 0.0, 0.0, 0.0] } else { std.simd.f32x4.to_array(fb.clips[meta[0u64].to_u64()].rect) }
+        let (c0, c1, r0, r1) = dots([at[0u64] - DOT_W / 2.0, at[1u64] - DOT_H / 2.0, DOT_W, DOT_H], clip)
+        if c0 < c1 && r0 < r1 { p.text[r0 * COLS + c0] = "*" }
+    }
+}
+
+/// A row that is there several times in a row is written once.
+fn grid(cells: Vec<str>) -> str {
+    let out = ""
+    let last = ""
+    let times = 0u64
+    for r in 0u64..ROWS + 1u64 {
+        let line = ""
+        if r < ROWS { for c in 0u64..COLS { line.push(cells[r * COLS + c]) } }
+        if r < ROWS && r > 0u64 && line == last { times += 1u64; continue }
+        if r > 0u64 { out.push("${if times < 10u64 { " " } else { "" }}${times} |${last.trim_end()}\n") }
+        last = move line
+        times = 1u64
+    }
+    out
+}
+
+fn Bench.picture(mut b: Bench) -> str {
+    let _ = b.s.resize(PICTURE_W, PICTURE_H)
+    let w = ui.Scene.open<Msg>(4096, PICTURE_W, PICTURE_H)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    for _ in 0u64..3u64 { w.invalidate(); let _ = w.step_with(b.s, mut sh, ui.OutlineText {}, no_terminal) }
+    let p = Picture { text: Vec.filled(COLS * ROWS, " "), ground: Vec.filled(COLS * ROWS, "."), colors: [] }
+    for over in [false, true] {
+        p.paint(sh.core.fb, w.slab.v.decl.bytes, over)
+        p.mark(sh.core.fb, over)
+    }
+    let out = "${grid(p.text)}\n${grid(p.ground)}\n"
+    for i in 0u64..p.colors.len() { out.push("${dot_name(i)} ${p.colors[i]}\n") }
+    out
+}
+
+/// Compares what shows now with the picture that is kept, and tells the first line that is another one.
+fn differs(name: str, got: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let sample = sample_project()
+    let path = join_path(join_path(folder_of(sample), "pictures"), "${name}.txt")
+    if std.sys.Env.var("BLESS_PICTURES") == .Some("1") {
+        return try {
+            std.sys.Fs.make_dir_all(folder_of(path))?
+            std.sys.Fs.write(path, std.bytes.of_str(got))?
+            ""
+        } catch { std.sys.IoError { kind, .. } => "${name} could not be written: ${kind.message()}" }
+    }
+    // Git may give the file the line ends of Windows.
+    let want = (std.sys.Fs.read_text(path) ?? "").replace("\r", "")
+    if want == got { return "" }
+    let old = want.split("\n")
+    let new = got.split("\n")
+    let at = 0u64
+    while at < old.len() && at < new.len() && old[at] == new[at] { at += 1u64 }
+    "${name}, line ${at + 1u64}: ${if at < new.len() { new[at] } else { "" }} instead of ${if at < old.len() { old[at] } else { "" }}"
+}
+
+/// Fails with the pictures and lines that differ, because `assert` does not show a list.
+fn all_same(wrong: Vec<str>) needs { std.test.Asserts } {
+    let all = ""
+    for w in wrong { all.push("${w}\n") }
+    std.test.assert_eq_str("pictures that differ", all, "")
+}
+
+const SHOWN_TEXT: str = "namespace app\n\n/// Greets.\nfn greet(name: str) -> str {\n    let words = \"Hello\"\n    words\n}\n\nfn main() { greet(\"you\") }\n"
+
+fn shown_project() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/w/src/deep")?
+    for name in ["README.md", "src/main.blood", "src/words.blood"] { std.sys.Fs.write("/w/${name}", std.bytes.of_str(SHOWN_TEXT))? }
+}
+
+/// The window with a project, an error and a search.
+fn busy() -> Bench needs { std.sys.Fs } fails { std.sys.IoError } {
+    shown_project()?
+    let b = opened(["/w"])
+    b.read_tree()
+    b.s.open_path("/w/README.md")
+    b.s.open_path("/w/src/main.blood")
+    b.s.set_sidebar(true)
+    b.s.language.files = [FileMarks { path: "/w/src/main.blood", marks: [Mark { range: ide_editor.Range { start: pos(5u64, 4u64), end: pos(5u64, 9u64) }, severity: .Error, message: "words is not a str" }] }]
+    b.s.draw_marks(b.s.active)
+    b.s.docs[b.s.active].move_to(pos(3u64, 8u64), false)
+    b.frame()
+    b
+}
+
+test "the editor, its panels and what lies over them look as they did" {
+    let shots: Vec<(str, str)> = []
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = busy()?
+        shots.push(("project", b.picture()))
+        b.s.panel = .Problems
+        b.s.find.term.set("greet")
+        b.s.find.open = true
+        for _ in 0u64..3u64 { b.s.settle() }
+        shots.push(("problems-and-find", b.picture()))
+        b.s.close_find()
+        b.s.panel = .Closed
+        b.s.warn("Could not save main.blood: permission denied")
+        b.s.warn_with("The Blood language server stopped: it was killed.", .RestartLanguage)
+        shots.push(("notices", b.picture()))
+        b.s.notice_act(.CloseAll)
+        b.s.open_pick(">fold")
+        shots.push(("commands", b.picture()))
+        b.s.pick = .None
+        b.s.type_text("x")
+        update_one(mut b, .CloseTab { id: .None })
+        shots.push(("question", b.picture()))
+    }
+    let wrong: Vec<str> = []
+    provide { std.sys.Host } { for (name, got) in shots { let d = differs(name, got); if d.len() > 0u64 { wrong.push(d) } } }
+    all_same(wrong)
+}
+
+test "the welcome screen, the settings and the light theme look as they did" {
+    let shots: Vec<(str, str)> = []
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let start = opened([])
+        // A new file gets the line ends of the system, and the status bar names them.
+        start.s.docs[0].format.crlf = false
+        shots.push(("welcome", start.picture()))
+        update_one(mut start, .Prefs { act: .Open })
+        shots.push(("settings", start.picture()))
+        let b = busy()?
+        b.s.settings.light = .Some(true)
+        shots.push(("light", b.picture()))
+        update_one(mut b, .ShowKeys { on: true })
+        shots.push(("shortcuts", b.picture()))
+    }
+    let wrong: Vec<str> = []
+    provide { std.sys.Host } { for (name, got) in shots { let d = differs(name, got); if d.len() > 0u64 { wrong.push(d) } } }
+    all_same(wrong)
+}
+
+fn update_one(mut b: Bench, move msg: Msg) { let _ = on(mut b.s, move msg, ui.Cmds.new<Msg>()) }

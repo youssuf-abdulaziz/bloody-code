@@ -3,7 +3,8 @@ namespace ide
 fn on_disk(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "(unreadable)" }
 
 fn opened(paths: Vec<str>) -> Bench needs { std.sys.Fs } {
-    let s = open_documents(paths)
+    let s = App.new([])
+    s.open_all(paths)
     let _ = s.resize(800.0, 600.0)
     let b = Bench { s: move s, w: ui.Scene.open<Msg>(4096, 800.0, 600.0), sh: ui.FakeShell {} }
     b.w.prefer(.Instant)
