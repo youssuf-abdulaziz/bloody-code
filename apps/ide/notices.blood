@@ -53,6 +53,7 @@ fn App.notify(mut s: App, text: str, remedy: Remedy) {
     s.next_notice += 1u64
     kept.push(Notice { id: s.next_notice, text: text.clone(), remedy, since: now() })
     s.notices = move kept
+    s.leave_notice()
 }
 
 /// Takes away what was there long enough. Returns true when something went.
@@ -62,17 +63,25 @@ fn App.drop_notices(mut s: App, time: u64) -> bool {
     if had == 0u64 { return false }
     for n in move std.mem.take(mut s.notices) { if n.remedy != .None || time - n.since < NOTICE_STAYS_NS { kept.push(move n) } else if s.status == n.text { s.status = "" } }
     s.notices = move kept
-    let gone = s.notices.len() != had
-    // Its button may have had the keyboard.
-    if gone { s.refocus = true }
-    gone
+    s.leave_notice()
+    s.notices.len() != had
+}
+
+/// Gives the keyboard back when it was on a button of a notice that went away. In any other place it stays,
+/// because the user is doing something there.
+fn App.leave_notice(mut s: App) {
+    let .Some(id) = s.notice_key else { return }
+    for n in s.notices { if n.id == id { return } }
+    s.notice_key = .None
+    s.refocus = true
 }
 
 /// Takes away the notices with this button, because there is nothing left to do about them.
 fn App.drop_remedy(mut s: App, remedy: Remedy) {
     let kept: Vec<Notice> = []
-    for n in move std.mem.take(mut s.notices) { if n.remedy != remedy { kept.push(move n); continue }; if s.status == n.text { s.status = "" }; s.refocus = true }
+    for n in move std.mem.take(mut s.notices) { if n.remedy != remedy { kept.push(move n); continue }; if s.status == n.text { s.status = "" } }
     s.notices = move kept
+    s.leave_notice()
 }
 
 /// Whether the status bar can leave `text` out, because it shows in the corner.
@@ -100,6 +109,11 @@ fn App.notice_act(mut s: App, act: NoticeAct) {
     }
 }
 
+/// Tells when the keyboard comes to the button drawn just before, or leaves it.
+fn tell_notice(id: u64, mut v: ui.View<Msg>) {
+    v.on_input_masked(ui.InputMask.of(.Focus).with(.Blur), |move e: ui.InputEvent| -> ui.Reply<Msg> { .Send(.NoticeKey { id, on: e.kind is .Focus }) })
+}
+
 fn draw_notices(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     if s.notices.len() == 0u64 { return }
     let place = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -114,10 +128,13 @@ fn draw_notices(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                 v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
                     v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 16.0 }, style: mark })
                     v.text_box("text", if n.text.len() > MAX_NOTICE { cut_text(n.text, MAX_NOTICE, mut 1u64) } else { n.text }, .Fill, .Hug, look)
-                    icon_button(mut v, "close", .Close, "Close this message", ICON_BUTTON, color(t.text_secondary), color(t.active), .Notice { act: .Close { id: n.id } })
+                    mark_button(mut v, "close", .Close, "Close this message", .Some(.Notice { id: n.id }), false, ICON_BUTTON, color(t.text_secondary), color(t.active), .Notice { act: .Close { id: n.id } })
                 }
                 if n.remedy != .None {
-                    v.row("buttons", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v => v.button_styled("use", n.remedy.title(), button, .Notice { act: .Use { id: n.id } }) }
+                    v.row("buttons", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                        v.button_styled("use", n.remedy.title(), button, .Notice { act: .Use { id: n.id } })
+                        tell_notice(n.id, mut v)
+                    }
                 }
             }
             v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })

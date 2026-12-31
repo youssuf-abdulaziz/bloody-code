@@ -268,7 +268,6 @@ fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
         return
     }
     s.drop_remedy(.RestartLanguage)
-    s.drop_remedy(.OpenSettings)
     s.log(.Server, ["> blood lsp   (in ${root})"])
     // A start is no news.
     s.logs[Log.Server.index()].unread = false

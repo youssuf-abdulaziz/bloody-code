@@ -68,8 +68,24 @@ test "the keyboard goes back when a notice goes away with its button" {
     let b = bench("text")
     b.s.warn("Could not do it")
     b.frame()
+    let close = ui.key("window").child(NOTICES_KEY).index(b.s.notices[0].id).child("top").child("close").child("button")
+    b.w.input_with(mut b.s, .Focus { id: close }, no_terminal, on)
+    assert b.w.focused() == close && b.s.notice_key == .Some(b.s.notices[0].id)
     b.s.refocus = false
-    assert b.s.drop_notices(b.s.notices[0].since + NOTICE_STAYS_NS) && b.s.refocus
+    assert b.s.drop_notices(b.s.notices[0].since + NOTICE_STAYS_NS) && b.s.refocus && b.s.notice_key is .None
+}
+
+test "a notice that goes away leaves the keyboard where the user put it" {
+    let b = bench("text")
+    b.s.warn("Could not do it")
+    b.s.warn_with("gone", .OpenSettings)
+    b.frame()
+    let close = ui.key("window").child(NOTICES_KEY).index(b.s.notices[0].id).child("top").child("close").child("button")
+    b.w.input_with(mut b.s, .Focus { id: close }, no_terminal, on)
+    b.w.input_with(mut b.s, .Focus { id: pane_id(.Editor) }, no_terminal, on)
+    b.s.refocus = false
+    b.s.drop_remedy(.OpenSettings)
+    assert b.s.drop_notices(b.s.notices[0].since + NOTICE_STAYS_NS) && b.s.notices.len() == 0u64 && !b.s.refocus
 }
 
 test "a missing Blood is told once, and no longer when it is there" {
