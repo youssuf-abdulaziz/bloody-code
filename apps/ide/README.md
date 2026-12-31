@@ -75,6 +75,10 @@ The server gives no help inside a function that has an error, and does not
 say where names of the standard library are defined. A file is sent to it when its tab is first shown. It is started again when it stops after running for a while, and
 "Blood: Restart Language Server" in the list of commands does it at any time.
 
+The arrows beside the line numbers fold what is indented below a line, in every language. `Ctrl+Shift+[` does it around the
+caret, further out each time, and `Ctrl+Shift+]` opens it again; "Fold All" and "Unfold All" are in the list of commands. The
+session remembers what is folded.
+
 `Ctrl+Shift+B` runs `blood check` for the project of the open file, and "Blood: Test" in the list of commands runs its
 tests. Both save changed files first, and their output shows in the Output panel (`Ctrl+Shift+U`), with "Stop" beside it. Errors
 and failed tests also go to the list of problems. `Enter` or a click on a blue line of the output goes to the place it
