@@ -1,6 +1,7 @@
 namespace ide
 
-// `--measure-typing [SCREENSHOT]`: types into the real window for ten seconds per file size and times
+// `--measure-typing [SCREENSHOT]`: types into the real window for ten seconds per file size, with all marks
+// on screen and the other threads at work, and times
 // each key from the moment it is due to enter the window's event queue until the GPU has finished the
 // frame showing it. A key delayed by a stall counts from when it was due, so stalls show. On Linux
 // `ui` cannot wait for the GPU, so there the time ends when the frame is handed over. The time before
@@ -9,6 +10,7 @@ namespace ide
 const KEY_INTERVAL_NS: u64 = 40_000_000u64
 const KEYS: u64 = 250u64
 const GIVE_UP_NS: u64 = 5_000_000_000u64
+/// Every line that is typed, with Enter after it.
 const TYPED: str = "let total(value) > 10 [a, b] // note; "
 
 struct Size { name: str, lines: u64, p95_ns: u64, p99_ns: u64 }
@@ -40,11 +42,16 @@ fn ms(ns: u64) -> str {
 
 /// Puts one character on the window's queue the way a real key press does.
 fn post_char(handle: u64, ch: u8) -> bool needs { ui.WindowHost } {
-    // The space bar is a named key; other characters arrive as text.
-    let space = ch == ' '
-    let kind = if space { ui.engine.EV_KEY } else { ui.engine.EV_TEXT }
-    let code = if space { ui.engine.HOST_KEY_SPACE.to_i64() } else { ch.to_i64() }
-    ui.WindowHost.post_event(handle, kind.to_u64(), 0u64, code, if space { 0i64 } else { code }) == 1u64
+    // The space bar and Enter are named keys; other characters arrive as text.
+    let named = ch == ' ' || ch == '\n'
+    let kind = if named { ui.engine.EV_KEY } else { ui.engine.EV_TEXT }
+    let code = if ch == ' ' { ui.engine.HOST_KEY_SPACE.to_i64() } else if named { ui.engine.HOST_KEY_ENTER.to_i64() } else { ch.to_i64() }
+    ui.WindowHost.post_event(handle, kind.to_u64(), 0u64, code, if named { 0i64 } else { code }) == 1u64
+}
+
+fn typed_key(i: u64) -> u8 {
+    let c = i % (TYPED.len() + 1u64)
+    if c == TYPED.len() { '\n' } else { TYPED.byte(c) }
 }
 
 fn frame_pending(mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
@@ -60,18 +67,25 @@ fn frame_drawn(mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
     ok
 }
 
-fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, size: Size) -> bool
+fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines, mut w: Waits, size: Size) -> bool
     needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
 {
     s.docs[0] = Document.new("sample.blood", sample_text(size.lines))
     let line = size.lines / 2u64 / 6u64 * 6u64 + 5u64
     s.docs[0].move_to(pos(line, 0), false)
+    // All that can be on screen beside the text: matches, problems, and the pair and the word at the caret.
+    s.language.files = [FileMarks { path: "sample.blood", marks: sample_marks(line) }]
+    s.draw_marks(0u64)
+    s.find.term.set("value")
+    s.find.open = true
+    s.focus = .Editor
+    s.refocus = true
     s.relayout()
     r.invalidate(ui.app.MAIN)
     // Let the first jump finish coloring, so only typing is timed.
     for _ in 0u64..2_000u64 {
-        let _ = turn(mut r, mut s, mut term, 0u64)
-        if s.docs[0].cache.valid_lines() > line && !frame_pending(mut r) { break }
+        let _ = step(mut r, mut s, mut term, mut b, l, 0u64)
+        if s.docs[0].cache.valid_lines() > line && !s.find_due() && !frame_pending(mut r) { break }
     }
     let handle = r.window_handle(ui.app.MAIN)
     let posted: Vec<u64> = []
@@ -84,14 +98,17 @@ fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Te
     let lost = 0u64
     while shown < KEYS && now() - start < KEYS * KEY_INTERVAL_NS + GIVE_UP_NS {
         if posted.len() < KEYS && now() >= start + posted.len() * KEY_INTERVAL_NS {
-            let ch = TYPED.byte(posted.len() % TYPED.len())
+            let ch = typed_key(posted.len())
             posted.push(start + posted.len() * KEY_INTERVAL_NS)
             if !post_char(handle, ch) { refused += 1u64 }
         }
         // The turn draws the text as it is now, and only then takes new keys.
         // Every key moves the caret by one, also one that steps over a closing bracket and changes no text.
-        let drawn = s.docs[0].caret.col
-        if !turn(mut r, mut s, mut term, if posted.len() > shown { 0u64 } else { 1u64 }) { return false }
+        let at = s.docs[0].caret
+        let drawn = (at.line - line) * (TYPED.len() + 1u64) + at.col
+        let began = now()
+        if !step(mut r, mut s, mut term, mut b, l, if posted.len() > shown { 0u64 } else { 1u64 }) { return false }
+        w.note(now() - began)
         if drawn > shown && !frame_pending(mut r) {
             if !frame_drawn(mut r) { lost += 1u64 }
             let sent = now()
@@ -105,8 +122,10 @@ fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Te
         }
     }
     let want = ""
-    for i in 0u64..posted.len() { let c = i % TYPED.len(); want.push(TYPED[c..c + 1u64]) }
-    let intact = refused == 0u64 && shown == KEYS && s.docs[0].buffer.line(line) == want
+    for i in 0u64..posted.len() { let ch = typed_key(i); want.push(if ch == '\n' { "\n" } else { let c = i % (TYPED.len() + 1u64); TYPED[c..c + 1u64] }) }
+    let got = ""
+    for i in line..s.docs[0].caret.line + 1u64 { if i > line { got.push("\n") }; got.push(s.docs[0].buffer.line(i)) }
+    let intact = refused == 0u64 && shown == KEYS && got == want
     times.sort()
     submitted.sort()
     let p95 = percentile(times, 95u64)
@@ -116,18 +135,21 @@ fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Te
     ok
 }
 
-/// Returns 0 when every size is within its limits, 1 when one is not, and 2 without a window.
-fn measure_typing(shot: str) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio } {
-    let s = App.new([])
-    let r = ui.app.Runner.open<ui.app.Main, Msg>()
-    defer r.close()
-    let term = Terminals {}
-    if !open_window(mut r, mut s, mut term) {
-        say("Could not open a window")
-        close_terminals(move term)
-        return 2u8
+/// An error or a warning on every third line around `line`, but not on it.
+fn sample_marks(line: u64) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    for n in 1u64..100u64 {
+        let severity: ide_editor.Severity = if n % 2u64 == 0u64 { .Error } else { .Warning }
+        for at in [line - n * 3u64, line + n * 3u64] { out.push(Mark { range: ide_editor.Range { start: pos(at, 0u64), end: pos(at, 40u64) }, severity, message: "sample" }) }
     }
-    let _ = turn(mut r, mut s, mut term, 0u64)
+    out
+}
+
+/// Types into files of three sizes. Whether every size is within its limits.
+fn measure_typing(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines, shot: str) -> bool
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
+{
+    let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut Waits {}, now(), |_s| true)
     say("typing in a live window, key due to ${if std.os.target() is .Linux { "frame handed over" } else { "GPU done" }}; window ${s.width}x${s.height} at scale ${s.scale}")
     let ok = true
     for size in [
@@ -135,17 +157,18 @@ fn measure_typing(shot: str) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialog
         Size { name: "100k lines", lines: 100_000, p95_ns: 33_000_000, p99_ns: 66_000_000 },
         Size { name: "1M lines", lines: 1_000_000, p95_ns: 33_000_000, p99_ns: 66_000_000 },
     ] {
-        if !measure_size(mut r, mut s, mut term, size) { ok = false }
+        let w = Waits {}
+        if !measure_size(mut r, mut s, mut term, mut b, l, mut w, size) { ok = false }
+        if !w.report("typing in ${size.name}") { ok = false }
+        if shot.len() > 0u64 && size.lines == 10_000u64 {
+            let saved = false
+            let _ = r.with_window(ui.app.MAIN) { mut sh => saved = sh.screenshot(shot) }
+            say(if saved { "screenshot saved to ${shot}" } else { "the screenshot could not be saved" })
+        }
     }
-    if shot.len() > 0u64 {
-        // One picture with the terminal running, to check the window by eye.
-        let _ = r.send(mut s, ui.app.MAIN, .ToggleTerminal, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
-        let until = now() + 2_000_000_000u64
-        while now() < until { if !turn(mut r, mut s, mut term, 8u64) { break } }
-        let saved = false
-        let _ = r.with_window(ui.app.MAIN) { mut sh => saved = sh.screenshot(shot) }
-        say(if saved { "screenshot saved to ${shot}" } else { "the screenshot could not be saved" })
-    }
-    close_terminals(move term)
-    if ok { 0u8 } else { 1u8 }
+    s.docs[0] = Document.new("", "")
+    s.language.files = []
+    s.close_find()
+    s.relayout()
+    ok
 }

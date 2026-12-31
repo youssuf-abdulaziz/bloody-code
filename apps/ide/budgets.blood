@@ -1,0 +1,222 @@
+namespace ide
+
+// `--measure-budgets`: measures the budgets of docs/mvp.md in the real app, with files of its own in a new
+// folder. Starts and kills are tried on other processes of the same app, the rest in one window.
+
+/// What the app does before it is there for the user.
+@derive(Copy, Eq, Show)
+enum Plan {
+    /// Nothing, which is how users start it.
+    Use
+    Typing
+    /// This process only starts others, one of them with `Window`.
+    Budgets
+    Window
+    /// Says when it is ready, and how much memory it uses after a while.
+    Start
+    /// Types until it is killed, and says each key.
+    Endless
+}
+
+fn Plan.named(arg: str) -> Option<Plan> {
+    match arg {
+        "--measure-typing" => .Some(.Typing)
+        "--measure-budgets" => .Some(.Budgets)
+        "--measure-window" => .Some(.Window)
+        "--measure-start" => .Some(.Start)
+        "--measure-endless" => .Some(.Endless)
+        _ => .None
+    }
+}
+
+const MS: u64 = 1_000_000u64
+/// Nothing may hold the window for longer.
+const MAX_WAIT_NS: u64 = 50_000_000u64
+/// What did not happen at all.
+const NEVER: u64 = 1_000_000_000_000_000u64
+const STARTS: u64 = 20u64
+const KILLS: u64 = 20u64
+const MAX_LOST_NS: u64 = 2_000_000_000u64
+const PATIENCE_NS: u64 = 30_000_000_000u64
+
+/// How long the window was busy without looking at new input.
+struct Waits {
+    turns: u64 = 0
+    longest: u64 = 0
+    /// Turns over the limit.
+    over: u64 = 0
+}
+
+fn Waits.note(mut w: Waits, ns: u64) {
+    w.turns += 1u64
+    if ns > w.longest { w.longest = ns }
+    if ns > MAX_WAIT_NS { w.over += 1u64 }
+}
+
+fn passed(ok: bool) -> str { if ok { "PASS" } else { "FAIL" } }
+
+fn Waits.report(w: Waits, name: str) -> bool needs { std.sys.Stdio } {
+    let ok = w.over == 0u64
+    say("  longest wait, ${name}: ${ms(w.longest)} ms, ${w.over} of ${w.turns} turns over ${ms(MAX_WAIT_NS)}, ${passed(ok)}")
+    ok
+}
+
+/// Compares one percentile of the times with its budget.
+fn report(name: str, times: Vec<u64>, percent: u64, limit: u64) -> bool needs { std.sys.Stdio } {
+    let sorted = times.clone()
+    sorted.sort()
+    let got = percentile(sorted, percent)
+    let ok = times.len() > 0u64 && got <= limit
+    say("${name}: n=${times.len()} p50=${ms(percentile(sorted, 50u64))} p${percent}=${ms(got)} max=${ms(percentile(sorted, 100u64))} ms, limit ${ms(limit)}, ${passed(ok)}")
+    ok
+}
+
+fn scratch_folder() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let temp = std.sys.temp_dir_for(std.path.host_flavor())
+    let dir = join_path(std.sys.Fs.resolve(temp) ?? temp, "bloody_code_measure_${std.sys.Process.pid()}_${now()}")
+    std.sys.Fs.make_dir_all(dir) ?? ()
+    dir
+}
+
+/// Puts `folders` folders with `files` empty files each into `root`.
+fn make_files(root: str, folders: u64, files: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for d in 0u64..folders {
+        let dir = join_path(root, "folder_${d}")
+        std.sys.Fs.make_dir_all(dir)?
+        for f in 0u64..files { std.sys.Fs.close(std.sys.Fs.open(join_path(dir, "file_${d}_${f}.blood"), .ReadWriteCreate)?) ?? () }
+    }
+}
+
+fn sample_space(folder: str, count: u64, lines: u64) -> Space needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    let files: Vec<OpenFile> = []
+    for i in 0u64..count {
+        let path = join_path(folder, "tab_${i}.blood")
+        std.sys.Fs.write(path, std.bytes.of_str(sample_text(lines)))?
+        files.push(OpenFile { path, line: 10u64, col: 0u64, anchor_line: 10u64, anchor_col: 0u64, top: 0u64, preview: false })
+    }
+    Space { folder: folder.clone(), files: files.clone(), shown: files[0].path.clone(), sidebar: true, terminal: false }
+}
+
+/// Starts this app again with another plan and `place` for what it keeps.
+fn run_again(flag: str, place: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    cmd.args = [flag.clone(), place.clone()]
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stderr = .Null
+    std.sys.spawn_io(cmd, options)?
+}
+
+/// What a line like `ready 12` says after its first word.
+fn said_number(lines: Vec<str>, word: str) -> Option<u64> {
+    for l in lines { if l.starts_with("${word} ") { return .Some(std.text.parse_u64(l[word.len() + 1u64..]) ?? return .None) } }
+    .None
+}
+
+/// Starts the app and reads what it says until it ends, or until `stop` says so. Returns the lines and when it was started and stopped.
+fn listen(flag: str, place: str, stop: |Vec<str>| -> bool) -> (Vec<str>, u64, u64) needs { std.sys.Process } fails { std.sys.IoError } {
+    let began = now()
+    let child = run_again(flag, place)?
+    let lines: Vec<str> = []
+    let rest = std.bytes.Bytes.new()
+    while now() - began < PATIENCE_NS && !stop(lines) {
+        let got = std.bytes.Bytes.new()
+        let more = try { child.read_stdout_within(mut got, 5u64 * MS)? > 0u64 } catch { std.sys.IoError { kind, .. } => kind is .TimedOut }
+        for line in split_output(got.view_of(), mut rest) { lines.push(line.clone()) }
+        if !more { break }
+    }
+    let ended = now()
+    // On Windows this ends it at once, elsewhere it is a kill that cannot be refused.
+    if (child.wait_within(0u64) ?? .None) is .None && !stop(lines) { let _ = child.wait_within(2_000u64 * MS) ?? .None }
+    child.abort()
+    (lines, began, ended)
+}
+
+fn measure_starts(name: str, place: str, limit: u64) -> bool needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let times: Vec<u64> = []
+    let memory = 0u64
+    for _ in 0u64..STARTS {
+        let (lines, began, _) = listen("--measure-start", place, |_lines| false)?
+        times.push(if said_number(lines, "ready") is .Some(at) && at > began { at - began } else { NEVER })
+        memory = std.num.max<u64>(memory, said_number(lines, "memory") ?? NEVER)
+    }
+    say("${name}: the first took ${ms(times[0])} ms, memory at most ${memory / 1_048_576u64} MB")
+    report(name, times, 90u64, limit)
+}
+
+/// Kills the app while it types and looks at what can be recovered.
+fn measure_kills(root: str) -> bool needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let lost: Vec<u64> = []
+    let whole = true
+    for i in 0u64..KILLS {
+        let place = join_path(root, "kill_${i}")
+        std.sys.Fs.make_dir_all(place)?
+        // Spread over the second between two copies.
+        let typed = 60u64 + i * 7u64
+        let (lines, _, ended) = listen("--measure-endless", place, |lines| lines.len() >= typed)?
+        let kept = ""
+        let after = App.new([])
+        for e in std.sys.Fs.list(join_path(place, "Backups"))? { if e.kind == .Dir { let _ = read_backups(mut after, join_path(join_path(place, "Backups"), e.name)) } }
+        for snap in after.recovered { if snap.text.len() > kept.len() { kept = snap.text.clone() } }
+        for k in 0u64..kept.len() { if kept.byte(k) != endless_key(k) { whole = false } }
+        // How old the first key was that is missing.
+        let missing = kept.len()
+        lost.push(if lines.len() < typed { NEVER } else if missing >= lines.len() { 0u64 } else {
+            let at = said_number([lines[missing].clone()], "key") ?? 0u64
+            if at > ended { 0u64 } else { ended - at }
+        })
+    }
+    let fine = report("typing lost by a kill", lost, 100u64, MAX_LOST_NS)
+    if !whole { say("a copy had other text than was typed, FAIL") }
+    fine && whole
+}
+
+fn endless_key(i: u64) -> u8 { 'a' + (i % 26u64).to_u8() }
+
+fn measure_budgets() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    let root = scratch_folder()
+    let ok = try { measure_all(root)? } catch { std.sys.IoError { kind, .. } => { say("Could not measure: ${kind.message()}"); false } }
+    std.sys.Fs.remove_tree(root) ?? ()
+    if ok { 0u8 } else { 1u8 }
+}
+
+fn measure_all(root: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    let ok = true
+    for (name, count, limit) in [("start with 10 tabs", 10u64, 1_500u64 * MS), ("start with 3 tabs", 3u64, 1_500u64 * MS), ("start with nothing", 0u64, 800u64 * MS)] {
+        let place = join_path(root, "start_${count}")
+        std.sys.Fs.make_dir_all(place)?
+        if count > 0u64 { write_space(join_path(place, SESSION_NAME), sample_space(join_path(place, "files"), count, 1_000u64)?)? }
+        if !measure_starts(name, place, limit)? { ok = false }
+    }
+    if !measure_kills(root)? { ok = false }
+    make_files(join_path(root, "small"), 100u64, 100u64)?
+    make_files(join_path(root, "flat"), 1u64, 10_000u64)?
+    make_files(join_path(root, "large"), 500u64, 100u64)?
+    let _ = sample_space(join_path(root, "tabs"), 10u64, 1_000u64)?
+    // A line has 26 bytes on average.
+    std.sys.Fs.write(join_path(root, "1mb.blood"), std.bytes.of_str(sample_text(40_000u64)))?
+    std.sys.Fs.write(join_path(root, "10mb.blood"), std.bytes.of_str(sample_text(400_000u64)))?
+    let (lines, _, _) = listen_long("--measure-window", root)?
+    for l in lines { if l.contains("FAIL") { ok = false } }
+    say("budgets: ${passed(ok)}")
+    ok
+}
+
+/// Passes on what the window says.
+fn listen_long(flag: str, place: str) -> (Vec<str>, u64, u64) needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let began = now()
+    let child = run_again(flag, place)?
+    let lines: Vec<str> = []
+    let rest = std.bytes.Bytes.new()
+    while now() - began < 20u64 * PATIENCE_NS {
+        let got = std.bytes.Bytes.new()
+        let more = try { child.read_stdout_within(mut got, 100u64 * MS)? > 0u64 } catch { std.sys.IoError { kind, .. } => kind is .TimedOut }
+        for line in split_output(got.view_of(), mut rest) { say(line); lines.push(line.clone()) }
+        if !more { break }
+    }
+    let code = child.wait_within(5_000u64 * MS) ?? .None
+    if !(code is .Some(.Code { code: 0 })) { lines.push("FAIL"); say("the window did not end well, FAIL") }
+    child.abort()
+    (lines, began, now())
+}

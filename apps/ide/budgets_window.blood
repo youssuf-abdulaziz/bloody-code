@@ -1,0 +1,211 @@
+namespace ide
+
+// The part of `--measure-budgets` that happens inside a window, with all threads at work.
+
+/// Does what `plan` says. False when a budget was missed.
+fn carry_out(plan: Plan, shot: str, mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines) -> bool
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
+{
+    let ok = true
+    match plan {
+        .Use | .Budgets => return true
+        .Typing => ok = measure_typing(mut r, mut s, mut term, mut b, l, shot)
+        .Window => ok = measure_window(mut r, mut s, mut term, mut b, l)
+        .Start => {
+            let w = Waits {}
+            let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| s.docs[s.active].colored && s.tree.waiting == 0u64)
+            say("ready ${now()}")
+            let rested = now() + 1_500u64 * MS
+            while now() < rested && step(mut r, mut s, mut term, mut b, l, IDLE_WAIT_MS) {}
+            say("memory ${std.perf.rss_bytes() ?? NEVER}")
+        }
+        .Endless => {
+            let handle = r.window_handle(ui.app.MAIN)
+            let seen = 0u64
+            let posted = 0u64
+            let next = now()
+            while step(mut r, mut s, mut term, mut b, l, 1u64) {
+                if posted == seen && now() >= next { let _ = post_char(handle, endless_key(posted)); posted += 1u64; next = now() + KEY_INTERVAL_NS }
+                if s.docs[s.active].caret.col > seen { seen += 1u64; say("key ${now()}") }
+            }
+        }
+    }
+    // Nobody is asked about the text that was typed here.
+    s.quit = true
+    ok
+}
+
+/// Runs the app until a frame is on screen that was drawn while `ready` held. Returns the time since `from`.
+fn until_drawn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines, mut w: Waits, from: u64, ready: |App| -> bool) -> u64
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env }
+{
+    r.invalidate(ui.app.MAIN)
+    while now() - from < PATIENCE_NS / 3u64 {
+        let was = ready(s)
+        let began = now()
+        if !step(mut r, mut s, mut term, mut b, l, 0u64) { return NEVER }
+        w.note(now() - began)
+        if was && !frame_pending(mut r) {
+            while ui.WindowHost.gpu_fence(r.window_handle(ui.app.MAIN), 0u64) != 0u64 {}
+            return now() - from
+        }
+    }
+    NEVER
+}
+
+/// Lets the app do what `msg` asks for, as after a key or a click.
+fn act(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut w: Waits, move msg: Msg) needs { ui.WindowHost } {
+    let began = now()
+    let _ = r.send(mut s, ui.app.MAIN, move msg, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
+    w.note(now() - began)
+}
+
+fn measure_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines) -> bool
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
+{
+    let ok = true
+    let root = folder_of(s.yours.path)
+    let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut Waits {}, now(), |_s| true)
+
+    for (name, folder, rows) in [("open a folder with 10,000 files in 100 folders", join_path(root, "small"), 100u64), ("open a folder with 10,000 files in one", join_path(join_path(root, "flat"), "folder_0"), 10_000u64)] {
+        let w = Waits {}
+        let from = now()
+        s.switch_folder(folder)
+        w.note(now() - from)
+        let took = until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.tree.rows.len() >= rows)
+        if !report(name, [took], 100u64, 1_000u64 * MS) { ok = false }
+        for _ in 0u64..100u64 {
+            act(mut r, mut s, mut w, .TreeWheel { dy: 300.0, precise: true })
+            let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |_s| true)
+        }
+        let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| !s.index.waiting && !s.index.ask)
+        if !w.report("this folder and its scrolling") { ok = false }
+    }
+
+    let w = Waits {}
+    s.switch_folder(join_path(root, "large"))
+    let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| s.tree.rows.len() >= 500u64 && !s.index.waiting && s.index.files.len() >= 50_000u64)
+    let first = s.tree.rows[0].path.clone()
+    let from = now()
+    s.tree.unfold(first)
+    w.note(now() - from)
+    let took = until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.tree.rows.len() >= 600u64)
+    if !report("unfold a folder with 100 files", [took], 100u64, 50u64 * MS) { ok = false }
+    act(mut r, mut s, mut w, .Pick { act: .Open { text: "" } })
+    let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| !s.index.waiting && !s.index.ask)
+    let times: Vec<u64> = []
+    for text in ["f", "fi", "file", "file_", "file_4", "file_42", "file_421", "42 7", "folder_9 file", "e_3 5"] {
+        let from = now()
+        if std.mem.take(mut s.pick) is .Some(p) { p.field.set(text); s.pick = .Some(move p) }
+        s.fill_pick()
+        w.note(now() - from)
+        times.push(until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.pick is .Some(p) && p.rows.len() > 0u64))
+    }
+    act(mut r, mut s, mut w, .Pick { act: .Close })
+    if !report("quick open among 50,000 files", times, 95u64, 100u64 * MS) { ok = false }
+    times = []
+    for text in [">", ">o", ">op", ">save", ">tog"] {
+        let from = now()
+        act(mut r, mut s, mut w, .Pick { act: .Open { text: text.clone() } })
+        times.push(until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.pick is .Some(p) && p.rows.len() > 0u64))
+        act(mut r, mut s, mut w, .Pick { act: .Close })
+    }
+    if !report("command palette", times, 95u64, 100u64 * MS) { ok = false }
+    if !w.report("50,000 files") { ok = false }
+    s.switch_folder(join_path(root, "tabs"))
+
+    for (name, file, limit) in [("open 1 MB", "1mb.blood", 200u64), ("open 10 MB", "10mb.blood", 800u64)] {
+        let w = Waits {}
+        let from = now()
+        s.open_path(join_path(root, file))
+        w.note(now() - from)
+        let took = until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.docs[s.active].colored)
+        if !report(name, [took], 100u64, limit * MS) { ok = false }
+        if !w.report(name) { ok = false }
+        w = Waits {}
+        for i in 0u64..200u64 {
+            act(mut r, mut s, mut w, .EditorWheel { dx: 0.0, dy: if i < 150u64 { 900.0 } else { -20_000.0 }, precise: true })
+            let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |_s| true)
+        }
+        if !w.report("scrolling there") { ok = false }
+        w = Waits {}
+        act(mut r, mut s, mut w, .EditorText { text: "x" })
+        // Long enough for a copy of the unsaved text.
+        let until = now() + 3_000u64 * MS
+        while now() < until { let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |_s| true) }
+        if !w.report("copying it for recovery") { ok = false }
+        w = Waits {}
+        act(mut r, mut s, mut w, .Save { rename: false })
+        let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| !s.docs[s.active].buffer.is_modified())
+        if !w.report("saving it") { ok = false }
+    }
+
+    let w = Waits {}
+    s.open_path(join_path(root, "1mb.blood"))
+    act(mut r, mut s, mut w, .Find { act: .Open { replace: false } })
+    for (name, regex, terms) in [("find", false, ["value", "total", "note", "adjust", "fn compute_39999", "u64"]), ("find with an expression", true, ["va\\w+", "tot[a-z]l", "compute_\\d+9", "\\d+u64", "let \\w+ =", "ad.ust"])] {
+        let firsts: Vec<u64> = []
+        let updates: Vec<u64> = []
+        for wanted in terms {
+            let from = now()
+            s.find.regex = regex
+            s.find.term.set(wanted)
+            s.forget_matches()
+            s.jump_here()
+            firsts.push(until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.docs[s.active].decorations.current_match is .Some(_) || !s.find_due()))
+            let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| !s.find_due())
+            let from = now()
+            s.type_text("x")
+            updates.push(until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| !s.find_due()))
+        }
+        if !report("${name}: first match in 1 MB", firsts, 95u64, 100u64 * MS) { ok = false }
+        if !report("${name}: after a change", updates, 95u64, 50u64 * MS) { ok = false }
+    }
+    s.find.regex = false
+    s.find.term.set("value")
+    s.find.with.set("worth")
+    let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| !s.find_due())
+    if !w.report("finding") { ok = false }
+    w = Waits {}
+    let from = now()
+    s.replace_every()
+    w.note(now() - from)
+    let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| !s.find_due())
+    if !w.report("Replace All in 1 MB") { ok = false }
+    s.close_find()
+
+    w = Waits {}
+    let text = Document.new("", sample_text(10_000u64))
+    s.add_document(move text)
+    s.docs[s.active].move_to(pos(5_003u64, 0u64), false)
+    act(mut r, mut s, mut w, .EditorKey { key: .Enter, mods: ui.Mods {} })
+    act(mut r, mut s, mut w, .FocusPane { pane: .Editor })
+    let _ = until_drawn(mut r, mut s, mut term, mut b, l, mut w, now(), |s| s.docs[s.active].colored)
+    let times: Vec<u64> = []
+    for i in 0u64..40u64 {
+        let word = ["to", "co", "va", "ad"][i % 4u64]
+        act(mut r, mut s, mut w, .EditorText { text: word[0u64..1u64].clone() })
+        act(mut r, mut s, mut w, .EditorText { text: word[1u64..].clone() })
+        // The pause after typing is not part of it.
+        let from = now()
+        s.suggest.since = .Some(from - SUGGEST_AFTER_NS)
+        times.push(until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.suggest.open))
+        s.close_suggest()
+        // A word that is there already is not offered.
+        for _ in 0u64..2u64 { act(mut r, mut s, mut w, .EditorKey { key: .Backspace, mods: ui.Mods {} }) }
+    }
+    if !report("words to complete, 10,000 lines", times, 95u64, 50u64 * MS) { ok = false }
+    if !w.report("completing words") { ok = false }
+
+    w = Waits {}
+    for i in 0u64..10u64 { s.open_path(join_path(join_path(root, "tabs"), "tab_${i}.blood")) }
+    let times: Vec<u64> = []
+    for i in 0u64..40u64 {
+        let from = now()
+        act(mut r, mut s, mut w, .SelectTab { index: i % s.docs.len() })
+        times.push(until_drawn(mut r, mut s, mut term, mut b, l, mut w, from, |s| s.docs[s.active].colored))
+    }
+    if !report("another tab", times, 95u64, 50u64 * MS) { ok = false }
+    if !w.report("tabs") { ok = false }
+    ok
+}
