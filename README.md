@@ -43,6 +43,6 @@ The plans, the architecture and the state of the work are in [docs](docs/README.
 
 ## License
 
-[LICENSE_NAME](LICENSE). What others wrote and Bloody Code contains is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+The license of Bloody Code is in [LICENSE](LICENSE). What others wrote and Bloody Code contains is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Bloody Code is an independent project. It is not made or endorsed by Microsoft, and contains no code of VS Code.

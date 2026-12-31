@@ -95,7 +95,7 @@ Timelines assume **4–6 engineers** plus part-time design; they are indicative,
 1. **Extension runtime exception.** Recommended: a Node-compatible sidecar (ADR 0001, still proposed — owner sign-off not explicitly recorded; planning proceeded on the documented default). S4 recommends reusing the MIT Code-OSS extension host on Electron-as-Node, but the binding choice is deferred to Phase 4 after a boot test, license review, and ADR; Phase 5 cannot begin without it.
 2. **MVP platform.** Windows 11 x64 is conditionally selected at Gate 0 (development machine; Blood `ui` on Windows is experimental). The live-paint/input validation can still invoke the fallback: Linux x64 first, then macOS arm64.
 3. **MVP scope.** Assumed: a Blood-first editor that also edits generic text and config files. If the MVP must be a general-purpose editor for any language, add roughly 4–6 weeks; no change has been requested.
-4. **Repository license.** LICENSE_NAME, chosen on 2026-12-31. See [LICENSE](../LICENSE) and [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
+4. **Repository license.** In [LICENSE](../LICENSE), with what others wrote in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
 
 ## Next action
 

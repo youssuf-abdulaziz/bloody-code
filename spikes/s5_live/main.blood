@@ -72,7 +72,7 @@ fn run_probe() -> u8 needs { std.sys.Stdio, ui.WindowHost } {
         let p1 = now()
         let f2 = ui.WindowHost.gpu_fence(handle, 0)
         say("step_kind=${k2} present_us=${us2} present_ns=${p1 - p0} fence=${f2}")
-        let shot = sh.screenshot("C:\\Users\\Youssuf\\AppData\\Local\\Temp\\opencode\\s5_live_probe.png")
+        let shot = sh.screenshot("C:\\Users\\me\\AppData\\Local\\Temp\\opencode\\s5_live_probe.png")
         say("shot=${shot}")
         sh.close()
         0u8
