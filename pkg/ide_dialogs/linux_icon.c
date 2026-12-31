@@ -73,34 +73,51 @@ static int has_wayland(void) {
     return there;
 }
 
-/* Gives the icon to every window of this process below `parent`, and says to how many. A window manager puts a frame
- * or two around a window, so it can be some levels down. Everything of one level is asked at once. */
-static int64_t give(xcb_connection_t *x, xcb_window_t parent, xcb_atom_t pid, xcb_atom_t icon, int levels) {
-    xcb_query_tree_reply_t *tree = xcb_query_tree_reply(x, xcb_query_tree(x, parent), NULL);
-    if (!tree) return 0;
+/* Gives the icon to the window of this process below `root`, and says to how many. A window manager puts a frame or two
+ * around a window, so it can be some levels down. A whole level is asked at once, because every answer that is waited
+ * for takes long when the screen is on another computer. */
+static int64_t give(xcb_connection_t *x, xcb_window_t root, xcb_atom_t pid, xcb_atom_t icon) {
     int64_t given = 0;
-    int n = xcb_query_tree_children_length(tree);
-    const xcb_window_t *child = xcb_query_tree_children(tree);
-    xcb_get_property_cookie_t *asked = n > 0 ? calloc((size_t)n, sizeof *asked) : NULL;
-    if (asked) {
-        for (int i = 0; i < n; i++) asked[i] = xcb_get_property(x, 0, child[i], pid, XCB_ATOM_CARDINAL, 0, 1);
-        for (int i = 0; i < n; i++) {
+    size_t n = 1;
+    xcb_window_t *level = malloc(sizeof *level);
+    if (level) *level = root;
+    for (int depth = 0; depth < 3 && level && n && !given; depth++) {
+        xcb_query_tree_cookie_t *trees = calloc(n, sizeof *trees);
+        xcb_window_t *next = NULL;
+        size_t found = 0;
+        for (size_t i = 0; trees && i < n; i++) trees[i] = xcb_query_tree(x, level[i]);
+        for (size_t i = 0; trees && i < n; i++) {
+            xcb_query_tree_reply_t *tree = xcb_query_tree_reply(x, trees[i], NULL);
+            size_t more = tree ? (size_t)xcb_query_tree_children_length(tree) : 0;
+            xcb_window_t *grown = more ? realloc(next, (found + more) * sizeof *next) : NULL;
+            if (grown) {
+                next = grown;
+                memcpy(next + found, xcb_query_tree_children(tree), more * sizeof *next);
+                found += more;
+            }
+            free(tree);
+        }
+        free(trees);
+        free(level);
+        level = next;
+        n = found;
+        xcb_get_property_cookie_t *asked = n ? calloc(n, sizeof *asked) : NULL;
+        for (size_t i = 0; asked && i < n; i++) asked[i] = xcb_get_property(x, 0, level[i], pid, XCB_ATOM_CARDINAL, 0, 1);
+        for (size_t i = 0; asked && i < n; i++) {
             xcb_get_property_reply_t *r = xcb_get_property_reply(x, asked[i], NULL);
             uint32_t owner = 0;
             if (r && r->format == 32 && xcb_get_property_value_length(r) == 4) memcpy(&owner, xcb_get_property_value(r), 4);
             free(r);
-            if (owner == (uint32_t)getpid() && is_own(x, child[i])) {
-                xcb_void_cookie_t sent = xcb_change_property_checked(x, XCB_PROP_MODE_REPLACE, child[i], icon, XCB_ATOM_CARDINAL, 32,
-                                                                     sizeof icon_pixels / sizeof icon_pixels[0], icon_pixels);
-                xcb_generic_error_t *wrong = xcb_request_check(x, sent);
-                if (!wrong) given++;
-                free(wrong);
-            }
+            if (owner != (uint32_t)getpid() || !is_own(x, level[i])) continue;
+            xcb_void_cookie_t sent = xcb_change_property_checked(x, XCB_PROP_MODE_REPLACE, level[i], icon, XCB_ATOM_CARDINAL, 32,
+                                                                 sizeof icon_pixels / sizeof icon_pixels[0], icon_pixels);
+            xcb_generic_error_t *wrong = xcb_request_check(x, sent);
+            if (!wrong) given++;
+            free(wrong);
         }
         free(asked);
-        for (int i = 0; i < n && !given && levels > 1; i++) given += give(x, child[i], pid, icon, levels - 1);
     }
-    free(tree);
+    free(level);
     return given;
 }
 
@@ -112,7 +129,7 @@ int64_t ide_dialog_show_icon(void) {
     if (!xcb_connection_has_error(x)) {
         xcb_atom_t pid = atom(x, "_NET_WM_PID"), icon = atom(x, "_NET_WM_ICON");
         if (pid && icon) {
-            for (xcb_screen_iterator_t s = xcb_setup_roots_iterator(xcb_get_setup(x)); s.rem && !given; xcb_screen_next(&s)) given = give(x, s.data->root, pid, icon, 3);
+            for (xcb_screen_iterator_t s = xcb_setup_roots_iterator(xcb_get_setup(x)); s.rem && !given; xcb_screen_next(&s)) given = give(x, s.data->root, pid, icon);
         }
     }
     xcb_disconnect(x);
