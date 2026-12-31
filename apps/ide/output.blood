@@ -54,6 +54,8 @@ struct LogView {
     edits: Vec<Edited> = []
     /// Problems from the last run that ended.
     found: Vec<FileMarks> = []
+    /// Where the tests are that failed without saying where.
+    places: Vec<(str, Place)> = []
 }
 
 @derive(Copy)

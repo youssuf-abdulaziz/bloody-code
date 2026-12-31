@@ -150,7 +150,16 @@ fn Bench.act_out(mut b: Bench, beside: Beside, root: str) -> str needs { std.sys
     b.serve_all()
     b.press('s')
     if on_disk(notes) != b.text().replace("\n", "\r\n") || !on_disk(notes).contains("mine ") { return "10: saved ${on_disk(notes)}, ${b.s.status}" }
-    // 8: the tests of the project pass.
+    // 8: a test that fails without a place is found in its file.
+    let lost = join_path(join_path(root, "src"), "lost_tests.blood")
+    put(lost, "namespace sample\n\ntest \"looks for nothing\" {\n    let none: Vec<u64> = []\n    let _ = none.get(0u64)?\n}\n")
+    b.s.want_tool(.Start { log: .Tests })
+    if !b.live(beside, .Finished { log: .Tests }) || b.s.status != "1 test failed, 1 passed" { return "8: with a failing test they say ${b.s.status}" }
+    b.key(.F { n: 8u8 }, ui.Mods {})
+    b.serve_all()
+    if b.s.docs[b.s.active].path != lost || b.caret().0 != 2u64 { return "8: F8 went to ${b.s.docs[b.s.active].name()} ${b.caret().0}" }
+    std.sys.Fs.remove(lost) ?? ()
+    // Then the tests of the project pass.
     b.s.want_tool(.Start { log: .Tests })
     if !b.live(beside, .Finished { log: .Tests }) || b.s.status != "The test passed" { return "8: the tests say ${b.s.status}" }
     ""

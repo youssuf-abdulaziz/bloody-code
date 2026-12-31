@@ -11,6 +11,10 @@ const SIGTERM: i32 = 15i32
 const MAX_LAST_READS: u64 = 1_000u64
 /// Of a longer line only the start is kept.
 const MAX_LOG_LINE: u64 = 2_000u64
+/// Lines of the tests that are looked through for failures without a place.
+const MAX_READ_BACK: u64 = 100_000u64
+/// Files and folders that are looked at to find where a test is.
+const MAX_SEARCHED: u64 = 20_000u64
 /// Problems kept from one run.
 const MAX_FINDINGS: u64 = 500u64
 
@@ -39,7 +43,12 @@ enum ToolEnd {
     Failed { why: str }
 }
 
-enum ToolNews { Lines { lines: Vec<str> }, Ended { how: ToolEnd } }
+enum ToolNews {
+    Lines { lines: Vec<str> }
+    /// Where the tests are that failed without saying where, by name. Comes before the end.
+    Places { places: Vec<(str, Place)> }
+    Ended { how: ToolEnd }
+}
 
 struct ToolSays {
     log: Log
@@ -51,7 +60,7 @@ struct ToolSays {
 fn next_tool_ask(asks: std.sync.Channel<ToolAsk>) -> Option<ToolAsk> { try { .Some(asks.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
 
 /// Runs one command at a time until `asks` closes. Made for a thread of its own.
-fn run_tools(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>) needs { std.sys.Process } {
+fn run_tools(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>) needs { std.sys.Process, std.sys.Fs } {
     let next = next_tool_ask(asks)
     while std.mem.take(mut next) is .Some(ask) {
         next = if ask is .Start { run, program, args, folder } { run_tool(log, asks, says, run, program, args, folder) } else { next_tool_ask(asks) }
@@ -82,7 +91,7 @@ fn split_output(bytes: [u8], mut rest: std.bytes.Bytes) -> Vec<str> {
 }
 
 /// Runs one command until it ends or something else is asked for. Returns what to do after it.
-fn run_tool(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>, run: u64, program: str, args: Vec<str>, folder: str) -> Option<ToolAsk> needs { std.sys.Process } {
+fn run_tool(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>, run: u64, program: str, args: Vec<str>, folder: str) -> Option<ToolAsk> needs { std.sys.Process, std.sys.Fs } {
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
     cmd.cwd = folder.clone()
@@ -94,6 +103,8 @@ fn run_tool(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<To
     }
     let rest = std.bytes.Bytes.new()
     let reads = true
+    // What the tests said, to look for the places of those that failed.
+    let kept: Vec<str> = []
     loop {
         match asks.try_recv() {
             .Ok(ask) => { end_tool(move child); let _ = says.send(ToolSays { log, run, news: .Ended { how: .Stopped } }); return .Some(move ask) }
@@ -104,6 +115,7 @@ fn run_tool(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<To
             let got = std.bytes.Bytes.new()
             try { if child.read_stdout_within(mut got, TOOL_LISTEN_NS)? == 0u64 { reads = false } else { quiet = false } } catch { std.sys.IoError { kind, .. } => { if !(kind is .TimedOut) { reads = false } } }
             let lines = split_output(got.view_of(), mut rest)
+            keep_lines(log, mut kept, lines)
             if lines.len() > 0u64 { let _ = says.send(ToolSays { log, run, news: .Lines { lines } }) }
         }
         // A program that it left behind can hold the output open.
@@ -115,13 +127,76 @@ fn run_tool(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<To
         let got = std.bytes.Bytes.new()
         reads = (child.read_stdout_within(mut got, TOOL_LISTEN_NS) ?? 0u64) > 0u64
         let lines = split_output(got.view_of(), mut rest)
+        keep_lines(log, mut kept, lines)
         if lines.len() > 0u64 { let _ = says.send(ToolSays { log, run, news: .Lines { lines } }) }
     }
     let last = std.text.from_utf8_lossy(rest.view_of()).trim_end().clone()
     if last.len() > 0u64 { let _ = says.send(ToolSays { log, run, news: .Lines { lines: [last] } }) }
+    let lost = lost_tests(kept)
+    if lost.len() > 0u64 { let _ = says.send(ToolSays { log, run, news: .Places { places: find_tests(folder, lost) } }) }
     let how: ToolEnd = match child.close_exit() ?? .Unknown { .Code { code } => .Code { code }, _ => .Killed }
     let _ = says.send(ToolSays { log, run, news: .Ended { how } })
     next_tool_ask(asks)
+}
+
+fn keep_lines(log: Log, mut kept: Vec<str>, lines: Vec<str>) {
+    if log != .Tests { return }
+    for l in lines { if kept.len() < MAX_READ_BACK { kept.push(l.clone()) } }
+}
+
+/// The names of the tests that failed without saying where.
+fn lost_tests(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let name = ""
+    for i in 0u64..lines.len() {
+        if out.len() >= MAX_FINDINGS { break }
+        if is_test_line(lines[i]) { name = before_last(lines[i], " (depth ") } else if is_failure(lines[i]) && read_failure(name, lines, i) is .None && !out.contains(name) { out.push(name.clone()) }
+    }
+    out
+}
+
+/// Looks for the tests with these names in the Blood files under `top`.
+fn find_tests(top: str, names: Vec<str>) -> Vec<(str, Place)> needs { std.sys.Fs } {
+    let out: Vec<(str, Place)> = []
+    let folders: Vec<str> = [top.clone()]
+    let seen = 0u64
+    while folders.len() > 0u64 {
+        let folder = folders.pop() ?? break
+        let entries = std.sys.Fs.list(folder) ?? []
+        for e in entries {
+            seen += 1u64
+            if seen > MAX_SEARCHED || out.len() >= names.len() { return out }
+            if e.name.starts_with(".") || e.name == "node_modules" { continue }
+            let path = join_path(folder, e.name)
+            if e.kind == .Dir { folders.push(path); continue }
+            if e.kind != .File || !e.name.ends_with(".blood") { continue }
+            let text = std.sys.Fs.read_text(path) ?? ""
+            for found in tests_in(text, names) { out.push((found.0.clone(), Place { path: path.clone(), line: found.1 })) }
+        }
+    }
+    out
+}
+
+/// Which of these tests a file has, with their lines, counted from 1.
+fn tests_in(text: str, names: Vec<str>) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    let .Some(main) = program_name(text) else { return out }
+    // With the dot.
+    let space = main[..main.len() - "main".len()].clone()
+    let starts: Vec<(str, str)> = []
+    for name in names {
+        if !name.starts_with(space) { continue }
+        let title = name[space.len()..].clone().replace("\\", "\\\\").replace("\"", "\\\"")
+        starts.push((name.clone(), "test \"${title}\""))
+    }
+    if starts.len() == 0u64 { return out }
+    let n = 0u64
+    for line in text.split("\n") {
+        n += 1u64
+        if !line.starts_with("test ") { continue }
+        for s in starts { if line.starts_with(s.1) { out.push((s.0.clone(), n)) } }
+    }
+    out
 }
 
 /// A place in a file as Blood writes it, counted from 1. `column` is 0 when there is none.
@@ -208,6 +283,31 @@ fn read_error(line: str) -> Option<Finding> {
     .Some(Finding { place, message })
 }
 
+/// The line with the name of a test, before what it did.
+fn is_test_line(line: str) -> bool { !line.starts_with(" ") && line.contains(" (depth ") }
+
+fn is_failure(line: str) -> bool {
+    for how in ["fail", "timeout", "crash"] { if line.starts_with("  ${how} cases=") { return true } }
+    false
+}
+
+/// Whether the block about one test ends before this line.
+fn ends_failure(line: str) -> bool { line.starts_with("  rerun: ") || line.starts_with("listed=") || line.starts_with("ok listed=") || is_test_line(line) || is_failure(line) }
+
+/// Why a test failed that does not say where: `exit 3`, `case timed out after 300 ms`, or an error it returned.
+fn read_reason(name: str, lines: Vec<str>, from: u64) -> str {
+    let last = ""
+    for i in from..lines.len() {
+        if i > from && ends_failure(lines[i]) { break }
+        if lines[i].trim().len() > 0u64 { last = lines[i].clone() }
+    }
+    if is_failure(last) { last = after_first(last, ": ") ?? "" }
+    if after_last(last, "blood failure: ") is .Some(rest) { last = rest }
+    last = last.trim().replace("test ${name} ", "").replace("case timed out", "timed out").replace(", propagated by '?' or 'fail'", "")
+    if last.ends_with(":") { last = last[..last.len() - 1u64].clone() }
+    if last.len() > 0u64 { last } else { "no reason given" }
+}
+
 /// A test that failed: `  fail cases=1: blood failure: assert failed in demo:demo.one (path:line)`, or a trap,
 /// which has ` at path:line: more` in place of the brackets. What the test printed comes before that, on
 /// the same line and on more of them.
@@ -215,7 +315,7 @@ fn read_failure(name: str, lines: Vec<str>, from: u64) -> Option<Finding> {
     let line = ""
     let next = ""
     for i in from..lines.len() {
-        if i > from && (lines[i].starts_with("  rerun: ") || lines[i].starts_with("listed=") || lines[i].starts_with("ok listed=") || lines[i].starts_with("  fail cases=")) { break }
+        if i > from && ends_failure(lines[i]) { break }
         for mark in ["blood failure: ", "blood trap: "] {
             if after_last(lines[i], mark) is .Some(rest) { line = "${mark}${rest}"; next = if i + 1u64 < lines.len() { lines[i + 1u64].clone() } else { "" } }
         }
@@ -243,17 +343,21 @@ fn read_failure(name: str, lines: Vec<str>, from: u64) -> Option<Finding> {
 
 fn before_last(text: str, mark: str) -> str { try { text[..text.rfind(mark)?].clone() } catch { std.NotFound { .. } => text.clone() } }
 
-/// Everything in the output that can be shown at its place, by file. `folder` is where the command ran.
-fn read_findings(lines: Vec<str>, folder: str) -> Vec<FileMarks> {
+/// Everything in the output that can be shown at its place, by file. `folder` is where the command ran, and
+/// `places` is where the tests are that do not say it.
+fn read_findings(lines: Vec<str>, folder: str, places: Vec<(str, Place)>) -> Vec<FileMarks> {
     let out: Vec<FileMarks> = []
     let test_name = ""
     let n = 0u64
     for i in 0u64..lines.len() {
         let line = lines[i]
         if n >= MAX_FINDINGS { break }
-        if !line.starts_with(" ") && line.contains(" (depth ") { test_name = before_last(line, " (depth "); continue }
-        let failed = line.starts_with("  fail cases=")
+        if is_test_line(line) { test_name = before_last(line, " (depth "); continue }
+        let failed = is_failure(line)
         let found: Option<Finding> = if failed { read_failure(test_name, lines, i) } else if read_error(line) is .Some(e) { .Some(e.clone()) } else { read_mistake(line) }
+        if failed && found is .None {
+            for p in places { if p.0 == test_name { found = .Some(Finding { place: p.1.clone(), message: "Test \"${test_name}\" failed: ${read_reason(test_name, lines, i)}" }) } }
+        }
         let .Some(f) = move found else { continue }
         let path = if is_whole(f.place.path) { f.place.path.clone() } else { join_path(folder, if std.os.target() is .Windows { f.place.path.replace("/", "\\") } else { f.place.path }) }
         let start = pos(f.place.line - 1u64, if f.place.column > 0u64 { f.place.column - 1u64 } else { 0u64 })
@@ -474,10 +578,11 @@ fn App.hear_tool(mut s: App, move said: ToolSays) {
     if said.run != s.logs[k].run { return }
     match move said.news {
         .Lines { lines } => s.log(said.log, move lines)
+        .Places { places } => { s.logs[k].places = move places }
         .Ended { how } => {
             let took = (now() - s.logs[k].since) / 100_000_000u64
             // A run that was stopped says nothing about what it did not get to.
-            if !(how is .Stopped) { s.logs[k].found = read_findings(s.logs[k].lines, s.logs[k].folder) }
+            if !(how is .Stopped) { s.logs[k].found = read_findings(s.logs[k].lines, s.logs[k].folder, s.logs[k].places) }
             for e in move std.mem.take(mut s.logs[k].edits) { if !(how is .Stopped) { for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, e.path) { follow_edits(mut s.logs[k].found[f].marks, e.edits, e.lines) } } } }
             // A check looks at everything, tests too.
             if said.log == .Check && how is .Code { .. } { s.forget_errors(Log.Tests.index(), .None) }

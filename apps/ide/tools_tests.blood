@@ -19,7 +19,7 @@ fn messages(files: Vec<FileMarks>) -> Vec<str> {
 }
 
 test "errors are read from what blood check prints" {
-    let found = read_findings(lines_of(CHECK_OUTPUT), "/w")
+    let found = read_findings(lines_of(CHECK_OUTPUT), "/w", [])
     assert messages(found) == [
         "a.blood:3:23 expected `u64`, found `str` (a.one)",
         "a.blood:9:5 no arm matches `Some`; add an arm for each, or a `_ =>` arm (a.miss)",
@@ -27,14 +27,14 @@ test "errors are read from what blood check prints" {
     ]
     assert found[0].path == (if std.os.target() is .Windows { join_path("/w", "pkg\\a\\a.blood") } else { "/w/pkg/a/a.blood" })
     // Said twice, listed once.
-    assert messages(read_findings(lines_of("${CHECK_OUTPUT}${CHECK_OUTPUT}"), "/w")).len() == 3u64
+    assert messages(read_findings(lines_of("${CHECK_OUTPUT}${CHECK_OUTPUT}"), "/w", [])).len() == 3u64
     assert verdict(.Check, .Code { code: 1u8 }, lines_of(CHECK_OUTPUT), 3u64) == "Blood found 3 errors"
     assert verdict(.Check, .Code { code: 0u8 }, ["ok: check"], 0u64) == "Blood found no errors"
 }
 
 test "failed tests are read from what blood test prints" {
     let lines = lines_of(TEST_OUTPUT)
-    assert messages(read_findings(lines, "/w")) == [
+    assert messages(read_findings(lines, "/w", [])) == [
         "demo_tests.blood:8:1 Test \"demo.bad one\" failed: assert failed (1 != 2)",
         "demo_tests.blood:15:1 Test \"demo.prints\" failed: assertion failed",
         "demo_tests.blood:19:1 Test \"demo.stops\" failed: bounds check: index 2 out of bounds for len 0",
@@ -42,7 +42,7 @@ test "failed tests are read from what blood test prints" {
     assert verdict(.Tests, .Code { code: 1u8 }, lines, 3u64) == "3 tests failed, 1 passed"
     // An error in the code keeps tests from running.
     let refused = lines_of("query-v2 test scope=workspace\nrefused a.t: one: [check] rejected type_mismatch: expected `u64`, found `str` (a.t: one) at pkg/a/a_tests.blood:4:12 (expr 1)\n --> pkg/a/a_tests.blood:4:12\nlisted=0 picked=1 executed=0 passed=0 failed=0 skipped=0 refused=1\n")
-    assert messages(read_findings(refused, "/w")) == ["a_tests.blood:4:12 expected `u64`, found `str` (a.t: one)"]
+    assert messages(read_findings(refused, "/w", [])) == ["a_tests.blood:4:12 expected `u64`, found `str` (a.t: one)"]
     assert verdict(.Tests, .Code { code: 1u8 }, refused, 1u64) == "Blood could not run all tests: 1 error in the code"
     // As Blood prints them.
     assert verdict(.Tests, .Code { code: 0u8 }, ["ok listed=0 picked=0 executed=0 passed=0 failed=0 skipped=1 refused=0"], 0u64) == "No test was run, 1 skipped"
@@ -197,7 +197,7 @@ fn run_once(asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>, r
     loop {
         let said = try { says.recv_timeout(120_000_000_000u64)? } catch { std.sync.RecvTimeoutError.Timeout | std.sync.RecvTimeoutError.Closed => return (move lines, .Failed { why: "nothing came" }) }
         if said.run != run { continue }
-        match move said.news { .Lines { lines: more } => { for l in more { lines.push(l.clone()) } }, .Ended { how } => return (move lines, move how) }
+        match move said.news { .Lines { lines: more } => { for l in more { lines.push(l.clone()) } }, .Places { .. } => {}, .Ended { how } => return (move lines, move how) }
     }
 }
 
@@ -233,14 +233,14 @@ test "the real blood prints what is read here" {
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move says)
         std.sys.Fs.remove_tree(dir)?
-        assert messages(read_findings(checked.0, dir)) == ["demo.blood:3:23 expected `u64`, found `str` (demo.one)"]
+        assert messages(read_findings(checked.0, dir, [])) == ["demo.blood:3:23 expected `u64`, found `str` (demo.one)"]
         assert checked.1 == .Code { code: 1u8 }
-        assert messages(read_findings(tested.0, dir)) == ["demo_tests.blood:9:1 Test \"demo.bad\" failed: assert failed (1 != 2)"]
+        assert messages(read_findings(tested.0, dir, [])) == ["demo_tests.blood:9:1 Test \"demo.bad\" failed: assert failed (1 != 2)"]
         assert verdict(.Tests, tested.1, tested.0, 1u64) == "1 test failed, 1 passed"
         // The program is made of two files.
         assert written
         assert ran.0 == ["one is 1"] && ran.1 == .Code { code: 0u8 }
-        assert messages(read_findings(mistaken.0, dir)).len() == 1u64 && place_in(mistaken.0[0]) is .Some(_)
+        assert messages(read_findings(mistaken.0, dir, [])).len() == 1u64 && place_in(mistaken.0[0]) is .Some(_)
     }
 }
 
@@ -281,9 +281,9 @@ test "a command can be stopped, together with what it started" {
 
 test "a failed test is found behind what it printed" {
     let lines = lines_of("demo.p (depth 0, Direct) native\n  fail cases=1: see other.blood:3\nmore at x.blood:9\nblood failure: assert failed in demo:demo.p (a_tests.blood:5)\n1 != 2\n\n  rerun: blood test demo.p --engine native\nlisted=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0\n")
-    assert messages(read_findings(lines, "/w")) == ["a_tests.blood:5:1 Test \"demo.p\" failed: assert failed (1 != 2)"]
+    assert messages(read_findings(lines, "/w", [])) == ["a_tests.blood:5:1 Test \"demo.p\" failed: assert failed (1 != 2)"]
     assert verdict(.Tests, .Code { code: 2u8 }, ["refused : no matching tests", "listed=0 picked=0 executed=0 passed=0 failed=0 skipped=0 refused=1"], 0u64) == "There are no tests to run"
-    assert messages(read_findings(["refused request: C:\\my files\\package.blood: 3:14: 'version' wants a quoted string"], "/w"))[0].ends_with("3:14 'version' wants a quoted string")
+    assert messages(read_findings(["refused request: C:\\my files\\package.blood: 3:14: 'version' wants a quoted string"], "/w", []))[0].ends_with("3:14 'version' wants a quoted string")
 }
 
 test "errors go away when something has looked again, and failed tests stay" {
@@ -409,5 +409,30 @@ test "a line taller than the panel stays where it is clicked" {
         // The keys show its start.
         b.s.log_act(.Down)
         assert b.s.logs[k].at == .Some(1u64) && b.s.logs[k].first == 1u64
+    }
+}
+
+const LOST: str = "query-v2 test scope=workspace\nsample.leaves \"early\" (depth 0, Direct) native\nhi\n  fail cases=1: exit 3\n  rerun: blood test 'sample.leaves \"early\"' --engine native\nsample.returns an error (depth 0, Direct) native\n  fail cases=1: blood failure: test sample.returns an error returned error std.sys.IoError (tag 1), propagated by '?' or 'fail'\n\n  rerun: blood test 'sample.returns an error' --engine native\nsample.too slow (depth 0, Direct) native\n  timeout cases=1: case timed out after 300 ms\n  rerun: blood test 'sample.too slow' --engine native\nsample.dies (depth 0, Direct) native\n  crash cases=1: signal 9: \n  rerun: blood test sample.dies --engine native\nsample.known (depth 0, Direct) native\n  fail cases=1: blood failure: assert failed in sample:sample.known (src/a_tests.blood:5)\n\n  rerun: blood test sample.known --engine native\nlisted=0 picked=5 executed=5 passed=0 failed=5 skipped=0 refused=0\n"
+
+test "failed tests that do not say where are looked for in the project" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        for folder in ["/w/src", "/w/node_modules", "/w/.blood"] { std.sys.Fs.make_dir_all(folder) ?? () }
+        let source = "// Tests.\nnamespace sample\n\ntest \"leaves \\\"early\\\"\" {}\ntest \"known\" {}\ntest \"returns an error\" {}\n\ntest \"dies\" {}\n@timeout(ms: 300)\ntest \"too slow\" {}\n"
+        put("/w/src/a_tests.blood", source)
+        put("/w/src/b_tests.blood", source.replace("namespace sample", "namespace other"))
+        put("/w/node_modules/a.blood", source)
+        put("/w/.blood/a.blood", source)
+        let lines = lines_of(LOST)
+        let lost = lost_tests(lines)
+        assert lost == ["sample.leaves \"early\"", "sample.returns an error", "sample.too slow", "sample.dies"]
+        assert messages(read_findings(lines, "/w", find_tests("/w", lost))) == [
+            "a_tests.blood:4:1 Test \"sample.leaves \"early\"\" failed: exit 3",
+            "a_tests.blood:6:1 Test \"sample.returns an error\" failed: returned error std.sys.IoError (tag 1)",
+            "a_tests.blood:10:1 Test \"sample.too slow\" failed: timed out after 300 ms",
+            "a_tests.blood:8:1 Test \"sample.dies\" failed: signal 9",
+            "a_tests.blood:5:1 Test \"sample.known\" failed: assert failed",
+        ]
+        // One that is nowhere to be found is only in the output.
+        assert messages(read_findings(lines, "/w", [])).len() == 1u64
     }
 }
