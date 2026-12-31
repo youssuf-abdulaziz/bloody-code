@@ -550,6 +550,10 @@ test "text dropped from another program goes where it was dropped" {
         ide_dialogs.DialogScript.drop_text(b.s.width.to_i64() - 60i64, y.to_i64(), "no")
         assert b.s.notices.len() == 1u64 && !b.s.take_dropped_text(1.0)
         b.s.notices = []
+        // Suggestions close when the user goes to the other program to fetch the text.
+        b.s.suggest.open = true
+        assert !b.s.goes_behind(true) && b.s.suggest.open && b.s.text_room().2 == 0.0
+        assert b.s.goes_behind(false) && !b.s.suggest.open && b.s.text_room().2 > 0.0 && !b.s.goes_behind(false)
         // A paste that is on its way comes first.
         let _ = b.s.take_dropped_text(1.0)
         b.s.requests.push(.Paste { pane: .Editor })

@@ -253,6 +253,17 @@ fn App.text_room(s: App) -> (f32, f32, f32, f32) {
     if right <= s.main_left() || bottom <= free { (0.0, 0.0, 0.0, 0.0) } else { (s.main_left(), free, right, bottom) }
 }
 
+/// Closes the suggestions when the user goes to another program, maybe to drag something from there. Returns
+/// whether they were open.
+fn App.goes_behind(mut s: App, in_front: bool) -> bool {
+    let left = s.in_front && !in_front
+    s.in_front = in_front
+    if !left { return false }
+    let open = s.suggest.open
+    s.close_suggest()
+    open
+}
+
 /// Pastes text that was dragged here from another program where it was dropped. Returns whether there was any.
 fn App.take_dropped_text(mut s: App, scale: f32) -> bool needs { ide_dialogs.Dialogs } {
     let room = s.text_room()

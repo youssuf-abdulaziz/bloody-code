@@ -286,6 +286,8 @@ struct App {
     status: str = ""
     /// What did not work, and the number of the last one.
     notices: Vec<Notice> = []
+    /// Whether the window had the keyboard in the last turn.
+    in_front: bool = false
     next_notice: u64 = 0
     /// The notice that has the keyboard on one of its buttons.
     notice_key: Option<u64> = .None
