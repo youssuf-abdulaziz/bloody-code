@@ -185,6 +185,8 @@ fn serve_requests(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: 
     let any = serve_queue(mut r, mut s, mut term)
     for msg in move std.mem.take(mut s.deferred) {
         if s.behind_question(msg) { continue }
+        // Typed after what now covers the editor was asked for.
+        if (s.prefs is .Some(_) || s.pick is .Some(_)) && (msg is .EditorText { .. } || msg is .EditorKey { .. } || msg is .EditorComposing { .. }) { continue }
         editor_input(mut s, msg)
         // One of them can be another paste.
         let _ = serve_queue(mut r, mut s, mut term)

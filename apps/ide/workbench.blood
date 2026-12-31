@@ -104,7 +104,7 @@ enum Request {
     /// With `chars` the column counts characters, not bytes.
     GoToColumn { path: str, line: u64, column: u64, chars: bool }
     Travel { back: bool }
-    WriteSetting { key: str, value: str }
+    WriteSetting { key: str, to: PrefChange }
     OpenSettings { project: bool }
     SwitchFolder { path: str }
     /// `keep` opens it for good and moves the keyboard to it. Otherwise it is a preview.
@@ -345,6 +345,7 @@ fn App.resize(mut s: App, width: f32, height: f32) -> bool {
         p.move_to(p.at.to_i64(), s.pick_height())
         s.pick = .Some(move p)
     }
+    if s.prefs is .Some(_) { s.prefs_act(.Move { by: 0i64 }) }
     true
 }
 

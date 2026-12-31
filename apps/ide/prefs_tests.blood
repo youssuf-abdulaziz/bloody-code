@@ -21,7 +21,7 @@ test "changing one value leaves the rest of the settings file as it was" {
         assert got == want
         assert read_all(got)?.0.tab_size == 2u64
     }
-    for bad in ["[1]", "{\"a\": 1", "{"] { assert with_setting(bad, key, "2") is .None }
+    for bad in ["[1]", "{\"a\": 1", "{", "{\"a\": [1]] }", "{\"a\": 1]}", "{]]", "{\"editor.tabSize\": 8 // x\n \"b\": 1}"] { assert with_setting(bad, key, "2") is .None }
 }
 
 test "every setting on the page can be written and read back" {
@@ -86,5 +86,87 @@ test "the settings page writes the user's file and shows what the project says" 
         // The list of files takes its place.
         b.press('p')
         assert b.s.prefs is .None && b.s.pick is .Some(_)
+    }
+}
+
+fn Bench.file(b: Bench) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text(b.s.yours.path)? }
+
+test "a file with a mistake loses nothing" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        for text in ["{\n \"editor.tabSize\": 8 // eight\n // mine\n \"editor.fontSize\": 20,\n \"files.eol\": \"auto\"\n}", "{ \"files.exclude\": [\"a\"]] }", "/* open"] {
+            std.sys.Fs.write("/set.json", std.bytes.of_str(text))?
+            let b = opened([])
+            b.s.yours.path = "/set.json"
+            b.wait()
+            b.press(',')
+            b.set("editor.tabSize", "2")
+            b.set("editor.lineNumbers", "\"on\"")
+            assert b.file()? == text
+        }
+    }
+}
+
+test "the open settings file follows the page, and a deleted one keeps its text" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"editor.tabSize\": 8}"))?
+        let b = opened(["/set.json"])
+        b.s.yours.path = "/set.json"
+        b.wait()
+        b.press(',')
+        b.set("editor.tabSize", "2")
+        assert b.text() == "{\"editor.tabSize\": 2}" && !b.s.docs[0].buffer.is_modified()
+        b.key(.Escape, ui.Mods {})
+        b.s.type_text(" ")
+        b.wait()
+        assert b.s.docs[0].conflict is .None
+        b.key(.Char { ch: 'z' }, CTRL)
+        std.sys.Fs.remove("/set.json")?
+        b.wait()
+        b.press(',')
+        b.set("editor.tabSize", "3")
+        assert !std.sys.Fs.exists("/set.json")? && b.text().contains("2")
+        // One that is emptied right now is about to be written.
+        std.sys.Fs.write("/set.json", std.bytes.of_str(""))?
+        let c = opened([])
+        c.s.yours = SettingsFile { path: "/set.json", good: "{\"editor.fontSize\": 20}" }
+        c.press(',')
+        c.set("editor.tabSize", "3")
+        assert c.file()? == ""
+    }
+}
+
+test "the settings page works with the keyboard alone" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = opened([])
+        b.s.yours.path = "/set.json"
+        b.press(',')
+        // Two quick steps are two steps.
+        b.key(.Down, ui.Mods {})
+        b.key(.Enter, ui.Mods {})
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert b.s.settings.font_size == 16.0
+        b.key(.Enter, SHIFT)
+        b.serve()
+        assert b.s.settings.font_size == 15.0
+        for _ in 0u64..40u64 { b.key(.Down, ui.Mods {}) }
+        assert b.s.prefs is .Some(p) && p.at + 1u64 == all_prefs().len() && p.first > 0u64
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert b.s.prefs is .None && b.s.docs[0].path == "/set.json"
+    }
+}
+
+test "values the page has no button for are shown and kept" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"workbench.colorTheme\": \"GitHub Light\"}"))?
+        let b = opened([])
+        b.s.yours.path = "/set.json"
+        b.wait()
+        b.press(',')
+        b.set("workbench.colorTheme", "\"Blood Light\"")
+        assert b.file()?.contains("GitHub Light")
+        let all = all_prefs()
+        assert b.s.prefs is .Some(p) && pref_note(b.s, p, all[0], "\"Blood Light\"") == "Your file says \"GitHub Light\"."
     }
 }
