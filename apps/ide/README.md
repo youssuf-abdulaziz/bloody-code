@@ -7,7 +7,7 @@ The Bloody Code app: a file tree, tabs, the editor, the integrated terminal and 
 
 `Ctrl+`` shows and hides the terminal. Selection, copy, cut, paste, undo and redo use the usual keys.
 
-`Ctrl+S` saves, `Ctrl+Shift+S` saves under another name, `Ctrl+N` and `Ctrl+O` start and open files, and
+`Ctrl+S` saves, `Ctrl+Shift+S` saves under another name, File > Save All saves every changed file, `Ctrl+N` and `Ctrl+O` start and open files, and
 `Ctrl+W` or a middle click closes a tab. Closing something with unsaved changes asks first.
 On Windows, files dropped on the window open in tabs, and a folder becomes the open folder. When the tabs don't fit, the mouse wheel moves them, and the button beside them lists every open file.
 
@@ -45,7 +45,7 @@ Replace All has no limit.
 equally good files the ones you had open come first. `Enter` opens the file, and a click shows it as a preview. The list
 leaves out what `.gitignore` names, `node_modules` and `.git`, and holds at most 300,000 files. `Ctrl+Shift+P` or `F1` lists the
 commands, the last used first, and `Ctrl+G` goes to a line, or to a line and a column with `12:5`. In the same box, `>`
-at the start gives the commands and `:` a line. On macOS `Cmd` takes the place of `Ctrl`. `Ctrl+P`, `Ctrl+Shift+P` and
+at the start gives the commands and `:` a line. A command is also found by the whole ID it has in VS Code. On macOS `Cmd` takes the place of `Ctrl`. `Ctrl+P`, `Ctrl+Shift+P` and
 `F1` also work while the keyboard is in the terminal, so the shell does not get them.
 
 The menus at the top of the window (File, Edit, Selection, View, Go, Run, Terminal, Help) hold the same commands with their
@@ -55,7 +55,7 @@ Cut, Copy, Paste, Undo and the like in the menus work on the text, and Copy and 
 terminal too; in the boxes to type in, use their keys. Help > Keyboard Shortcuts lists the shortcuts. `Ctrl+K` and then `Ctrl+O` opens a folder.
 
 `Ctrl+J` hides the panel at the bottom and shows it again. ``Ctrl+Shift+` `` starts a new terminal in place of one that has
-ended, and "Kill" in the head of the panel ends the one that runs.
+ended, and the basket in the head of the panel ends the one that runs.
 
 The icons at the left show and hide the explorer, open a menu with what Blood can check, test and run, and open the
 settings. In a window narrower than 400 points they are left out.
@@ -69,7 +69,7 @@ page writes your own `settings.json` and leaves comments and other settings in i
 uses another value. "Open settings.json" shows the file itself, which works as well: saving it changes the app at once. It is
 in `%APPDATA%\Bloody Code\User` on Windows, `~/Library/Application Support/Bloody Code/User` on macOS and
 `~/.config/bloody-code/User` on Linux. `.vscode/settings.json` in the open folder goes over it. The names are those of
-VS Code: `editor.fontSize` (also for the terminal), `editor.fontFamily`, `editor.lineHeight`, `editor.tabSize`, `editor.insertSpaces`, `editor.lineNumbers`,
+VS Code: `editor.fontSize` (also for the terminal), `editor.fontFamily`, `editor.lineHeight`, `editor.tabSize`, `editor.insertSpaces`, `editor.lineNumbers`, `editor.wordWrap` (remembered, without an effect yet),
 `workbench.colorTheme` (a name with "light" in it gives Blood Light, any other Blood Dark; without one, or with `"auto"`, the colors follow Windows and are dark on other systems), `files.eol` and
 `files.encoding` for new files, `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.exclude`,
 `search.exclude`, `files.associations` and `terminal.integrated.defaultProfile.*` for the next terminal, which
@@ -80,7 +80,7 @@ indentation keep it.
 Without a file or folder on the command line, the app opens the folder it had last, with its tabs, carets, side bar and
 terminal. Every folder has its own, and changing the folder closes the tabs of the one before, except those with unsaved
 changes. A window opened for single files leaves this alone. It is kept in `session.json` beside the copies of unsaved text
-described below, written about every two seconds. With no file open a welcome screen lists the last eight folders.
+described below, written about every two seconds, and holds the files used before as well. When it is damaged or from a newer version of the app, it is kept beside it as `session.json.bak`. With no file open a welcome screen lists the last eight folders.
 `Ctrl+Tab` goes to the tab used last and, while `Ctrl` stays down, further back; `Shift` turns round.
 
 In a Blood project (a folder with `workspace.blood` or `package.blood`) the app runs `blood lsp`, looked up in `PATH` or at

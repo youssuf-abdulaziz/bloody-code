@@ -223,6 +223,8 @@ fn App.found_commands(s: App, text: str) -> Vec<PickRow> {
     for c in list { titles.push(c.title()) }
     let out: Vec<PickRow> = []
     let words = pick_words(text)
+    // As in VS Code, a whole ID finds its command as well.
+    for c in list { if c.id() == text.trim() { return [PickRow { label: c.title(), keys: c.keys(), target: .Run { command: c } }] } }
     if words.len() == 0u64 { for c in list { out.push(PickRow { label: c.title(), keys: c.keys(), target: .Run { command: c } }) } } else {
         for hit in rank(words, titles, false) { out.push(PickRow { label: titles[hit.index].clone(), keys: list[hit.index].keys(), target: .Run { command: list[hit.index] } }) }
     }

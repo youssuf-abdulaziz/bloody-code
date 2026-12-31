@@ -137,6 +137,15 @@ test "a button with an icon says what it does while the mouse is on it" {
         assert b.s.tip == .Some(.ClosePanel)
         b.s.show_panel(.Closed)
         assert b.s.tip is .None
+        // The basket is only there with a terminal.
+        b.s.panel = .Terminal
+        b.s.has_terminal = true
+        b.frame()
+        b.point(1000.0 - 10.0 - ICON_BUTTON * 2.5 - 16.0, MAIN_TOP + b.s.editor_height() + PANEL_HEAD_H / 2.0, false)
+        assert b.s.tip == .Some(.Kill)
+        b.s.has_terminal = false
+        b.s.drop_edges()
+        assert b.s.tip is .None
     }
 }
 

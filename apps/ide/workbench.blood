@@ -52,6 +52,7 @@ enum Msg {
     NewFile
     OpenFile
     Save { rename: bool }
+    SaveAll
     /// The shown tab when there is no id.
     /// The same with the mouse.
     ClickTab { index: u64 }
@@ -155,6 +156,7 @@ enum Request {
     Resolve { id: u64, revert: bool }
     /// `closing` marks a save that belongs to closing, which stops when that is called off.
     Save { id: u64, how: SaveHow, closing: bool }
+    SaveAll
 }
 
 /// The whole window's state. The terminal's process lives outside it, in the app loop.
@@ -164,6 +166,8 @@ struct App {
     next_id: u64 = 0
     /// What is being closed, while the user is asked about unsaved changes or they are being saved.
     closing: Option<Closing> = .None
+    /// The file that Save All asked about. It goes on when that one is replaced.
+    saving_all: Option<u64> = .None
     /// The question on screen.
     question: Option<Question> = .None
     /// The window must close.
@@ -735,7 +739,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .ClickTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .OpenKey || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .Prefs { .. } || msg is .Bar { .. } || msg is .ShowKeys { .. } || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeType { .. } || msg is .NextRegion { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .Snippet { .. } || msg is .EndSnippet || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .ClickTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .OpenKey || msg is .Save { .. } || msg is .SaveAll || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .Prefs { .. } || msg is .Bar { .. } || msg is .ShowKeys { .. } || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeType { .. } || msg is .NextRegion { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .Snippet { .. } || msg is .EndSnippet || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -826,6 +830,7 @@ fn editor_input(mut s: App, msg: Msg) {
             s.finish_composing()
             s.requests.push(.Save { id: s.docs[s.active].id, how: if rename { .Rename } else { .Plain }, closing: false })
         }
+        .SaveAll => { s.finish_composing(); s.requests.push(.SaveAll) }
         .CloseTab { id } => s.close(.Tab { id: id ?? s.docs[s.active].id })
         .CloseWindow => s.close(.Window)
         .Recover { restore } => { s.finish_composing(); s.requests.push(.Recover { restore }) }

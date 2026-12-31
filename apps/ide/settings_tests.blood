@@ -248,3 +248,11 @@ test "the colors follow the system until a theme is chosen" {
         assert b.s.is_light() && b.s.settings.value_of("workbench.colorTheme") == "\"auto\""
     }
 }
+
+test "word wrap takes every value it has in VS Code" {
+    for (value, wrap) in [("off", false), ("on", true), ("bounded", true), ("wordWrapColumn", true)] {
+        let (got, wrong) = read_all("{\"editor.wordWrap\": \"${value}\"}")?
+        assert got.wrap == wrap && wrong == ""
+    }
+    assert read_all("{\"editor.wordWrap\": \"yes\"}")?.1.contains("editor.wordWrap must be")
+}

@@ -247,6 +247,100 @@ test "closing the window saves every changed file first, and stops when a name i
     }
 }
 
+test "Save All saves every changed file, asks new ones for a name, and says what went wrong" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        for f in ["/a", "/b", "/c"] { std.sys.Fs.write(f, std.bytes.of_str("old"))? }
+        let b = opened(["/a", "/b", "/c"])
+        let cmds = ui.Cmds.new<Msg>()
+        for i in 0u64..2u64 { b.s.select_tab(i); b.s.type_text("1") }
+        update(mut b.s, .SaveAll, mut cmds)
+        b.serve()
+        assert on_disk("/a") == "1old" && on_disk("/b") == "1old" && on_disk("/c") == "old"
+        assert b.s.status_text() == "Saved 2 files" && b.s.docs[b.s.active].path == "/b"
+        // Another program changed one, and it stays as it is until the question is answered.
+        for i in 0u64..3u64 { b.s.select_tab(i); b.s.type_text("2") }
+        std.sys.Fs.write("/a", std.bytes.of_str("someone else's"))?
+        update(mut b.s, .SaveAll, mut cmds)
+        b.serve()
+        assert on_disk("/a") == "someone else's" && on_disk("/b") == "12old" && on_disk("/c") == "2old"
+        assert b.s.question is .Some(.Replace { .. }) && b.s.status_text() == "Saved c"
+        update(mut b.s, .Answer { answer: .Save }, mut cmds)
+        b.serve()
+        assert on_disk("/a") == "12old" && b.s.question is .None
+        // With two such files the second question follows the first, and a tab that was to be closed waits.
+        for i in 0u64..2u64 { b.s.select_tab(i); b.s.type_text("x") }
+        for f in ["/a", "/b"] { std.sys.Fs.write(f, std.bytes.of_str("again"))? }
+        update(mut b.s, .SaveAll, mut cmds)
+        update(mut b.s, .CloseTab { id: .Some(b.s.docs[0].id) }, mut cmds)
+        b.serve()
+        assert b.s.question == .Some(.Replace { id: b.s.docs[0].id })
+        update(mut b.s, .Answer { answer: .Save }, mut cmds)
+        b.serve()
+        assert b.s.question == .Some(.Replace { id: b.s.docs[1].id }) && on_disk("/a") == "12xold"
+        update(mut b.s, .Answer { answer: .Cancel }, mut cmds)
+        b.serve()
+        assert on_disk("/b") == "again" && b.s.question is .None && b.s.saving_all is .None
+        b.press('s')
+        b.s.select_tab(1u64)
+        b.press('s')
+        update(mut b.s, .Answer { answer: .Save }, mut cmds)
+        b.serve()
+        assert on_disk("/b") == "12xold"
+        // One that was deleted on disk is only written again when it has changes.
+        for i in 0u64..2u64 { std.sys.Fs.remove(b.s.docs[i].path)? }
+        b.wait()
+        b.s.select_tab(0u64)
+        b.s.type_text("y")
+        update(mut b.s, .SaveAll, mut cmds)
+        b.serve()
+        assert on_disk("/a") == "12xyold" && !std.sys.Fs.exists("/b")?
+        // Two new files, of which only the first gets a name.
+        for text in ["first", "second"] { b.press('n'); b.s.type_text(text) }
+        b.s.select_tab(0u64)
+        b.s.type_text("3")
+        ide_dialogs.DialogScript.answer(["/first.txt"])
+        b.s.run_command(.SaveAll)
+        let .Some(m) = std.mem.take(mut b.s.run) else { assert false; return }
+        update(mut b.s, m, mut cmds)
+        b.serve()
+        assert on_disk("/a") == "12xy3old" && on_disk("/first.txt") == "first"
+        assert b.s.docs[b.s.active].buffer.text() == "second" && b.s.docs[b.s.active].buffer.is_modified()
+    }
+}
+
+test "Save All stops at a file that cannot be written, and closing the window ends it" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        for f in ["/a", "/b"] { std.sys.Fs.write(f, std.bytes.of_str("old"))? }
+        let b = opened(["/a", "/b"])
+        let cmds = ui.Cmds.new<Msg>()
+        for i in 0u64..2u64 { b.s.select_tab(i); b.s.type_text("1") }
+        std.sys.Fs.write("/a", std.bytes.of_str("other"))?
+        update(mut b.s, .SaveAll, mut cmds)
+        b.serve()
+        // The window's own button works while something is asked.
+        update(mut b.s, .CloseWindow, mut cmds)
+        update(mut b.s, .Answer { answer: .Cancel }, mut cmds)
+        b.s.type_text("2")
+        b.s.select_tab(0u64)
+        update(mut b.s, .Save { rename: false }, mut cmds)
+        b.serve()
+        assert b.s.question is .Some(.Replace { .. })
+        update(mut b.s, .Answer { answer: .Save }, mut cmds)
+        b.serve()
+        assert on_disk("/a") == "1old" && on_disk("/b") == "1old"
+        // A folder has taken the place of the file.
+        b.s.type_text("3")
+        std.sys.Fs.write("/a", std.bytes.of_str("other"))?
+        update(mut b.s, .SaveAll, mut cmds)
+        b.serve()
+        std.sys.Fs.remove("/a")?
+        std.sys.Fs.make_dir_all("/a")?
+        update(mut b.s, .Answer { answer: .Save }, mut cmds)
+        b.serve()
+        assert b.s.question is .None && b.s.status.starts_with("Could not save a: ")
+    }
+}
+
 test "the button on a tab closes that tab" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = opened(["/one.txt", "/two.txt", "/three.txt"])

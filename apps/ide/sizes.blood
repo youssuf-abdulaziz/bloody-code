@@ -96,6 +96,10 @@ fn App.enlarge_panel(mut s: App, large: bool) {
 /// Lets go of an edge that is not there any more.
 fn App.drop_edges(mut s: App) {
     let gone: Vec<(Edge, bool)> = [(.Side, !s.sidebar_open), (.Panel, !s.panel_open())]
+    if s.panel != .Terminal || !s.has_terminal {
+        if s.tip == .Some(.Kill) { s.tip = .None }
+        if s.tip_key == .Some(.Kill) { s.tip_key = .None }
+    }
     for g in gone {
         if !g.1 { continue }
         // Nothing says that the mouse or the keyboard left a button that went away.

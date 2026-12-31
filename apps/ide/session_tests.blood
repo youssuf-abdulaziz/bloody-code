@@ -85,9 +85,21 @@ test "every folder has its own files, and a window for single files changes noth
         q.s.switch_folder("/nowhere")
         assert q.s.status.contains("/nowhere") && q.s.folders.len() == gone && q.s.tree.root == "/p"
         std.sys.Fs.write("/state/session.json", std.bytes.of_str("{oops"))?
-        assert started([]).s.welcome()
+        let damaged = started([])
+        assert damaged.s.welcome() && damaged.s.status.contains(".bak")
         // Set aside, not lost.
-        assert on_disk("/state/session.json.bad") == "{oops"
+        assert on_disk("/state/session.json.bak") == "{oops"
+        // The same with what a newer app wrote.
+        let newer = "{\"version\":2,\"spaces\":[]}"
+        std.sys.Fs.write("/state/session.json", std.bytes.of_str(newer))?
+        assert started([]).s.status.contains(".bak") && on_disk("/state/session.json.bak2") == newer && on_disk("/state/session.json.bak") == "{oops"
+        assert started([]).s.status == ""
+        // A window that is open already leaves the file of a newer app alone.
+        std.sys.Fs.write("/state/session.json", std.bytes.of_str(newer))?
+        write_space("/state/session.json", damaged.s.space())?
+        damaged.s.switch_folder("/p")
+        damaged.s.switch_folder("/q")
+        assert damaged.s.tree.root == "/q" && on_disk("/state/session.json") == newer
     }
 }
 
@@ -269,5 +281,26 @@ test "Ctrl+Tab passes the terminal by" {
 
 test "a session from before the outline still opens" {
     let old: Spaces = std.json.decode<Spaces>("{\"spaces\":[{\"folder\":\"/p\",\"files\":[],\"shown\":\"\",\"sidebar\":true,\"terminal\":false}]}")?
-    assert old.spaces.len() == 1u64 && !old.spaces[0].outline
+    assert old.version == 1u64 && old.spaces.len() == 1u64 && !old.spaces[0].outline && old.spaces[0].recent.len() == 0u64
+}
+
+test "files used before are remembered for each folder" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        files()?
+        let b = started([])
+        b.s.switch_folder("/p")
+        for f in ["/p/a", "/p/b", "/p/c"] { b.s.open_path(f); b.s.note_recent() }
+        b.s.remove_document(b.s.docs[0].id)
+        b.s.select_tab(0u64)
+        b.s.note_recent()
+        assert b.s.recent == ["/p/b", "/p/c", "/p/a"]
+        let again = reopened(mut b, [])
+        assert again.names() == "*b c " && again.s.recent == ["/p/b", "/p/c", "/p/a"]
+        again.s.switch_folder("/q")
+        again.s.open_path("/q/x")
+        again.s.note_recent()
+        assert again.s.recent == ["/q/x"]
+        again.s.switch_folder("/p")
+        assert again.s.recent == ["/p/b", "/p/c", "/p/a"]
+    }
 }
