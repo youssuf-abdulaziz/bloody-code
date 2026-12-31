@@ -57,6 +57,8 @@ struct Document {
     reloaded: u64 = 0
     /// Opened by a single click in the tree. The next file opened like that takes this tab.
     preview: bool = false
+    /// Stands in for "no file is open", until something is typed in it.
+    blank: bool = false
     /// Revision of the text that crash recovery has a copy of.
     backed_up: Option<u64> = .None
     /// Whether there may be a copy, even an older one.

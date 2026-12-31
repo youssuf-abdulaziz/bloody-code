@@ -1,0 +1,149 @@
+namespace ide
+
+/// Closes the app and opens it again, as `main` and the writing thread would.
+fn reopened(mut b: Bench, paths: Vec<str>) -> Bench needs { std.sys.Fs } {
+    b.s.remember(true)
+    let w = Writer {}
+    for job in move std.mem.take(mut b.s.jobs) { let _ = w.run(move job) }
+    started(paths)
+}
+
+fn started(paths: Vec<str>) -> Bench needs { std.sys.Fs } {
+    let s = open_documents(paths)
+    s.for_files = s.docs[0].path.len() > 0u64
+    s.session_file = "/state/session.json"
+    s.reopen_last()
+    let _ = s.resize(800.0, 600.0)
+    let b = Bench { s: move s, w: ui.Scene.open<Msg>(4096, 800.0, 600.0), sh: ui.FakeShell {} }
+    b.w.prefer(.Instant)
+    b.frame()
+    b
+}
+
+fn files() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/p")?
+    std.sys.Fs.make_dir_all("/q")?
+    for name in ["/p/a", "/p/b", "/p/c", "/q/x", "/alone"] { std.sys.Fs.write(name, std.bytes.of_str("one\ntwo é\nthree\n"))? }
+}
+
+fn Bench.names(b: Bench) -> str {
+    let out = ""
+    for i in 0u64..b.s.docs.len() { out.push("${if i == b.s.active { "*" } else { "" }}${b.s.docs[i].name()} ") }
+    out
+}
+
+test "the last folder opens again with its files, carets and panels" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        files()?
+        let b = started([])
+        assert b.s.welcome() && window_title(b.s) == "Bloody Code"
+        b.s.switch_folder("/p")
+        for f in ["/p/a", "/p/b", "/p/c"] { b.s.open_path(f) }
+        b.s.select_tab(1u64)
+        b.s.docs[1].select(pos(0, 1), pos(1, 6))
+        b.s.set_sidebar(false)
+        std.sys.Fs.remove("/p/c")?
+        let again = reopened(mut b, [])
+        assert again.names() == "a *b " && again.s.tree.root == "/p" && !again.s.sidebar_open
+        assert again.s.docs[1].caret == b.s.docs[1].caret && again.s.docs[1].anchor == pos(0, 1)
+        // The file is shorter now.
+        std.sys.Fs.write("/p/b", std.bytes.of_str("é"))?
+        assert reopened(mut again, []).caret() == (0u64, 2u64)
+    }
+}
+
+test "every folder has its own files, and a window for single files changes nothing" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        files()?
+        let b = started([])
+        b.s.switch_folder("/p")
+        b.s.open_path("/p/a")
+        b.s.open_path("/p/b")
+        b.s.type_text("mine ")
+        // Changing the folder writes down what was open. Unsaved text stays.
+        b.s.switch_folder("/q")
+        assert b.names() == "*b " && b.s.folders == ["/q", "/p"]
+        b.s.open_path("/q/x")
+        let alone = reopened(mut b, ["/alone"])
+        assert alone.names() == "*alone " && alone.s.tree.root == ""
+        let q = reopened(mut alone, [])
+        assert q.s.tree.root == "/q" && q.names() == "b *x "
+        q.s.switch_folder("/p")
+        assert q.names() == "a *b "
+        // A file named with its folder is the one that shows.
+        assert reopened(mut q, ["/p", "/p/a"]).names() == "*a b "
+        let gone = q.s.folders.len()
+        q.s.switch_folder("/nowhere")
+        assert q.s.status.contains("/nowhere") && q.s.folders.len() == gone && q.s.tree.root == "/p"
+        std.sys.Fs.write("/state/session.json", std.bytes.of_str("{oops"))?
+        assert started([]).s.welcome()
+    }
+}
+
+test "the welcome screen offers recent folders and goes away with the first letter" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        files()?
+        let b = started([])
+        b.s.folders = ["/p", "/nowhere"]
+        b.frame()
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .OpenRecent { index: 0u64 }, mut cmds)
+        b.serve()
+        assert b.s.tree.root == "/p" && b.s.welcome()
+        b.click(30.0, 20.0, false)
+        b.s.type_text("x")
+        b.s.settle()
+        assert !b.s.welcome() && b.names() == "*Untitled "
+        b.key(.Char { ch: 'z' }, CTRL)
+        assert !b.s.welcome()
+        b.key(.Char { ch: 'w' }, CTRL)
+        assert b.s.welcome()
+        b.key(.Char { ch: 'n' }, CTRL)
+        assert !b.s.welcome() && b.s.docs.len() == 1u64
+    }
+}
+
+fn Bench.settle_tab(mut b: Bench) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut b.s, .EndCycle, mut cmds)
+}
+
+test "Ctrl+Tab goes back to the tabs used last, and settles when the key goes up" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        files()?
+        let b = started([])
+        for f in ["/p/a", "/p/b", "/p/c"] { b.s.open_path(f); b.s.settle() }
+        let tab = if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL }
+        b.key(.Tab, tab)
+        assert b.names() == "a *b c "
+        b.key(.Tab, tab)
+        assert b.names() == "*a b c "
+        b.key(.Tab, ui.Mods { shift: true, ..tab })
+        assert b.names() == "a *b c "
+        b.settle_tab()
+        // b, c, a
+        b.key(.Tab, tab)
+        assert b.names() == "a b *c "
+        b.settle_tab()
+        b.key(.Tab, tab)
+        assert b.names() == "a *b c "
+        // Typing settles too.
+        b.key(.Char { ch: 'a' }, CTRL)
+        assert b.s.cycle is .None
+        b.key(.Char { ch: 'w' }, CTRL)
+        b.key(.Tab, tab)
+        assert b.s.docs.len() == 2u64
+    }
+}
+
+test "a larger font keeps the caret in view" {
+    let b = bench("${"x".repeat(200u64)}\n")
+    b.s.docs[0].move_to(pos(0, 90), false)
+    b.s.reveal_caret()
+    let left = b.s.docs[0].vp.scroll_x
+    b.s.metrics.char_width = 20.0
+    b.s.relayout()
+    b.s.reveal_caret()
+    let x = ide_editor.caret_x(b.s.docs[0].vp, b.s.gutter(), 90u64, b.s.metrics)
+    assert b.s.docs[0].vp.scroll_x > left && x < 800.0 && x > 0.0
+}
