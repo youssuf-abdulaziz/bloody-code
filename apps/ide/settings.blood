@@ -481,7 +481,8 @@ fn App.check_settings(mut s: App, written: str) -> bool needs { std.sys.Fs } {
     let mine = s.yours.check(s.yours.path != written)
     let theirs = s.project.check(s.project.path != written && !moved)
     if !mine && !theirs && !moved { return false }
-    for text in ["${s.yours.path} ${s.yours.problem}", "${s.project.path} ${s.project.problem}"] { if !text.ends_with(" ") { s.note(.Warning, "settings", text) } }
+    if mine && s.yours.problem.len() > 0u64 { let text = "${s.yours.path} ${s.yours.problem}"; s.note(.Warning, "settings", text) }
+    if (theirs || moved) && s.project.problem.len() > 0u64 { let text = "${s.project.path} ${s.project.problem}"; s.note(.Warning, "settings", text) }
     let all = Settings {}
     // Both were read before without a mistake.
     let _ = all.read(s.yours.good) ?? ""

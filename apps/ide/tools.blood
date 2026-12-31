@@ -572,6 +572,7 @@ fn App.find_blood(mut s: App, quiet: bool) -> Option<str> needs { std.sys.Fs, st
     if !is_whole(name) && (name.contains("/") || name.contains("\\")) { if !quiet { s.warn_with("blood.lsp.path must be a name or a full path, not \"${name}\"", .OpenSettings) }; return .None }
     let found = std.sys.which(name, .BinaryOnly)
     if found is .None && !quiet { s.warn_with("\"${name}\" was not found. Install Blood, or set blood.lsp.path in the settings.", .OpenSettings) }
+    if found is .Some(_) { s.drop_remedy(.OpenSettings) }
     found
 }
 
