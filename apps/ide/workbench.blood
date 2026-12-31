@@ -20,8 +20,6 @@ enum Msg {
     EditorHover { x: f32, y: f32 }
     /// It left the text.
     EditorLeave
-    /// It went to the line numbers, or away from them.
-    EditorGutter { on: bool }
     /// `Ctrl+click`.
     EditorJump { x: f32, y: f32 }
     GoToDefinition
@@ -700,7 +698,6 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
 fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // The mouse only passes over an edge, which ends nothing.
     if msg is .Edge { edge, act } { if act is .Over { .. } { s.edge_act(edge, act); return } }
-    if msg is .EditorGutter { on } { s.over_gutter = on; return }
     if msg is .Rail { over } { s.rail_over = over; s.hint = true; return }
     // The next button can hear of the mouse before the last one hears that it left.
     if msg is .Tip { tip, over } { if over { s.tip = .Some(tip); s.hint = true } else if s.tip == .Some(tip) { s.tip = .None }; return }
@@ -984,7 +981,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .OpenLog => { if s.diary.path.len() > 0u64 { s.requests.push(.OpenDropped { paths: [s.diary.path.clone()] }) } }
         .AllFeatures => s.use_all_features()
         .SwitchEol => s.switch_eol()
-        .EditorHover { x, y } => { s.drop_help(); s.help = s.help_over(s.name_under(x, y), now()) }
+        .EditorHover { x, y } => { s.over_gutter = x.to_f64() < s.gutter(); s.drop_help(); s.help = s.help_over(s.name_under(x, y), now()) }
         .EditorLeave => {}
         .ToggleSidebar => { s.set_sidebar(!s.sidebar_open); cmds.focus(s.focus_id()) }
         .ShowTree => { s.set_sidebar(true); s.focus = .Tree; cmds.focus(s.focus_id()) }

@@ -56,3 +56,13 @@ test "the welcome screen has no text to click in" {
         assert b.s.welcome() && b.s.pointer(pane_id(.Editor)) == .Default
     }
 }
+
+test "a jump over the edge of the line numbers takes the help along" {
+    let b = bench("one\ntwo\n")
+    let (x, y) = b.at_cell(1.0, 0.0)
+    let _ = b.pointer_at(b.s.main_left() + 3.0, y)
+    let _ = b.pointer_at(x, y)
+    assert b.s.help.over == .Some(pos(0u64, 0u64))
+    let _ = b.pointer_at(b.s.main_left() + 3.0, y)
+    assert b.s.help.over is .None
+}
