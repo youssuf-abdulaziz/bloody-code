@@ -1,0 +1,154 @@
+namespace ide
+
+// The small icons on buttons and in lists, drawn with lines so that they are sharp at every scaling.
+
+/// The size of an icon, and of the grid that its lines are placed on.
+const MARK: f32 = 16.0
+const ICON_BUTTON: f32 = 22.0
+
+@derive(Copy, Eq, Show)
+enum Icon { NewFile, NewFolder, Refresh, Collapse, Close, Dot, Open, Shut, Up, Down, Enlarge, Restore, Error, Warning, Info }
+
+/// The icon buttons that say what they do while the mouse is over them.
+@derive(Copy, Eq, Show)
+enum Tip { NewFile, NewFolder, Refresh, Collapse, Enlarge, ClosePanel }
+
+fn Tip.is_side(t: Tip) -> bool { t != .Enlarge && t != .ClosePanel }
+
+const SIDE_ACTIONS: Vec<Tip> = [.NewFile, .NewFolder, .Refresh, .Collapse]
+
+fn severity_icon(s: ide_editor.Severity) -> Icon { match s { .Error => .Error, .Warning => .Warning, .Info => .Info } }
+
+/// An icon that says nothing to a screen reader: what it is part of has the name.
+fn draw_mark(mut v: ui.View<Msg>, key: str, i: Icon, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: MARK, h: MARK }, |mut c| { paint_mark(i, ink, mut c) })
+    v.decorative()
+}
+
+/// A button with an icon in place of a word.
+fn icon_button(mut v: ui.View<Msg>, key: str, i: Icon, name: str, w: f32, ink: ui.Color, over: ui.Color, move msg: Msg) { mark_button(mut v, key, i, name, .None, false, w, ink, over, move msg) }
+
+/// One that also shows its name while the mouse is over it or the keyboard is on it.
+fn tip_button(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>, key: str, i: Icon, tip: Tip, move msg: Msg) {
+    mark_button(mut v, key, i, s.tip_text(tip), .Some(tip), s.tip == .Some(tip), ICON_BUTTON, color(t.text_secondary), color(t.active), move msg)
+}
+
+fn mark_button(mut v: ui.View<Msg>, key: str, i: Icon, name: str, tip: Option<Tip>, tipped: bool, w: f32, ink: ui.Color, over: ui.Color, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: ICON_BUTTON } }) { mut v =>
+        let look = v.style(ui.Style { font: ui.Font.sized(1.0, 0u8), bg: .Some(ui.Color.clear()), hover_bg: .Some(over), radius: 3.0, focus_for: v.scope_id().child("button") })
+        v.button_box("button", "", .Fill, .Fill, look, move msg)
+        v.describe_label(name)
+        if tip is .Some(which) { tell_tip(which, tipped, mut v) }
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => draw_mark(mut v, "icon", i, ink) }
+    }
+}
+
+/// Tells when the mouse or the keyboard comes to the button drawn just before, or leaves it.
+fn tell_tip(tip: Tip, tipped: bool, mut v: ui.View<Msg>) {
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave).with(.Focus).with(.Blur), |move e: ui.InputEvent| -> ui.Reply<Msg> {
+        if e.kind is .Focus || e.kind is .Blur { return .Send(.TipKey { tip, on: e.kind is .Focus }) }
+        let over = e.kind is .Move
+        if over == tipped { .Pass } else { .Send(.Tip { tip, over }) }
+    })
+}
+
+fn paint_mark(i: Icon, ink: ui.Color, mut c: ui.canvas.Ctx) {
+    let st = ui.canvas.StrokeStyle { width: 1.2, ink }
+    let mid = ui.canvas.Pt.new(8.0, 8.0)
+    let turn = 2.0 * std.f32.PI
+    match i {
+        .NewFile => {
+            trace(mut c, [(12.5, 7.0), (12.5, 5.0), (9.5, 2.0), (3.5, 2.0), (3.5, 13.5), (7.5, 13.5)], st)
+            trace(mut c, [(9.0, 11.5), (15.0, 11.5)], st)
+            trace(mut c, [(12.0, 8.5), (12.0, 14.5)], st)
+        }
+        .NewFolder => {
+            trace(mut c, [(14.5, 7.5), (14.5, 4.5), (7.5, 4.5), (6.0, 2.5), (1.5, 2.5), (1.5, 13.0), (7.5, 13.0)], st)
+            trace(mut c, [(9.0, 11.5), (15.0, 11.5)], st)
+            trace(mut c, [(12.0, 8.5), (12.0, 14.5)], st)
+        }
+        .Refresh => {
+            c.arc(mid, 5.5, 0.0, 0.8 * turn, st)
+            trace(mut c, [(12.7, 1.5), (12.7, 5.0), (9.2, 5.0)], st)
+        }
+        .Collapse => {
+            trace(mut c, [(2.0, 5.0), (11.0, 5.0), (11.0, 14.0), (2.0, 14.0), (2.0, 5.0)], st)
+            trace(mut c, [(4.5, 9.5), (8.5, 9.5)], st)
+            trace(mut c, [(5.0, 5.0), (5.0, 2.0), (14.0, 2.0), (14.0, 11.0), (11.0, 11.0)], st)
+        }
+        .Close => {
+            trace(mut c, [(4.0, 4.0), (12.0, 12.0)], st)
+            trace(mut c, [(12.0, 4.0), (4.0, 12.0)], st)
+        }
+        .Dot => c.arc(mid, 2.0, 0.0, turn, ui.canvas.StrokeStyle { width: 4.0, ink })
+        .Open => trace(mut c, [(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)], st)
+        .Shut => trace(mut c, [(6.0, 4.0), (10.0, 8.0), (6.0, 12.0)], st)
+        .Up => {
+            trace(mut c, [(8.0, 13.0), (8.0, 3.0)], st)
+            trace(mut c, [(4.0, 7.0), (8.0, 3.0), (12.0, 7.0)], st)
+        }
+        .Down => {
+            trace(mut c, [(8.0, 3.0), (8.0, 13.0)], st)
+            trace(mut c, [(4.0, 9.0), (8.0, 13.0), (12.0, 9.0)], st)
+        }
+        .Enlarge => {
+            trace(mut c, [(9.0, 7.0), (13.5, 2.5)], st)
+            trace(mut c, [(9.5, 2.5), (13.5, 2.5), (13.5, 6.5)], st)
+            trace(mut c, [(7.0, 9.0), (2.5, 13.5)], st)
+            trace(mut c, [(2.5, 9.5), (2.5, 13.5), (6.5, 13.5)], st)
+        }
+        .Restore => {
+            trace(mut c, [(13.5, 2.5), (9.0, 7.0)], st)
+            trace(mut c, [(9.0, 3.0), (9.0, 7.0), (13.0, 7.0)], st)
+            trace(mut c, [(2.5, 13.5), (7.0, 9.0)], st)
+            trace(mut c, [(3.0, 9.0), (7.0, 9.0), (7.0, 13.0)], st)
+        }
+        .Error => {
+            c.arc(mid, 6.0, 0.0, turn, st)
+            trace(mut c, [(5.8, 5.8), (10.2, 10.2)], st)
+            trace(mut c, [(10.2, 5.8), (5.8, 10.2)], st)
+        }
+        .Warning => {
+            trace(mut c, [(8.0, 2.0), (14.5, 13.5), (1.5, 13.5), (8.0, 2.0)], st)
+            trace(mut c, [(8.0, 6.0), (8.0, 9.5)], st)
+            trace(mut c, [(8.0, 10.8), (8.0, 12.0)], st)
+        }
+        .Info => {
+            c.arc(mid, 6.0, 0.0, turn, st)
+            trace(mut c, [(8.0, 7.2), (8.0, 11.2)], st)
+            trace(mut c, [(8.0, 4.6), (8.0, 5.8)], st)
+        }
+    }
+}
+
+fn App.tip_text(s: App, tip: Tip) -> str {
+    match tip {
+        .NewFile => "New File"
+        .NewFolder => "New Folder"
+        .Refresh => "Refresh"
+        .Collapse => "Collapse All Folders"
+        .Enlarge => if s.sizes.large { "Restore Panel" } else { "Maximize Panel" }
+        .ClosePanel => "Close Panel"
+    }
+}
+
+/// What the icon button under the mouse does, below it. At the edge of the window it ends where the button does.
+fn draw_tip(s: App, tip: Tip, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let side = tip.is_side()
+    let right = if side {
+        let after = 0.0f32
+        for k in 0u64..SIDE_ACTIONS.len() { if SIDE_ACTIONS[k] == tip { after = (SIDE_ACTIONS.len() - 1u64 - k).to_f32() * ICON_BUTTON } }
+        s.width - s.main_left() + 8.0 + after
+    } else if tip == .ClosePanel { 10.0 } else { 18.0 + ICON_BUTTON }
+    let top = if side { MAIN_TOP } else { MAIN_TOP + s.banner_height() + s.editor_height() + PANEL_HEAD_H }
+    draw_hint(s.tip_text(tip), .End, ui.Insets { left: 0.0, top: top - 2.0, right, bottom: 0.0 }, t, mut v)
+}
+
+/// A line of text in front of everything that takes no clicks.
+fn draw_hint(text: str, at: ui.Align, pad: ui.Insets, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    let tip = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 4.0, pad: ui.Insets.xy(8.0, 5.0) })
+    v.col("activity hint", ui.Box { w: .Fill, h: .Fill, align: at, pad, style: place }) { mut v =>
+        v.row("panel", ui.Box { w: .Hug, h: .Hug, style: tip }) { mut v => v.text("text", text, v.style(small_text(t.text_primary, 12.0))) }
+    }
+}

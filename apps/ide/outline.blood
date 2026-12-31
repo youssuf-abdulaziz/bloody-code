@@ -399,11 +399,14 @@ fn draw_outline(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let o = s.outline
     let side = v.style(ui.Style { bg: .Some(color(t.surface)), clip_children: true })
     let line = v.style(ui.Style { bg: .Some(color(t.border_subtle)) })
-    let head = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_secondary)), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), pad: ui.Insets { left: 6.0, top: 5.0, right: 6.0, bottom: 5.0 } })
+    let head = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_secondary)), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), pad: ui.Insets { left: 24.0, top: 5.0, right: 6.0, bottom: 5.0 } })
     v.col(OUTLINE_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.outline_height() }, style: side }) { mut v =>
         v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
-        v.button_box("head", if o.open { "▾  OUTLINE" } else { "▸  OUTLINE" }, .Fill, .Fixed { pt: OUTLINE_HEAD_H - 1.0 }, head, .Outline { act: .Toggle })
-        v.describe_label(if o.open { "Outline, shown" } else { "Outline" })
+        v.stack("title", ui.Box { w: .Fill, h: .Fixed { pt: OUTLINE_HEAD_H - 1.0 } }) { mut v =>
+            v.button_box("head", "OUTLINE", .Fill, .Fill, head, .Outline { act: .Toggle })
+            v.describe_label(if o.open { "Outline, shown" } else { "Outline" })
+            v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => draw_mark(mut v, "arrow", if o.open { .Open } else { .Shut }, color(t.text_secondary)) }
+        }
         if !o.open { return }
         let field = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if o.field.value.len() == 0u64 { t.text_muted } else { t.text_primary })), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 3.0, pad: ui.Insets.xy(6.0, 3.0) })
         v.text_field("field", "Filter", o.field, ui.FieldSpec { h: .Fixed { pt: OUTLINE_FIELD_H - 6.0 }, style: field }, send_outline)

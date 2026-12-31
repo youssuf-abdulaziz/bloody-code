@@ -250,7 +250,7 @@ test "closing the window saves every changed file first, and stops when a name i
 test "the button on a tab closes that tab" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = opened(["/one.txt", "/two.txt", "/three.txt"])
-        let id = main_id().child("tabs").child("strip").index(0u64).child("close")
+        let id = main_id().child("tabs").child("strip").index(0u64).child("close").child("button")
         b.w.input_with(mut b.s, .Activate { id }, no_terminal, on)
         assert b.s.docs.len() == 2u64 && b.s.docs[0].name() == "two.txt"
     }

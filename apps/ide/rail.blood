@@ -95,13 +95,10 @@ fn paint_icon(i: RailItem, ink: ui.Color, mut c: ui.canvas.Ctx) {
     }
 }
 
-/// The name of the icon under the mouse, beside it.
-fn draw_rail_hint(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
-    if s.rail_hint && s.bar is .None && s.prefs is .None && s.pick is .None && s.question is .None && !s.keys_shown && s.rail_over is .Some(i) {
-        let place = v.style(ui.Style { overlay: true, blocks_input: false })
-        let tip = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 4.0, pad: ui.Insets.xy(8.0, 5.0) })
-        v.col("activity hint", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: RAIL_W + 4.0, top: s.rail_top(i) + 7.0, right: 0.0, bottom: 0.0 }, style: place }) { mut v =>
-            v.row("panel", ui.Box { w: .Hug, h: .Hug, style: tip }) { mut v => v.text("text", i.hint(), v.style(small_text(t.text_primary, 12.0))) }
-        }
-    }
+/// The name of the icon under the mouse: beside the bar, or below a button.
+fn draw_hints(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    if !s.hint || s.bar is .Some(_) || s.prefs is .Some(_) || s.pick is .Some(_) || s.question is .Some(_) || s.tree.menu is .Some(_) || s.keys_shown { return }
+    if s.rail_over is .Some(i) {
+        if s.rail_width() > 0.0 { draw_hint(i.hint(), .Start, ui.Insets { left: RAIL_W + 4.0, top: s.rail_top(i) + 7.0, right: 0.0, bottom: 0.0 }, t, mut v) }
+    } else if s.tip is .Some(tip) { draw_tip(s, tip, t, mut v) } else if s.tip_key is .Some(tip) { draw_tip(s, tip, t, mut v) }
 }

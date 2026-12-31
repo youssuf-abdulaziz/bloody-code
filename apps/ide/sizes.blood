@@ -98,6 +98,9 @@ fn App.drop_edges(mut s: App) {
     let gone: Vec<(Edge, bool)> = [(.Side, !s.sidebar_open), (.Panel, !s.panel_open())]
     for g in gone {
         if !g.1 { continue }
+        // Nothing says that the mouse or the keyboard left a button that went away.
+        if s.tip is .Some(tip) { if tip.is_side() == (g.0 == .Side) { s.tip = .None } }
+        if s.tip_key is .Some(tip) { if tip.is_side() == (g.0 == .Side) { s.tip_key = .None } }
         if s.sizes.over == .Some(g.0) { s.sizes.over = .None }
         if s.sizes.held == .Some(g.0) { s.sizes.held = .None; s.refocus = true }
     }
