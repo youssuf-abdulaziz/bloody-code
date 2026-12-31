@@ -166,6 +166,8 @@ fn draw_problems(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
 fn problems_label(l: Language) -> str {
     let (errors, warnings) = l.counts()
     let counts = "Errors: ${errors}   Warnings: ${warnings}"
+    if l.phase == .Failed { return "Not checked" }
+    if l.phase == .Starting || (!l.checked && l.sent_at != 0u64 && l.trouble.len() == 0u64 && errors + warnings == 0u64) { return "Checking…" }
     if l.trouble.len() == 0u64 { counts } else if errors + warnings == 0u64 { "Not checked" } else { "${counts}   Not checked" }
 }
 
@@ -174,12 +176,15 @@ fn draw_panel_head(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let head = v.style(ui.Style { bg: .Some(color(t.surface)) })
     let on = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_primary)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(6.0, 4.0) })
     let off = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_muted)), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.hover)), radius: 3.0, pad: ui.Insets.xy(6.0, 4.0) })
+    let off_text = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_muted)), clip_children: true })
     v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_HEAD_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: head }) { mut v =>
         let n = s.problem_count()
         let problems = if n > 0u64 { "PROBLEMS  ${n}" } else { "PROBLEMS" }
         let terminal = if s.terminal_name.len() > 0u64 { "TERMINAL  ${s.terminal_name}" } else { "TERMINAL" }
         if s.problems_open { v.text("problems", problems, on) } else { v.button_styled("problems", problems, off, .ToggleProblems) }
         if s.terminal_open { v.text("terminal", terminal, on) } else { v.button_styled("terminal", terminal, off, .ToggleTerminal) }
+        // With no problems the list itself gives the reason.
+        if s.problems_open && n > 0u64 && s.language.trouble.len() > 0u64 { v.text_box("trouble", "Not checked: ${s.language.trouble}", .Fill, .Fixed { pt: 18.0 }, off_text) }
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
 }

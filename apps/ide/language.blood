@@ -33,10 +33,6 @@ struct Told {
     revision: u64
     latest: u64
     latest_at: u64 = 0
-    /// When a version was sent that the server still looks at; 0 when it is done.
-    sent_at: u64 = 0
-    /// A question sent after the version. The server answers in order, so the answer means that it looked.
-    fence: u64 = 0
     disk: Digest
 }
 
@@ -97,9 +93,16 @@ struct Language {
     process: u64 = 0
     utf8: bool = true
     started: u64 = 0
-    /// Why the server could not check the project the last time, and what it complained of since the last check.
+    /// When something was sent that the server still looks at, and the question after it; 0 when it is done.
+    sent_at: u64 = 0
+    fence: u64 = 0
+    /// It has looked at least once.
+    checked: bool = false
+    /// Why the server could not check the project the last time, and whether it said so since the last check.
     trouble: str = ""
-    complaint: str = ""
+    complained: bool = false
+    /// The last line it wrote beside its messages.
+    words: str = ""
     /// The user was told that there is no server.
     warned: bool = false
     told: Vec<Told> = []
@@ -277,8 +280,7 @@ fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
 fn App.restart_language(mut s: App) {
     let root = s.language.root.clone()
     s.language.phase = .Off
-    s.language.trouble = ""
-    s.language.complaint = ""
+    s.language.forget_checks()
     // What the old one still says does not count.
     s.language.run += 1u64
     s.language.told.clear()
@@ -291,13 +293,27 @@ fn App.restart_language(mut s: App) {
     s.status = if s.docs[s.active].is_blood() || root.len() > 0u64 { "" } else { "The Blood language server starts with the first Blood file" }
 }
 
-/// Notes that the server has something to look at.
+/// Nothing is known about the project, and no answer is due.
+fn Language.forget_checks(mut l: Language) {
+    l.trouble = ""
+    l.complained = false
+    l.words = ""
+    l.sent_at = 0u64
+    l.fence = 0u64
+    l.checked = false
+}
+
+/// Sends a question after what the server has to look at. It answers in order, so the answer means that it
+/// looked. One check at a time: what it complains of names no file.
 fn App.await_check(mut s: App, k: u64) {
     s.language.last_id += 1u64
-    s.language.told[k].sent_at = now()
-    s.language.told[k].fence = s.language.last_id
+    s.language.sent_at = now()
+    s.language.fence = s.language.last_id
     s.language.say(ide_lsp.folding(s.language.last_id, s.language.told[k].uri))
 }
+
+/// Whether the server is done with everything it was sent, or takes too long for waiting.
+fn Language.is_free(l: Language) -> bool { l.sent_at == 0u64 || now() - l.sent_at > BUSY_NS }
 
 /// Sends the text of a document that the server has in an older version. False when it has this one.
 fn App.tell_change(mut s: App, k: u64, i: u64) -> bool {
@@ -315,6 +331,7 @@ fn App.tell_change(mut s: App, k: u64, i: u64) -> bool {
 /// Tells the server which files are open and what is in them.
 fn App.tell_files(mut s: App) {
     let time = now()
+    let closed = false
     // Closed, saved under another name, or not Blood anymore.
     let k = 0u64
     while k < s.language.told.len() {
@@ -325,7 +342,10 @@ fn App.tell_files(mut s: App) {
         s.language.say(ide_lsp.did_close(s.language.told[k].uri))
         try { let _ = s.language.told.remove(k)? } catch { std.NotFound { .. } => break }
         s.drop_marks(.Some(gone))
+        closed = true
     }
+    // Closing makes it look again.
+    if closed { if s.language.told.len() > 0u64 { s.await_check(0u64) } else { s.language.forget_checks() } }
     for i in 0u64..s.docs.len() {
         if !s.docs[i].is_blood() { continue }
         let revision = s.docs[i].buffer.revision()
@@ -339,10 +359,8 @@ fn App.tell_files(mut s: App) {
             continue
         }
         if s.language.told[k].latest != revision { s.language.told[k].latest = revision; s.language.told[k].latest_at = time }
-        let t = s.language.told[k]
-        let free = t.sent_at == 0u64 || time - t.sent_at > BUSY_NS
-        if free && time - t.latest_at >= TELL_AFTER_NS { let _ = s.tell_change(k, i) }
-        if s.language.told[k].disk != s.docs[i].disk {
+        if s.language.is_free() && time - s.language.told[k].latest_at >= TELL_AFTER_NS { let _ = s.tell_change(k, i) }
+        if s.language.is_free() && s.language.told[k].disk != s.docs[i].disk {
             s.language.told[k].disk = s.docs[i].disk
             // A new version is looked at anyway.
             if !s.tell_change(k, i) {
@@ -431,7 +449,7 @@ fn App.help_is_old(s: App) -> bool {
 fn App.is_busy(s: App) -> bool {
     let d = s.docs[s.active]
     let .Some(k) = s.language.told_at(d.id) else { return false }
-    s.language.told[k].sent_at != 0u64 && s.language.told[k].revision != d.buffer.revision()
+    !s.language.is_free() && s.language.told[k].revision != d.buffer.revision()
 }
 
 /// Asks for help about what the mouse is on, once it has rested there. Returns true when some shows.
@@ -490,17 +508,16 @@ fn App.take_problems(mut s: App, uri: str, version: Option<u64>, move problems: 
     s.clamp_problems()
 }
 
-/// Takes note that the server has looked at a version, when `id` is the question sent after it.
+/// Takes note that the server has looked at everything, when `id` is the last question sent for that. Problems
+/// shown so far stay: the server says when they are gone, and nothing when it could not look.
 fn App.end_check(mut s: App, id: u64) {
-    for k in 0u64..s.language.told.len() {
-        if s.language.told[k].fence != id { continue }
-        s.language.told[k].fence = 0u64
-        s.language.told[k].sent_at = 0u64
-        if s.language.complaint.len() == 0u64 { s.language.trouble = "" }
-        s.language.complaint = ""
-        // Problems shown so far stay. The server says when they are gone, and nothing when it could not look.
-        return
-    }
+    if s.language.fence != id { return }
+    s.language.fence = 0u64
+    s.language.sent_at = 0u64
+    s.language.checked = true
+    if !s.language.complained { s.language.trouble = "" }
+    s.language.complained = false
+    s.language.words = ""
 }
 
 /// Whether the answer is to this question, and the text is still the one it was about.
@@ -546,9 +563,12 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
         }
         .Asks { id, .. } => s.language.say(ide_lsp.refuse(id))
         .Complains { text } => {
-            let why = (text.strip_prefix("blood lsp: ") ?? text).clone()
-            s.language.complaint = why.clone()
-            s.language.trouble = move why
+            s.language.words = text.clone()
+            // Other lines are notices, such as about an older version that the project asks for.
+            if text.starts_with("blood lsp: ") && !text.ends_with("; using scratch store") {
+                s.language.trouble = text.replace("blood lsp: ", "")
+                s.language.complained = true
+            }
         }
         .Other => {}
         .Stopped { why } => {
@@ -557,12 +577,14 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             s.language.phase = .Failed
             // It may only have refused to work here.
             s.language.out.push(.Stop)
-            s.language.trouble = ""
+            // What it wrote last says more than that it is gone.
+            let reason = if s.language.words.len() > 0u64 { s.language.words.clone() } else { why }
+            s.language.forget_checks()
             s.language.told.clear()
             s.language.help = .None
             s.language.jump = .None
             s.drop_marks(.None)
-            if steady { s.restart_language() } else { s.status = "The Blood language server stopped: ${why}. Run \"Blood: Restart Language Server\" to try again." }
+            if steady { s.restart_language() } else { s.status = "The Blood language server stopped: ${reason}. Run \"Blood: Restart Language Server\" to try again." }
         }
     }
 }

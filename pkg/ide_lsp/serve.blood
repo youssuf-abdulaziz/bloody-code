@@ -20,8 +20,10 @@ const LISTEN_NS: u64 = 10_000_000u64
 const FAREWELL_NS: u64 = 500_000_000u64
 /// How long until one that does not even take the farewell is ended.
 const PATIENCE_NS: u64 = 1_000_000_000u64
-/// Longer lines beside the messages are cut into pieces.
-const MAX_COMPLAINT: u64 = 4_000u64
+/// Of a longer line beside the messages only the start is kept, and of many lines only the last ones.
+const MAX_COMPLAINT: u64 = 1_000u64
+const MAX_LINES: u64 = 8u64
+const MAX_READS: u64 = 16u64
 
 /// Runs one server at a time until `asks` closes. Made for a thread of its own.
 pub fn serve(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>) needs { std.sys.Process, std.tasks.Tasks } {
@@ -59,22 +61,27 @@ priv fn attend(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, r
 
 priv fn tell(answers: std.sync.Channel<Answer>, run: u64, move event: Event) { let _ = answers.send(Answer { run, event }) }
 
-/// Passes on the lines that the server wrote beside its messages. `rest` keeps a line that is not whole yet.
-/// False once there will be no more.
+/// Passes on the last lines that the server wrote beside its messages. `rest` keeps a line that is not whole
+/// yet. False once there will be no more.
 priv fn read_complaints(mut child: std.sys.IoChild, answers: std.sync.Channel<Answer>, run: u64, mut rest: std.bytes.Bytes) -> bool {
-    let n = try { child.read_stderr_within(mut rest, 0u64)? } catch { std.sys.IoError { kind, .. } => return kind is .TimedOut }
-    let from = 0u64
-    let whole = std.text.from_utf8_lossy(rest.view_of())
-    for line in whole.split("\n") {
-        let end = from + line.len()
-        if end >= whole.len() && line.len() < MAX_COMPLAINT { break }
-        if line.trim().len() > 0u64 { tell(answers, run, .Complains { text: line.trim().clone() }) }
-        from = end + 1u64
+    let more = true
+    let lines: Vec<str> = []
+    for _ in 0u64..MAX_READS {
+        let got = std.bytes.Bytes.new()
+        let n = try { child.read_stderr_within(mut got, 0u64)? } catch { std.sys.IoError { kind, .. } => { more = kind is .TimedOut; break } }
+        if n == 0u64 { more = false; break }
+        let bytes = got.view_of()
+        for i in 0u64..bytes.len() {
+            if bytes[i] == '\n' {
+                let line = std.text.from_utf8_lossy(rest.view_of()).trim().clone()
+                if line.len() > 0u64 { lines.push(line) }
+                rest = std.bytes.Bytes.new()
+            } else if rest.len() < MAX_COMPLAINT { rest.push_byte(if bytes[i] < 32u8 || bytes[i] == 127u8 { 32u8 } else { bytes[i] }) }
+        }
     }
-    let left = std.bytes.Bytes.new()
-    if from < whole.len() { left.push_bytes(std.bytes.of_str(whole[from..])) }
-    rest = move left
-    n > 0u64
+    let first = if lines.len() > MAX_LINES { lines.len() - MAX_LINES } else { 0u64 }
+    for i in first..lines.len() { tell(answers, run, .Complains { text: lines[i].clone() }) }
+    more
 }
 
 /// Runs one server until it ends or `words` closes.
