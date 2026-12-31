@@ -797,6 +797,9 @@ fn App.swap_tools(mut s: App, checks: std.sync.Channel<ToolAsk>, tests: std.sync
     changed
 }
 
+/// Whether there was no room for something that a thread should do.
+fn App.keeps_asks(s: App) -> bool { s.tool_asks.len() > 0u64 || s.language.out.len() > 0u64 }
+
 fn App.runs_tool(s: App) -> bool {
     for l in s.logs { if l.running { return true } }
     false

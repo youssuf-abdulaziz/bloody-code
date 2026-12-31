@@ -507,26 +507,47 @@ test "what has no room waits, in order" {
     assert first == 1u64 && second == 2u64 && third == 3u64
 }
 
-test "a program that never stops writing fills no memory, and closing the app ends it" {
+test "closing ends the threads, also when nobody took what they said" {
     if std.os.target() is .Windows { return () }
     provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host } {
-        let asks: std.sync.Channel<ToolAsk> = std.sync.Channel.new(MAX_WAITING)
-        let says: std.sync.Channel<ToolSays> = std.sync.Channel.new(MAX_WAITING)
+        let l = Lines.new()
         let pause: std.sync.Channel<bool> = std.sync.Channel.new(1u64)
         let start = now()
         let most = 0u64
+        let folders = 0u64
         scope {
-            let runner = fork { run_tools(.Tests, asks, says) }
-            let _ = asks.send(.Start { run: 1u64, program: "/bin/sh", args: ["-c", "while :; do echo endless; done"], folder: "/" })
-            while says.len() < MAX_WAITING && now() - start < 10_000_000_000u64 { let _ = pause.recv_timeout(1_000_000u64) is .Ok(_) }
-            most = says.len()
-            asks.close()
-            says.close()
-            runner.join_ok()
+            let tester = fork { run_tools(.Tests, l.tests, l.says) }
+            let reader = fork { read_folders(l.asks, l.answers) }
+            let _ = l.tests.send(.Start { run: 1u64, program: "/bin/sh", args: ["-c", "while :; do echo endless; done"], folder: "/" })
+            // One more than there is room for in both directions, so that both sides have to wait.
+            let looks: Vec<Look> = []
+            for _ in 0u64..MAX_WAITING * 2u64 + 2u64 { looks.push(Look { path: "/", root: "/", hidden: [], version: 0u64, known: .None }) }
+            while (l.says.len() < MAX_WAITING || l.answers.len() < MAX_WAITING || l.asks.len() < MAX_WAITING) && now() - start < 10_000_000_000u64 {
+                let _ = hand_over(l.asks, mut looks)
+                let _ = pause.recv_timeout(1_000_000u64) is .Ok(_)
+            }
+            most = l.says.len()
+            folders = l.answers.len()
+            l.close()
+            tester.join_ok()
+            reader.join_ok()
         }
-        std.sync.Channel.release(move asks)
-        std.sync.Channel.release(move says)
+        (move l).release()
         std.sync.Channel.release(move pause)
-        assert most == MAX_WAITING && now() - start < 10_000_000_000u64
+        assert most == MAX_WAITING && folders == MAX_WAITING && now() - start < 10_000_000_000u64
+    }
+}
+
+test "a turn takes only so much of what a program says" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = opened([])
+        let l = Lines.new()
+        let says: std.sync.Channel<ToolSays> = std.sync.Channel.new(0u64)
+        for _ in 0u64..MAX_WAITING + 5u64 { let _ = says.try_send(ToolSays { log: .Tests, run: 1u64, news: .Lines { lines: ["x"] } }) }
+        let changed = b.s.swap_tools(l.checks, l.tests, says)
+        let left = says.len()
+        (move l).release()
+        std.sync.Channel.release(move says)
+        assert changed && left == 5u64
     }
 }

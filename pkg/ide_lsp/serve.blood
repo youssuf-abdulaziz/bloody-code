@@ -49,15 +49,20 @@ priv fn attend(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, r
     let gone: std.sync.Channel<bool> = std.sync.Channel.new(1u64)
     // How many bytes wait in `words`.
     let untold: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    // Whoever finds the end first tells it, and nobody else.
+    let ended: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
     let next: Option<Ask> = .None
     scope {
-        let server = fork { run_server(words, untold, answers, run, program, args, folder); let _ = gone.try_send(true) }
+        let server = fork { run_server(words, untold, ended, answers, run, program, args, folder); let _ = gone.try_send(true) }
         loop {
             next = next_ask(asks)
             let .Some(.Say { run: whose, body }) = next else { break }
             if whose != run { continue }
             let before = untold.fetch_add(body.len(), .AcqRel)
-            if before > 0u64 && before + body.len() > limit { tell(answers, run, .Stopped { why: "it does not take what it is told" }); break }
+            if before > 0u64 && before + body.len() > limit {
+                if !ended.swap(true, .AcqRel) { tell(answers, run, .Stopped { why: "it does not take what it is told" }) }
+                break
+            }
             let _ = words.send(body.clone())
         }
         // What waits does not matter anymore.
@@ -96,13 +101,13 @@ priv fn read_complaints(mut child: std.sys.IoChild, answers: std.sync.Channel<An
 }
 
 /// Runs one server until it ends or `words` closes.
-priv fn run_server(words: std.sync.Channel<str>, untold: std.sync.Atomic<u64>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str) needs { std.sys.Process } {
+priv fn run_server(words: std.sync.Channel<str>, untold: std.sync.Atomic<u64>, ended: std.sync.Atomic<bool>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str) needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     cmd.args = args.clone()
     cmd.cwd = folder.clone()
     let options = std.sys.SpawnOptions.piped()
     let child = try { std.sys.spawn_io(cmd, options)? } catch {
-        std.sys.IoError { kind, .. } => { tell(answers, run, .Stopped { why: "it could not start: ${kind.message()}" }); return }
+        std.sys.IoError { kind, .. } => { if !ended.swap(true, .AcqRel) { tell(answers, run, .Stopped { why: "it could not start: ${kind.message()}" }) }; return }
     }
     let frames = Frames {}
     let rest = std.bytes.Bytes.new()
@@ -135,6 +140,7 @@ priv fn run_server(words: std.sync.Channel<str>, untold: std.sync.Atomic<u64>, a
         } catch { NotFramed { why } => { failed = "it answered with ${why}"; break } }
     }
     if failed.len() > 0u64 {
+        if ended.swap(true, .AcqRel) { child.abort(); return }
         // Its last words may say why.
         if talks { let _ = read_complaints(mut child, answers, run, mut rest) }
         let last = std.text.from_utf8_lossy(rest.view_of()).trim().clone()

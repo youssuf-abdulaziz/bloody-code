@@ -72,6 +72,26 @@ fn Lines.new() -> Lines {
     }
 }
 
+/// Tells every thread to end. What waits in `jobs` is still written, and nothing else is still done.
+fn Lines.close(l: Lines) {
+    l.jobs.close()
+    l.sayings.close()
+    l.checks.close()
+    l.tests.close()
+    // Nobody needs the folders that were not read yet.
+    while l.asks.try_recv() is .Ok(_) {}
+    l.asks.close()
+    // Stops a list that is being read.
+    l.latest.store(0u64, .Relaxed)
+    while l.list_asks.try_recv() is .Ok(_) {}
+    l.list_asks.close()
+    // Nobody listens anymore, and a thread that waits for room would wait forever.
+    l.answers.close()
+    l.lists.close()
+    l.replies.close()
+    l.says.close()
+}
+
 fn Lines.release(move l: Lines) {
     let Lines { jobs, failed: _, asks, answers, list_asks, lists, latest: _, sayings, replies, checks, tests, says } = move l
     std.sync.Channel.release(move jobs)
@@ -100,6 +120,8 @@ fn step(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     if s.swap_language(l.sayings, l.replies) { r.invalidate(ui.app.MAIN) }
     if s.swap_tools(l.checks, l.tests, l.says) { r.invalidate(ui.app.MAIN) }
     if s.swap_lists(l.list_asks, l.lists, l.latest) { r.invalidate(ui.app.MAIN) }
+    // The rest is for the next turn, which should not wait for a key.
+    if l.says.len() > 0u64 || l.replies.len() > 0u64 { r.wake_now() }
     true
 }
 
@@ -132,22 +154,7 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
             s.note(.Info, "app", if s.quit { "closed" } else { "closed by the system" })
             s.send_diary()
             for job in move std.mem.take(mut s.jobs) { let _ = l.jobs.send(move job) }
-            l.jobs.close()
-            l.sayings.close()
-            l.checks.close()
-            l.tests.close()
-            // Nobody needs the folders that were not read yet.
-            while l.asks.try_recv() is .Ok(_) {}
-            l.asks.close()
-            // Stops a list that is being read.
-            l.latest.store(0u64, .Relaxed)
-            while l.list_asks.try_recv() is .Ok(_) {}
-            l.list_asks.close()
-            // Nobody listens anymore, and a thread that waits for room would wait forever.
-            l.answers.close()
-            l.lists.close()
-            l.replies.close()
-            l.says.close()
+            l.close()
             writer.join_ok()
             reader.join_ok()
             lister.join_ok()
