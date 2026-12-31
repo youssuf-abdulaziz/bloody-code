@@ -53,6 +53,10 @@ struct Document {
     conflict: Option<Version> = .None
     /// The version in `seen` is not text.
     unreadable: bool = false
+    /// Some of the file is not UTF-8, and is shown as replacement characters.
+    lossy: bool = false
+    /// Opened without what takes long in a large text.
+    large: bool = false
     /// Undo history taken up by reloads, in bytes.
     reloaded: u64 = 0
     /// Opened by a single click in the tree. The next file opened like that takes this tab.

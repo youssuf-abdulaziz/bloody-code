@@ -194,7 +194,7 @@ fn App.open_suggest(mut s: App, asked: bool) {
 fn App.want_suggest(mut s: App) -> bool {
     let .Some(since) = s.suggest.since else { return false }
     if now() - since < SUGGEST_AFTER_NS { return false }
-    if s.suggest_is_old() || s.focus != .Editor || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown { s.close_suggest(); return false }
+    if s.suggest_is_old() || s.docs[s.active].large || s.focus != .Editor || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown { s.close_suggest(); return false }
     s.drop_help()
     s.open_suggest(false)
     s.suggest.open
@@ -208,6 +208,7 @@ fn App.suggest_act(mut s: App, act: SuggestAct) {
             s.focus = .Editor
             s.refocus = true
             let i = s.active
+            if s.docs[i].large { s.status = "Word completion is off in large files"; return }
             if s.docs[i].anchor != s.docs[i].caret { let to = s.docs[i].caret; s.docs[i].move_to(to, false) }
             s.reveal_caret()
             s.open_suggest(true)

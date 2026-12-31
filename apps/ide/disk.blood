@@ -111,7 +111,7 @@ fn App.check_document(mut s: App, i: u64) -> bool needs { std.sys.Fs } {
     let settled = s.docs[i].conflict is .Some(_) && !s.docs[i].buffer.is_modified()
     if s.docs[i].checked && !settled { return changed }
     try {
-        let text = read_file(real)?
+        let text = read_file(real, s.docs[i].lossy)?
         s.docs[i].take(text, Version { stamp, digest: Digest.of(text) })
         if s.saved == s.docs[i].id && s.docs[i].conflict is .None { s.saved = 0u64 }
     } catch {
@@ -162,7 +162,7 @@ fn App.resolve_conflict(mut s: App, id: u64, revert: bool) needs { std.sys.Fs } 
     if revert {
         try {
             let (real, now) = look_up(s.docs[i].path)?
-            let text = read_file(real)?
+            let text = read_file(real, s.docs[i].lossy)?
             s.docs[i].reload(text)
             s.docs[i].disk = Digest.of(text)
             s.docs[i].stamp = now

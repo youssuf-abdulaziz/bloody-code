@@ -53,6 +53,7 @@ enum Command {
     SelectAll
     ShowCommands
     ShowKeys
+    AllFeatures
     TogglePanel
     NewTerminal
     KillTerminal
@@ -62,7 +63,7 @@ enum Command {
     Snippet { index: u64 }
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .TogglePanel, .NewTerminal, .KillTerminal, .EnlargePanel, .Grow, .Shrink, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .AllFeatures, .TogglePanel, .NewTerminal, .KillTerminal, .EnlargePanel, .Grow, .Shrink, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -100,6 +101,7 @@ fn Command.title(c: Command) -> str {
         .Unfold => "Unfold"
         .FoldAll => "Fold All"
         .UnfoldAll => "Unfold All"
+        .AllFeatures => "Turn On All Features in This Large File"
         .Exit => "File: Exit"
         .Cut => "Edit: Cut"
         .Copy => "Edit: Copy"
@@ -168,7 +170,7 @@ fn Command.keys(c: Command) -> str {
         .TogglePanel => "Ctrl+J"
         .NewTerminal => return "Ctrl+Shift+`"
         .OpenFolder => "Ctrl+K Ctrl+O"
-        .ShowKeys | .KillTerminal | .EnlargePanel | .Grow | .Shrink | .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenSettings | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
+        .ShowKeys | .KillTerminal | .EnlargePanel | .Grow | .Shrink | .AllFeatures | .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenSettings | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
     }
     if mac { keys.replace("Ctrl", "Cmd") } else { keys }
 }
@@ -184,6 +186,7 @@ fn App.can_run(s: App, c: Command) -> bool {
         .Paste => s.focus == .Editor || (s.focus == .Terminal && s.has_live_pane())
         .Copy => s.focus == .Editor || s.focus == .Output || (s.focus == .Terminal && s.has_live_pane())
         .KillTerminal => s.has_terminal
+        .AllFeatures => s.docs[s.active].large
         _ => true
     }
 }
@@ -236,6 +239,7 @@ fn Command.message(c: Command) -> Msg {
         .Unfold => .Fold { act: .Unfold }
         .FoldAll => .Fold { act: .FoldAll }
         .UnfoldAll => .Fold { act: .UnfoldAll }
+        .AllFeatures => .AllFeatures
         .Exit => .CloseWindow
         .Cut => .EditorKey { key: .Char { ch: 'x' }, mods: ctrl }
         .Copy => .EditorKey { key: .Char { ch: 'c' }, mods: ctrl }

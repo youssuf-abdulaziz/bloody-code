@@ -10,7 +10,7 @@ fn reopened(mut b: Bench, paths: Vec<str>) -> Bench needs { std.sys.Fs } {
 
 fn started(paths: Vec<str>) -> Bench needs { std.sys.Fs } {
     let s = open_documents(paths)
-    s.for_files = s.docs[0].path.len() > 0u64
+    s.for_files = s.docs[0].path.len() > 0u64 || s.waiting.len() > 0u64
     s.session_file = "/state/session.json"
     s.reopen_last()
     let _ = s.resize(800.0, 600.0)

@@ -277,6 +277,7 @@ fn draw_question(s: App, q: Question, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             v.describe_dialog()
             v.key(.Escape, ui.Mods {}, .Answer { answer: .Cancel })
             if q is .Delete { folder } { draw_delete(s, folder, t, mut v); return }
+            if q is .Open { lossy } { draw_open(s, lossy, t, mut v); return }
             v.text("title", if replace { "Replace the version on disk?" } else if many { "Save changes to the following ${ids.len()} files?" } else { "Save changes to the following file?" }, title)
             v.scroll("files", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min<u64>(ids.len(), DIALOG_ROWS).to_f32() * DIALOG_ROW_H } }) { mut v =>
                 for i in 0u64..ids.len() {

@@ -290,6 +290,7 @@ fn App.replace_every(mut s: App) {
     let query = s.find.wanted()
     // A search that failed would fail again, after holding up the window.
     if query.text.len() == 0u64 || s.find.error.len() > 0u64 { return }
+    if s.docs[s.active].large { s.find.note = "Replace All is off in large files"; return }
     s.find.remember()
     let i = s.active
     let top = s.docs[i].top_line()

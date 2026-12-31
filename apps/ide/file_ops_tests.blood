@@ -114,7 +114,7 @@ test "renaming keeps open files, their text and their folder" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = at_row("/w/src")
         b.tap(.Right)
-        b.s.open_from_tree("/w/src/main.blood", true)
+        b.s.open_from_tree("/w/src/main.blood", true, Accept {})
         b.s.type_text("unsaved ")
         b.s.focus = .Tree
         b.s.refocus = true
@@ -149,7 +149,7 @@ test "renaming keeps open files, their text and their folder" {
 test "a click elsewhere uses the name, without another file in front" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = at_row("/w/src")
-        b.s.open_from_tree("/w/File1.txt", true)
+        b.s.open_from_tree("/w/File1.txt", true, Accept {})
         b.s.focus = .Tree
         b.s.tree_act(.NewFile)
         b.read_tree()
@@ -167,10 +167,10 @@ test "Delete asks first, and keeps unsaved text" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = at_row("/w/src")
         b.tap(.Right)
-        b.s.open_from_tree("/w/src/deep/x", true)
+        b.s.open_from_tree("/w/src/deep/x", true, Accept {})
         b.s.type_text("unsaved ")
-        b.s.open_from_tree("/w/src/main.blood", true)
-        b.s.open_from_tree("/w/File1.txt", true)
+        b.s.open_from_tree("/w/src/main.blood", true, Accept {})
+        b.s.open_from_tree("/w/File1.txt", true, Accept {})
         b.s.focus = .Tree
         b.s.refocus = true
         b.refocus()
@@ -320,7 +320,7 @@ test "two names in a row are both used" {
 test "text whose file is gone is never lost" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = at_row("/w/src")
-        b.s.open_from_tree("/w/src/main.blood", true)
+        b.s.open_from_tree("/w/src/main.blood", true, Accept {})
         std.sys.Fs.remove("/w/src/main.blood") ?? ()
         b.wait()
         assert b.s.docs[0].gone
@@ -383,7 +383,7 @@ test "with nothing selected, new names go to the open folder" {
 test "a file that disappears before its folder is deleted keeps its text" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = at_row("/w/src")
-        b.s.open_from_tree("/w/src/main.blood", true)
+        b.s.open_from_tree("/w/src/main.blood", true, Accept {})
         b.s.focus = .Tree
         b.s.refocus = true
         b.refocus()
