@@ -6,4 +6,4 @@ Fixes go into the [latest release](https://github.com/youssuf-abdulaziz/bloody-c
 
 Write which version and system you use, how to repeat the problem, and what someone could do with it. The maintainer answers there, and names you in the release notes if you like.
 
-A project that you open can bring its own settings and tasks. A way for a project to run something without being asked is a security problem, so please report that too.
+A project that you open can bring its own settings, but they must not choose which program runs. If a project can make the app run something other than your own `blood lsp` without being asked, please report that too.

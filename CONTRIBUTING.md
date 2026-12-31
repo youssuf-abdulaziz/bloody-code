@@ -61,7 +61,7 @@ Bug reports, ideas and pull requests are welcome. For something large, please op
 1. **Talk first about large things.** Open an issue before a new feature or a change of the architecture. Small fixes can go straight to a pull request.
 2. **Work in a fork.** Name the branch after the change, such as `feat/tab-colors` or `fix/save-on-close`, and start each commit message in the style of [Conventional Commits](https://www.conventionalcommits.org): `feat:`, `fix:`, `docs:`, `chore:`.
 3. **One change per pull request.** Keep it small, add tests for what it changes, and leave out unrelated clean-ups. [AGENTS.md](AGENTS.md) has the rules for the code, and [docs/phase-1](docs/phase-1/README.md) changes together with it.
-4. **Say how you tested it.** Run `blood check`, `blood test` and `blood lint`, and write in the pull request on which systems you did.
+4. **Say how you tested it.** Run `blood check`, `blood test` and `blood lint`, and write in the pull request on which systems you did. GitHub runs the check and the tests on Windows, only a part of them on Linux and macOS, and never `blood lint`.
 5. **You answer for what you send.** Code written with an AI tool is welcome if you have read it, understand it and tested it. Say in the pull request that you used one.
 6. **Only send what may be shared.** Your change becomes part of Bloody Code under its [MIT License](LICENSE). Name the source and the license of anything you did not write yourself.
 
