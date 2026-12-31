@@ -98,7 +98,7 @@ fn App.open_bar(mut s: App, menu: u64) {
     s.finish_composing()
     s.end_edit(false)
     s.pick = .None
-    s.prefs = .None
+    s.leave_prefs()
     s.keys_shown = false
     s.tree.menu = .None
     s.bar = .Some(Bar { menu, at: s.bar_row(menu, MENUS[menu].rows.len() - 1u64, false) })

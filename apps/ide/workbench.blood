@@ -393,7 +393,7 @@ fn App.focus_id(s: App) -> ui.Id {
     if s.pick is .Some(_) { return pick_field_id() }
     if s.bar is .Some(_) { return ui.key("window").child("menus").child("panel") }
     if s.keys_shown { return keys_id() }
-    if s.prefs is .Some(_) { return prefs_field_id() }
+    if s.prefs is .Some(p) { return if p.edit is .Some(e) { words_id(e.key) } else { prefs_field_id() } }
     if s.tree.menu is .Some(_) { return ui.key("window").child(MENU_KEY).child("panel") }
     if s.focus == .Find && s.find.in_with { return find_field_id(true) }
     let id = pane_id(s.focus)
@@ -700,7 +700,9 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // Whatever else the user does settles on the tab that is shown.
     if s.cycle is .Some(_) && !(msg is .CycleTab { .. } || msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorBlur || is_blur(msg)) { s.cycle = .None }
     if s.prefs is .Some(_) && s.question is .None && leaves_prefs(msg) {
-        s.prefs = .None
+        // The window waits once for a setting that is not right yet, and then closes without it.
+        if msg is .CloseWindow && s.prefs is .Some(p) && p.error.len() == 0u64 { if s.end_words(true) is .Wrong { return } }
+        s.leave_prefs()
         s.refocus = true
     }
     if s.behind_question(msg) {
