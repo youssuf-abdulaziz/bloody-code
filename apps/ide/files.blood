@@ -271,8 +271,8 @@ fn App.save_all(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
         let i = s.index_of(id) ?? continue
         if s.save(i, .Plain) { done += 1u64 } else if failed.len() == 0u64 { failed = s.status.clone() }
     }
-    if s.question is .Some(.Replace { .. }) {
-        s.saving_all = true
+    if s.question is .Some(.Replace { id }) {
+        s.saving_all = .Some(id)
         // A tab that was to be closed next waits for the answer.
         s.closing = .None
         s.status = failed
@@ -290,6 +290,7 @@ fn App.save_all(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
 /// Closes a tab or the window, or first asks when that would lose changes.
 fn App.close(mut s: App, what: Closing) {
     s.finish_composing()
+    s.saving_all = .None
     s.closing = .Some(what)
     s.question = if s.unsaved().len() > 0u64 { .Some(.Unsaved) } else { .None }
     s.refocus = true
@@ -330,8 +331,7 @@ fn App.answer(mut s: App, a: Answer) {
     s.refocus = true
     if s.question is .Some(.Replace { id }) {
         s.question = .None
-        let on = std.mem.replace(mut s.saving_all, false)
-        if a == .Save { s.requests.push(.Save { id, how: .Replace, closing: false }); if on { s.requests.push(.SaveAll) } }
+        if a == .Save { s.requests.push(.Save { id, how: .Replace, closing: false }) } else { s.saving_all = .None }
         return
     }
     if s.question is .Some(.Delete { .. }) {
@@ -377,7 +377,10 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
             // A save that failed, or a name that was not given, calls off the rest of the closing.
             if closing && s.closing is .None { return }
             let i = s.index_of(id) ?? return
-            if !s.save(i, how) && (closing || s.question is .Some(.Replace { .. })) { s.closing = .None }
+            // One that could not be written ends Save All, so that the reason stays to be read.
+            let on = how == .Replace && s.saving_all == .Some(id)
+            s.saving_all = .None
+            if !s.save(i, how) { if closing || s.question is .Some(.Replace { .. }) { s.closing = .None } } else if on { s.save_all() }
         }
         .SaveAll => s.save_all()
         .Recover { restore } => s.recover(restore)

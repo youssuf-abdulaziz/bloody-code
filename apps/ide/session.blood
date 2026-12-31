@@ -261,7 +261,7 @@ fn App.switch_folder(mut s: App, path: str) needs { std.sys.Fs } {
     let shown = s.panel
     // What this window left may not be in the file yet.
     let before: Option<Space> = .None
-    let stored = s.stored_spaces()
+    let stored: Vec<Space> = if is_newer(s.session_file) { [] } else { s.stored_spaces() }
     for old in move stored { if same_folder(old.folder, s.tree.root) { before = .Some(move old) } }
     for old in s.left { if same_folder(old.folder, s.tree.root) { before = .Some(old.clone()) } }
     if before is .Some(old) { s.reopen(old) }

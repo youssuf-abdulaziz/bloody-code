@@ -97,7 +97,9 @@ test "every folder has its own files, and a window for single files changes noth
         // A window that is open already leaves the file of a newer app alone.
         std.sys.Fs.write("/state/session.json", std.bytes.of_str(newer))?
         write_space("/state/session.json", damaged.s.space())?
-        assert on_disk("/state/session.json") == newer
+        damaged.s.switch_folder("/p")
+        damaged.s.switch_folder("/q")
+        assert damaged.s.tree.root == "/q" && on_disk("/state/session.json") == newer
     }
 }
 

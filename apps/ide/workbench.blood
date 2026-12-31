@@ -166,8 +166,8 @@ struct App {
     next_id: u64 = 0
     /// What is being closed, while the user is asked about unsaved changes or they are being saved.
     closing: Option<Closing> = .None
-    /// Save All goes on after the question about a file.
-    saving_all: bool = false
+    /// The file that Save All asked about. It goes on when that one is replaced.
+    saving_all: Option<u64> = .None
     /// The question on screen.
     question: Option<Question> = .None
     /// The window must close.
