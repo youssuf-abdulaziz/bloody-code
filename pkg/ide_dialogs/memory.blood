@@ -7,6 +7,8 @@ pub service DialogScript {
     fn trash_fails(why: Option<DialogError>)
     /// What `prefers_light` says from now on.
     fn turn_light(light: Option<bool>)
+    /// What `prefers_still` says from now on.
+    fn turn_still(still: bool)
     /// Files the user lets go over the window.
     fn drop(paths: Vec<str>)
     /// Files with rules of their own from now on, and whether another file can have the same.
@@ -20,6 +22,7 @@ pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     let answers: Shared<Mutex<Vec<Vec<str>>>> = Shared.new_mutex([])
     let failure: Shared<Mutex<Option<DialogError>>> = Shared.new_mutex(.None)
     let look: Shared<Mutex<Option<bool>>> = Shared.new_mutex(.None)
+    let still_now: Shared<Mutex<bool>> = Shared.new_mutex(false)
     let held: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
     let place: Shared<Mutex<Option<Place>>> = Shared.new_mutex(.None)
     let guarded: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
@@ -43,6 +46,8 @@ pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     fn trash_fails(why: Option<DialogError>) { failure.with_mutex { mut f => f = why } }
     fn turn_light(light: Option<bool>) { look.with_mutex { mut l => l = light } }
     fn prefers_light() -> Option<bool> { look.with_mutex { mut l => l } }
+    fn turn_still(still: bool) { still_now.with_mutex { mut n => n = still } }
+    fn prefers_still() -> bool { still_now.with_mutex { mut n => n } }
     fn drop(paths: Vec<str>) { held.with_mutex { mut h => h = paths.clone() } }
     fn dropped() -> Vec<str> { held.with_mutex { mut h => std.mem.take(mut h) } }
     fn window_place() -> Option<Place> { place.with_mutex { mut p => p } }

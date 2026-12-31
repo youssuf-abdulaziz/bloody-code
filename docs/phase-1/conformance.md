@@ -43,7 +43,7 @@ The rows still have to be checked again on the released version 0.1.0. No later 
 | 9. Settings, themes, keys | Partly | Every setting has a control on the settings page (`prefs_tests`). A list with a comment, a condition or a second value for the same name in it is only changed in the file. A setting that changed in the file while it was typed is not overwritten. `files.autoSave` is not on the page, and only `"off"` is accepted, as the MVP says |
 | 10. Saved state, recovery, changes on disk | Met | `files_tests`, `disk_tests`, `recovery_tests`. What saving does not keep is in the [README of the app](../../apps/ide/README.md); hard links are [decided](README.md#decided-on-the-way) |
 | 11. Nothing blocks the window | Partly | Opening and saving files run on the window's thread, see [the architecture](#3-the-architecture). With 10 MB that takes 26 ms at most on a fast laptop, within the 50 ms |
-| 12. Keyboard, screen readers, platform | Partly | Names and roles are tested without a window. A real screen reader and less motion are open |
+| 12. Keyboard, screen readers, platform | Partly | Names and roles are tested without a window. Less motion follows the setting of Windows; the app itself has no animations, so that is about what the window library moves. A real screen reader is open |
 | [Shortcuts](../mvp.md#commands-and-default-shortcuts-mvp) | Partly | All are bound as listed on Windows. `commands_tests` compares every shortcut that is shown with what it does. Three differ on macOS (Replace, Back, Forward) |
 
 ### Acceptance script
@@ -120,7 +120,7 @@ Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel,
 |---|---|---|
 | First-party code is Blood | Met | C only as a thin layer to Windows, in `pkg/ide_dialogs` |
 | Slow work never on the window's thread | **Differs** | Folders, the list of names, the server, the commands and the recovery copies have their own threads. Opening, saving, looking at open files, copying the text for recovery, ranking in quick open, Replace All and ending a terminal run on the window's thread |
-| Queues have a limit ([§3.3](../architecture.md#33-backpressure)) | **Differs** | Only the one for recovery copies |
+| Queues have a limit ([§3.3](../architecture.md#33-backpressure)) | Partly | A thread hands the window at most 64 messages and then waits for room; both tools share one queue. The window never waits while it is open. It keeps what a thread has no room for, and that has no limit of its own. For lists of files the newest question replaces the one before; answers about errors are not replaced but taken in order. A language server that leaves 64 MB unread is ended. A log keeps its last lines without a mark for the lost ones |
 | Atomic saves, own copies after a crash, changes on disk | Partly | [§8.2](../architecture.md#82-atomic-writes-and-self-write-suppression), [§11.3](../architecture.md#113-recovery-journal). The checksum and damage at every byte are tested. A file of Windows keeps its hidden flag and its own access rules, with the exceptions in the [README of the app](../../apps/ide/README.md). Hard links are not kept, which is [decided](README.md#decided-on-the-way) |
 | A project can't choose which programs run | Met | `blood.lsp.path` and the shell only count from the user's own settings |
 | Old answers are dropped | Met | Server, index, folders, search |

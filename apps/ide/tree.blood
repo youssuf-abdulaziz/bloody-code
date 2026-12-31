@@ -533,10 +533,7 @@ fn App.swap_folders(mut s: App, asks: std.sync.Channel<Look>, answers: std.sync.
         if s.sidebar_open { s.tree.look_again(s.tree.looks % FULL_LOOK_EVERY == 0u64) }
         s.tree.next_look = now() + LOOK_EVERY_NS
     }
-    for ask in move std.mem.take(mut s.tree.asks) {
-        s.tree.waiting += 1u64
-        let _ = asks.try_send(move ask)
-    }
+    s.tree.waiting += hand_over(asks, mut s.tree.asks)
     changed
 }
 

@@ -249,6 +249,18 @@ test "the colors follow the system until a theme is chosen" {
     }
 }
 
+test "less motion follows the system" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = opened([])
+        assert !b.s.follow_system() && !b.s.still
+        ide_dialogs.DialogScript.turn_still(true)
+        b.s.next_light_look = 0u64
+        assert b.s.follow_system() && b.s.still
+        b.s.next_light_look = 0u64
+        assert !b.s.follow_system() && b.s.still
+    }
+}
+
 test "word wrap takes every value it has in VS Code" {
     for (value, wrap) in [("off", false), ("on", true), ("bounded", true), ("wordWrapColumn", true)] {
         let (got, wrong) = read_all("{\"editor.wordWrap\": \"${value}\"}")?

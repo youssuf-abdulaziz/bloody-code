@@ -39,6 +39,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Window size and position, package to install | [#43](https://github.com/youssuf-abdulaziz/bloody-code/pull/43) |
 | Fields on the settings page for fonts, lists and paths | [#44](https://github.com/youssuf-abdulaziz/bloody-code/pull/44) |
 | Access rules and the hidden flag of a file on saving | [#47](https://github.com/youssuf-abdulaziz/bloody-code/pull/47) |
+| Limits for the queues, less motion | [#54](https://github.com/youssuf-abdulaziz/bloody-code/pull/54) |
 | Setup program, portable version, packages for Linux, command `bloody-code`, icon | [#48](https://github.com/youssuf-abdulaziz/bloody-code/pull/48) |
 | New logo: icon, welcome screen, setup program | [#53](https://github.com/youssuf-abdulaziz/bloody-code/pull/53) |
 | Names for screen readers | [#34](https://github.com/youssuf-abdulaziz/bloody-code/pull/34) |
@@ -51,7 +52,7 @@ In the order in which it is planned. Every single gap is in [conformance.md](con
 2. **By hand on Windows,** because a program can't show it: an input method for Japanese or Chinese, a screen reader, pasting into PowerShell, the clipboard, and resizing at several scalings. Also a full disk. 100 tabs and a folder without permission work.
 3. **The check** in [conformance.md](conformance.md) once more, on the released version 0.1.0.
 
-Not planned and not in 0.1.0, still to be decided: text dropped from other programs, limits for the queues, less motion, and the 2 seconds for an error to show.
+Not planned and not in 0.1.0, still to be decided: text dropped from other programs, and the 2 seconds for an error to show.
 
 The packages are not signed yet. The license is MIT. Two things need Youssef, not code: agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
 

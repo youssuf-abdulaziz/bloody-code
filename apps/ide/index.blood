@@ -108,6 +108,8 @@ fn App.swap_lists(mut s: App, asks: std.sync.Channel<ListAsk>, lists: std.sync.C
     if s.index.ask {
         s.index.ask = false
         latest.store(s.index.id, .Relaxed)
+        // Only the newest question counts, so there is always room for it.
+        while asks.try_recv() is .Ok(_) {}
         let _ = asks.try_send(ListAsk { id: s.index.id, root: s.index.root.clone(), skip: s.skipped(), recent: s.recent.clone() })
     }
     changed
