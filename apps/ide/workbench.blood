@@ -620,8 +620,10 @@ fn App.type_keys(mut s: App, text: str) {
 fn Document.fitted(d: Document, text: str) -> str {
     let at = (d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }).start
     if at.col == 0u64 || !text.contains("\n") || d.buffer.line(at.line)[..at.col].trim().len() > 0u64 { return text.clone() }
+    // A tab is as wide as so many spaces.
+    let room = ide_editor.cell_at(d.buffer.line(at.line), at.col, d.tab_size)
     let n = 0u64
-    while n < at.col && (text.byte(n) == ' ' || text.byte(n) == '\t') { n += 1u64 }
+    while (text.byte(n) == ' ' || text.byte(n) == '\t') && ide_editor.cell_at(text, n + 1u64, d.tab_size) <= room { n += 1u64 }
     text[n..].clone()
 }
 
