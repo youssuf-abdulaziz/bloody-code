@@ -49,11 +49,15 @@ test "the last folder opens again with its files, carets and panels" {
         for f in ["/p/a", "/p/b", "/p/c"] { b.s.open_path(f) }
         b.s.select_tab(1u64)
         b.s.docs[1].select(pos(0, 1), pos(1, 6))
+        b.s.set_size(.Side, 310.0)
+        b.s.show_panel(.Terminal)
+        b.s.set_size(.Panel, 170.0)
         b.s.set_sidebar(false)
         b.s.outline.open = true
         std.sys.Fs.remove("/p/c")?
         let again = reopened(mut b, [])
         assert again.names() == "a *b " && again.s.tree.root == "/p" && !again.s.sidebar_open && again.s.outline.open
+        assert again.s.sizes.side == 310.0 && again.s.sizes.panel == 170.0 && again.s.panel == .Terminal
         assert again.s.docs[1].caret == b.s.docs[1].caret && again.s.docs[1].anchor == pos(0, 1)
         // The file is shorter now.
         std.sys.Fs.write("/p/b", std.bytes.of_str("é"))?

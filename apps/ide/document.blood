@@ -111,6 +111,7 @@ struct Document {
     switched: Option<u64> = .None
     /// The caret is where typing left it, so the word there is not finished.
     typing: bool = false
+    typed_at: u64 = 0
     /// Everything visible has its colors.
     colored: bool = false
 }

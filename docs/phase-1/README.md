@@ -30,6 +30,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Menus, sizes of the parts, icon bar, drawn icons | [#22](https://github.com/youssuf-abdulaziz/bloody-code/pull/22), [#23](https://github.com/youssuf-abdulaziz/bloody-code/pull/23), [#24](https://github.com/youssuf-abdulaziz/bloody-code/pull/24), [#37](https://github.com/youssuf-abdulaziz/bloody-code/pull/37) |
 | Large files, binary files, files that are not UTF-8 | [#25](https://github.com/youssuf-abdulaziz/bloody-code/pull/25) |
 | Word at the caret, line endings, light and dark of Windows | [#26](https://github.com/youssuf-abdulaziz/bloody-code/pull/26), [#28](https://github.com/youssuf-abdulaziz/bloody-code/pull/28) |
+| Save All, IDs of the commands, files used before | [#39](https://github.com/youssuf-abdulaziz/bloody-code/pull/39) |
 | Many tabs, dragging text, dropping files | [#29](https://github.com/youssuf-abdulaziz/bloody-code/pull/29), [#30](https://github.com/youssuf-abdulaziz/bloody-code/pull/30), [#32](https://github.com/youssuf-abdulaziz/bloody-code/pull/32) |
 | Names for screen readers | [#34](https://github.com/youssuf-abdulaziz/bloody-code/pull/34) |
 
@@ -37,7 +38,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 
 In the order in which it is planned. Every single gap is in [conformance.md](conformance.md).
 
-1. **Small gaps in the app:** a button to start the language server again, the indentation of pasted lines, pasting into the terminal with the right mouse button, a limit for undo, the version of `blood`, and tests for the status bar, the sizes of the parts, the shortcuts, running a program and renaming only capitals.
+1. **Small gaps in the app:** a test for renaming only capitals.
 2. **Measurements:** the budgets that nothing measures yet (start, a folder with 10,000 files, word completion, memory, the longest wait of the window), typing once more with everything on screen, and the drill of killing the app 20 times. What holds the window longer than 50 ms then moves to a thread of its own.
 3. **Pictures to compare with** (golden frames) for the main views.
 4. **Log files,** with times for each step and a line for settings that are not known, and notifications.
@@ -46,7 +47,7 @@ In the order in which it is planned. Every single gap is in [conformance.md](con
 7. **The whole acceptance script** by hand on Windows, steps 1 to 9 with the keyboard alone, with an input method for Japanese or Chinese, a screen reader, and pasting into PowerShell.
 8. **The check** in [conformance.md](conformance.md) once more, on the version that is to be released.
 
-Not planned yet, to be decided before the release: text dropped from other programs, the last screen after a clean `exit`, controls for the five settings that only the file has, hard links and access rules on saving, limits for the queues, less motion, clipboard and resizing at several scalings, and the 2 seconds for an error to show.
+Not planned yet, to be decided before the release: text dropped from other programs, controls for the five settings that only the file has, hard links and access rules on saving, limits for the queues, less motion, clipboard and resizing at several scalings, and the 2 seconds for an error to show.
 
 Three things need Youssef, not code: a license for the repository, agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
 
@@ -55,6 +56,7 @@ Three things need Youssef, not code: a license for the repository, agreement to 
 - Folding goes by indentation, not by `blood lsp`, whose answers are about the last text without mistakes.
 - Several targets of a definition need no list, because `blood lsp` 0.0.26 always answers with one.
 - The marks for folding stay characters of the font. They look like the drawn icons, and the editor draws them with every picture.
+- After a clean `exit` the terminal's panel closes, as in VS Code. The MVP would keep the last screen; after any other end it stays.
 - File dialogs are our own package (`pkg/ide_dialogs`), because `ui.desktop` does not compile on Windows with Blood 0.0.26.
 - The app looks at open files about once a second and at folders every two seconds instead of using `pkg/watch`.
 - `Blood: Run Active File` runs `<namespace>.main` in its package, because Blood runs a file path without the rest of its package.

@@ -44,8 +44,8 @@ test "something that is not the protocol is an error, not a wait without end" {
 fn show(body: str) -> str fails { std.json.Bad } { "${Event.read(body)?}" }
 
 test "answers are told apart by what is in them" {
-    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-8\"}}}")? is .Ready { utf8: true }
-    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{}}}")? is .Ready { utf8: false }
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-8\"},\"serverInfo\":{\"name\":\"blood\",\"version\":\"0.0.26\"}}}")? is .Ready { utf8: true, version } && version == "0.0.26"
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{}}}")? is .Ready { utf8: false, version } && version == ""
     assert Event.read("{\"id\":1,\"error\":{\"code\":1,\"message\":\"no\"}}")? is .Stopped { .. }
     assert Event.read("{\"id\":7,\"error\":{\"code\":1,\"message\":\"no\"}}")? is .Nothing { id: 7u64 }
     assert Event.read("{\"id\":7,\"result\":null}")? is .Nothing { .. }

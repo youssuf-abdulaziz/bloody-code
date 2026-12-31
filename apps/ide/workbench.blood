@@ -269,6 +269,8 @@ struct App {
     terminal_name: str = ""
     /// The terminal is asking whether to paste several lines. Its card blocks input to what it covers.
     terminal_asks: bool = false
+    /// What runs in the terminal wants to know about the mouse.
+    terminal_mouse: bool = false
     /// The left button went down in the editor and is still held.
     dragging: bool = false
     /// The press was on the selected text.
@@ -614,10 +616,19 @@ fn App.type_keys(mut s: App, text: str) {
     s.reveal_caret()
 }
 
+/// Several lines to paste, the first without its own indentation when the caret is behind some already.
+fn Document.fitted(d: Document, text: str) -> str {
+    let at = (d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }).start
+    if at.col == 0u64 || !text.contains("\n") || d.buffer.line(at.line)[..at.col].trim().len() > 0u64 { return text.clone() }
+    let n = 0u64
+    while text.byte(n) == ' ' || text.byte(n) == '\t' { n += 1u64 }
+    text[n..].clone()
+}
+
 /// Text from the clipboard. A line that was copied whole goes above the caret's line.
 fn App.paste_text(mut s: App, text: str) {
     let i = s.active
-    if text.len() == 0u64 || text != s.line_copy || s.docs[i].caret != s.docs[i].anchor { s.type_text(text); return }
+    if text.len() == 0u64 || text != s.line_copy || s.docs[i].caret != s.docs[i].anchor { s.type_text(s.docs[i].fitted(text)); return }
     s.find.jump = .None
     s.docs[i].paste_line(text)
     s.docs[i].colored = false
@@ -907,7 +918,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .EditorWheel { dx, dy, precise } => scroll_editor(mut s, dx, dy, precise)
         .TerminalEvent { event } => {
             if event.kind is .Focus { s.focus = .Terminal; s.end_edit(false) }
-            if wants_paste(event) {
+            if wants_paste(event) || (pastes_by_click(event) && (event.mods.shift || !s.terminal_mouse) && !s.terminal_asks) {
                 s.requests.push(.Paste { pane: .Terminal })
                 return
             }

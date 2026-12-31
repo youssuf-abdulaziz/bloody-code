@@ -201,6 +201,50 @@ test "the acceptance script works with the real blood" {
     }
 }
 
+/// What the terminal of a program shows.
+fn seen_in(term: Terminals) -> str {
+    let out = ""
+    for t in term.program { for row in 0u64..t.pane.term.rows() { out.push(t.pane.term.row_text(row)); out.push("\n") } }
+    out
+}
+
+/// Answers the question of the sample program. False when it does not greet.
+fn Bench.greeted(mut b: Bench, mut term: Terminals) -> bool needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+    let out: Vec<ui.terminal.PaneAction> = []
+    let start = now()
+    let asked = false
+    while now() - start < REAL_WAIT_NS * 2u64 {
+        for t in mut term.program { let _ = pump_pane(mut b.s, mut t, mut out) }
+        let shown = seen_in(term)
+        if asked && shown.contains("Hello, Ada") { return true }
+        if !asked && shown.contains("What is your name?") { asked = true; for t in mut term.program { t.write(b"Ada\r") ?? () } }
+        std.time.sleep(std.time.millis(10))
+    }
+    false
+}
+
+@timeout(ms: 180000)
+test "Run Active File runs the program in a terminal, which takes what is typed" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys, ide_dialogs.Dialogs.Memory } {
+        let temp = std.sys.Fs.resolve(std.sys.temp_dir_for(std.path.host_flavor()))?
+        let root = join_path(temp, "bloody_code_run_${std.sys.Process.pid()}_${now()}")
+        copy_tree(sample_project(), root)?
+        let b = opened([root.clone(), join_path(join_path(root, "src"), "main.blood")])
+        let _ = b.s.resize(1000.0, 700.0)
+        b.s.run_file(b.s.docs[b.s.active].path.clone(), .RunFile)
+        let term = Terminals {}
+        let started = start_program(mut b.s, mut term)
+        let answered = started && b.greeted(mut term)
+        let shown = seen_in(term)
+        close_terminals(move term)
+        std.sys.Fs.remove_tree(root) ?? ()
+        assert started && b.s.panel == .Program
+        // Shows what it wrote when it was something else.
+        if !answered { assert shown == "" }
+        assert answered
+    }
+}
+
 /// Whether something still writes to `file`. It gets time to end first.
 fn still_beats(file: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
     std.time.sleep(std.time.millis(1500))

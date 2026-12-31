@@ -100,6 +100,9 @@ struct Language {
     /// This app's process, which the server ends with.
     process: u64 = 0
     utf8: bool = true
+    /// The version it says it has, and whether that was compared with the one the project asks for.
+    version: str = ""
+    compared: bool = true
     started: u64 = 0
     /// When something was sent that the server still looks at, and the question after it; 0 when it is done.
     sent_at: u64 = 0
@@ -573,7 +576,9 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
     if answer.run != s.language.run { return }
     if answer.body.len() > 0u64 { s.trace("Received", answer.body) }
     match move answer.event {
-        .Ready { utf8 } => {
+        .Ready { utf8, version } => {
+            s.language.version = version.clone()
+            s.language.compared = false
             s.language.utf8 = utf8
             s.language.phase = .Ready
             s.language.say(ide_lsp.initialized())
@@ -648,8 +653,36 @@ fn App.show_help(mut s: App, at: ide_text.Position, text: str) {
 fn App.tend_language(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
     let status = s.status.clone()
     s.choose_language()
-    if s.language.phase == .Ready { s.tell_files(); s.want_symbols() }
+    if s.language.phase == .Ready { s.compare_version(); s.tell_files(); s.want_symbols() }
     s.want_help() || status != s.status
+}
+
+/// The version of Blood that a project asks for, or an empty text.
+fn wanted_version(root: str) -> str needs { std.sys.Fs } {
+    for name in ["workspace.blood", "package.blood"] {
+        let text = std.sys.Fs.read_text(join_path(root, name)) ?? continue
+        for raw in text.split("\n") {
+            let line = raw.trim()
+            if !line.starts_with("toolchain:") { continue }
+            let parts = line.split("\"")
+            if parts.len() > 2u64 { return parts[1u64].clone() }
+        }
+    }
+    ""
+}
+
+/// Says once for each server which Blood it is, and when the project asks for another one.
+fn App.compare_version(mut s: App) needs { std.sys.Fs } {
+    if std.mem.replace(mut s.language.compared, true) || s.language.version.len() == 0u64 { return }
+    let has = s.language.version.clone()
+    let unread = s.logs[Log.Server.index()].unread
+    s.log(.Server, ["The language server is from Blood ${has}"])
+    s.logs[Log.Server.index()].unread = unread
+    let wants = wanted_version(s.language.root)
+    if wants.len() == 0u64 || wants == has { return }
+    let note = "This project asks for Blood ${wants}, but the one in use is ${has}"
+    s.log(.Server, [note.clone()])
+    if s.status.len() == 0u64 { s.status = note }
 }
 
 /// Logs a message to or from the server, as far as the settings ask for it.

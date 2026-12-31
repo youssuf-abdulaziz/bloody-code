@@ -207,10 +207,16 @@ fn Document.type_plain(mut d: Document, text: str) {
     d.change(r, text)
 }
 
+const PAUSE_NS: u64 = 3_000_000_000u64
+
 /// Puts `text`, which has no line break, in place of `r` as a step of typing.
 fn Document.change(mut d: Document, r: ide_editor.Range, text: str) {
     let rest = d.closers_after(r, text.len())
     let at = r.start
+    // Undo stops at a pause.
+    let time = now()
+    if time > d.typed_at + PAUSE_NS { d.buffer.end_typing() }
+    d.typed_at = time
     if d.buffer.type_step(at.line, at.col, d.count_bytes(r), text, (d.caret, d.anchor)) { at = end_of(at, text) }
     d.typed(at)
     d.closers = move rest

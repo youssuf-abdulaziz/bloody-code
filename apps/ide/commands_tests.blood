@@ -1,0 +1,105 @@
+namespace ide
+
+/// What a message does, for those that commands with a shortcut send.
+fn deed(m: Msg) -> str {
+    match m {
+        .NewFile => "new"
+        .OpenFile | .OpenKey => "open"
+        .Save { rename } => "save ${rename}"
+        .CloseTab { id } => "close ${id is .None}"
+        .EditorKey { key, mods } => "editor ${key} ${mods.cmd} ${mods.shift}"
+        .Find { act } => if act is .Open { replace } { "find ${replace}" } else { "" }
+        .Pick { act } => if act is .Open { text } { "pick ${text}" } else { "" }
+        .Prefs { .. } => "settings"
+        .GoToDefinition => "definition"
+        .Travel { back } => "travel ${back}"
+        .Tool { act } => match act { .Start { log } => "start ${log.verb()}", .RunFile => "run", _ => "" }
+        .ToggleOutput => "output"
+        .ToggleProblems => "problems"
+        .ToggleTerminal => "terminal"
+        .ToggleSidebar => "side bar"
+        .TogglePanel => "panel"
+        .ShowTree => "tree"
+        .NewTerminal => "new terminal"
+        .NextProblem { back } => "problem ${back}"
+        .NextRegion { back } => "part ${back}"
+        .Suggest { .. } => "suggest"
+        .Fold { act } => match act { .Fold => "fold", .Unfold => "unfold", _ => "" }
+        _ => ""
+    }
+}
+
+/// A shortcut as people read it, as the key that the window gets.
+fn pressed(keys: str) -> (ui.KeyIn, ui.Mods) {
+    let mac = std.os.target() is .MacOs
+    let mods = ui.Mods {}
+    let key: ui.KeyIn = .Escape
+    for part in keys.split("+") {
+        match part {
+            // The command key is `cmd` everywhere, which is Control outside macOS.
+            "Ctrl" => { if mac { mods.ctrl = true } else { mods.cmd = true } }
+            "Cmd" => { mods.cmd = true }
+            "Shift" => { mods.shift = true }
+            "Alt" | "Option" => { mods.opt = true }
+            "Space" => { key = .Space }
+            "Left" => { key = .Left }
+            "Right" => { key = .Right }
+            _ => {
+                if part.len() > 1u64 { let at = 1u64; key = .F { n: read_number(part, mut at).to_u8() } } else { key = .Char { ch: part.lower().byte(0u64).to_u32() } }
+            }
+        }
+    }
+    (key, mods)
+}
+
+test "every shortcut that is shown does what its command does" {
+    let missing = ""
+    for c in COMMANDS {
+        let keys = c.keys()
+        // Closing the window is up to the system, and two keys in a row are tested below.
+        if keys.len() == 0u64 || c == .Exit || c == .OpenFolder { continue }
+        let want = deed(c.message())
+        let b = bench("one\ntwo")
+        b.w.input_with(mut b.s, .Focus { id: pane_id(.Editor) }, no_terminal, on)
+        let (key, mods) = pressed(keys)
+        b.w.input_with(mut b.s, .Key { key, mods }, no_terminal, |mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>| -> ui.Cmds<Msg> { s.status = deed(msg); move cmds })
+        if want.len() == 0u64 || b.s.status != want { missing.push("\n${c.title()}: ${keys} does '${b.s.status}' and not '${want}'") }
+    }
+    assert missing == ""
+}
+
+test "the shortcuts that no command shows work as well" {
+    let b = bench("one\ntwo")
+    b.key(.Char { ch: 'k' }, CTRL)
+    b.key(.Char { ch: 'o' }, CTRL)
+    assert b.s.requests.len() == 1u64 && b.s.requests[0] is .OpenFolder
+    b.key(.F { n: 1u8 }, ui.Mods {})
+    assert b.s.pick is .Some(p) && p.field.value == ">"
+}
+
+test "the right mouse button pastes into the terminal unless its program uses the mouse" {
+    let b = bench("one")
+    b.s.show_panel(.Terminal)
+    let click = ui.InputEvent { kind: .Down { button: .Right, clicks: 1u32 }, x: 5.0, y: 5.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut b.s, .TerminalEvent { event: click.clone() }, mut cmds)
+    assert (b.s.requests[0] is .Paste { pane: .Terminal }) == !(std.os.target() is .MacOs)
+    b.s.requests = []
+    b.s.terminal_mouse = true
+    update(mut b.s, .TerminalEvent { event: click }, mut cmds)
+    assert b.s.requests[0] is .ToTerminal { .. }
+}
+
+test "the status bar says where the caret is and how the file is written" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a.blood", std.bytes.of_str("fn a() {\n    b()\n}\n"))?
+        std.sys.Fs.write("/b.py", std.bytes.of_str("\u{FEFF}if a:\r\n\tb\r\n"))?
+        let b = opened(["/a.blood", "/b.py"])
+        let first = b.spoken()
+        for part in ["Ln 1, Col 1", "Spaces: 4", "UTF-8", "Line endings: LF", "Blood"] { assert first.contains("\n${part}") }
+        b.s.select_tab(1u64)
+        b.s.docs[1].select(pos(1, 2), pos(1, 2))
+        let second = b.spoken()
+        for part in ["Ln 2, Col 6", "Tabs", "UTF-8 with BOM", "Line endings: CRLF", "Python"] { assert second.contains("\n${part}") }
+    }
+}
