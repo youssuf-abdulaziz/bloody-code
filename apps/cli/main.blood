@@ -1,0 +1,80 @@
+namespace cli
+
+// The command `bloody-code` for terminals. The app itself is a program for windows: on Windows it has no console
+// to print to, and on Linux it would hold the terminal until its window closes.
+
+/// How long to look whether the app ends at once, which means that it could not start.
+const LOOK_NS: u64 = 400_000_000u64
+
+fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${text}\n") ?? () }
+
+fn complain(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_err_bytes("bloody-code: ${text}\n") ?? () }
+
+/// The folder that holds `path`, or "".
+fn folder_of(path: str) -> str {
+    let end = 0u64
+    for i in 0u64..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { end = i } }
+    path[..end].clone()
+}
+
+/// The app is one folder above this command: `bin/bloody-code` starts `bloody-code`.
+fn app_path(own: str) -> str {
+    let root = folder_of(folder_of(own))
+    if std.os.target() is .Windows { "${root}\\bloody-code.exe" } else { "${root}/bloody-code" }
+}
+
+/// Puts whole paths in. Returns what is wrong with the first that is not there.
+fn settle(mut wish: Wish) -> Option<str> needs { std.sys.Fs } {
+    for i in 0u64..wish.targets.len() {
+        let typed = wish.targets[i].typed.clone()
+        if std.sys.Fs.exists(typed) ?? false { wish.targets[i] = Target.plain(typed) }
+        let path = wish.targets[i].path.clone()
+        if !(std.sys.Fs.exists(path) ?? false) { return .Some("there is no file or folder ${typed}") }
+        wish.targets[i].path = std.sys.Fs.resolve(path) ?? { return .Some("${typed} cannot be read") }
+    }
+    .None
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        match read_args(args) {
+            .Help => { say(HELP); 0u8 }
+            .Version => { say(VERSION); 0u8 }
+            .Wrong(why) => { complain("${why}. See bloody-code --help."); 2u8 }
+            .Open(wish) => {
+                if settle(mut wish) is .Some(why) { complain(why); return 1u8 }
+                start(wish)
+            }
+        }
+    }
+}
+
+fn start(wish: Wish) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    let app = app_path(std.sys.Process.self_path() ?? "")
+    try {
+        let cmd = std.sys.command(app)
+        cmd.args = app_args(wish)
+        let options = std.sys.SpawnOptions.piped()
+        options.stdin = .Null
+        // With --wait its messages are of use, and otherwise they would come after the next prompt.
+        options.stdout = if wish.wait { .Inherit } else { .Null }
+        options.stderr = if wish.wait { .Inherit } else { .Null }
+        options.own_group = false
+        options.detached = !wish.wait
+        let child = std.sys.spawn_io(cmd, options)?
+        if wish.wait { return exit_code(child.wait()?) }
+        if (child.wait_within(LOOK_NS) ?? .None) is .Some(end) {
+            let _ = child.close()?
+            let code = exit_code(end)
+            if code != 0u8 { complain("the window could not be opened. With --wait it says more.") }
+            return code
+        }
+        match child.detach() {
+            .Ok(_) => 0u8
+            .Err(e) => { let std.sys.IoDetachError { child: left, error } = move e; left.abort(); fail error }
+        }
+    } catch { std.sys.IoError { kind, .. } => { complain("${app} did not start: ${kind.message()}"); 1u8 } }
+}
+
+fn exit_code(end: std.sys.Exit) -> u8 { if end is .Code { code } { code } else { 1u8 } }

@@ -1,0 +1,11 @@
+namespace ide
+
+fn landed(place: str) -> (u64, u64) { let l = landing(place, "/x") ?? return (99u64, 99u64); (l.line, l.column) }
+
+test "a place on the command line is counted from 1" {
+    assert landed("12:5") == (11u64, 4u64)
+    assert landed("1:1") == (0u64, 0u64)
+    assert landed("0:0") == (0u64, 0u64)
+    assert landed("12") == (99u64, 99u64)
+    assert landed("a:b") == (99u64, 99u64)
+}
