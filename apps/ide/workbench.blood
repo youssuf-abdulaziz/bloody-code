@@ -691,8 +691,6 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
 
 /// Handles one message, and leaves the document ready to draw: the window may draw right after this.
 fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    // Before anything can put the message off. Only the owner of the keyboard hears of keys.
-    if msg is .EditorBlur { s.blink.keys = false } else if msg is .TookFocus { pane: .Editor } || msg is .EditorKey { .. } || msg is .EditorText { .. } { s.blink.keys = true }
     // The mouse only passes over an edge, which ends nothing.
     if msg is .Edge { edge, act } { if act is .Over { .. } { s.edge_act(edge, act); return } }
     if msg is .Rail { over } { s.rail_over = over; s.hint = true; return }

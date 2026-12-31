@@ -4,65 +4,68 @@ namespace ide
 fn blinking(text: str) -> Bench {
     let b = bench(text)
     b.s.in_front = true
-    let _ = b.s.tend_caret(0u64)
+    let _ = b.tend(0u64)
     b
 }
+
+/// One turn of the app, as far as the caret is concerned.
+fn Bench.tend(mut b: Bench, time: u64) -> bool { b.s.tend_caret(time, b.w.focused()) }
 
 const HALF: u64 = 500_000_000u64
 
 test "the caret blinks, and only a change of it draws the window again" {
     let b = blinking("one\ntwo\n")
     assert b.s.caret_state() == .Shown && b.s.caret_wait(0u64) == .Some(HALF)
-    assert !b.s.tend_caret(HALF - 1u64)
-    assert b.s.tend_caret(HALF) && b.s.caret_state() == .Hidden
-    assert !b.s.tend_caret(HALF + 1u64) && b.s.caret_wait(HALF + 1u64) == .Some(HALF - 1u64)
-    assert b.s.tend_caret(2u64 * HALF) && b.s.caret_state() == .Shown
+    assert !b.tend(HALF - 1u64)
+    assert b.tend(HALF) && b.s.caret_state() == .Hidden
+    assert !b.tend(HALF + 1u64) && b.s.caret_wait(HALF + 1u64) == .Some(HALF - 1u64)
+    assert b.tend(2u64 * HALF) && b.s.caret_state() == .Shown
 }
 
 test "typing and moving show the caret at once, and for a whole beat" {
     let b = blinking("one\ntwo\n")
-    assert b.s.tend_caret(HALF) && b.s.caret_state() == .Hidden
+    assert b.tend(HALF) && b.s.caret_state() == .Hidden
     b.s.type_text("x")
-    assert b.s.tend_caret(HALF + 100u64) && b.s.caret_state() == .Shown
-    assert !b.s.tend_caret(2u64 * HALF + 99u64) && b.s.tend_caret(2u64 * HALF + 100u64) && b.s.caret_state() == .Hidden
+    assert b.tend(HALF + 100u64) && b.s.caret_state() == .Shown
+    assert !b.tend(2u64 * HALF + 99u64) && b.tend(2u64 * HALF + 100u64) && b.s.caret_state() == .Hidden
     b.key(.Down, ui.Mods {})
-    assert b.s.tend_caret(2u64 * HALF + 200u64) && b.s.caret_state() == .Shown
+    assert b.tend(2u64 * HALF + 200u64) && b.s.caret_state() == .Shown
 }
 
 test "without the keyboard the caret is pale and still" {
     let b = blinking("one\n")
     b.s.in_front = false
-    assert b.s.tend_caret(1u64) && b.s.caret_state() == .Away
-    assert !b.s.tend_caret(HALF + 1u64) && b.s.caret_wait(HALF + 1u64) == .None
+    assert b.tend(1u64) && b.s.caret_state() == .Away
+    assert !b.tend(HALF + 1u64) && b.s.caret_wait(HALF + 1u64) == .None
     b.s.in_front = true
-    assert b.s.tend_caret(HALF + 2u64) && b.s.caret_state() == .Shown
+    assert b.tend(HALF + 2u64) && b.s.caret_state() == .Shown
     b.s.open_pick(">fold")
-    assert b.s.tend_caret(HALF + 3u64) && b.s.caret_state() == .Away
+    assert b.tend(HALF + 3u64) && b.s.caret_state() == .Away
     b.s.pick = .None
     b.s.focus = .Tree
-    assert !b.s.tend_caret(HALF + 4u64) && b.s.caret_state() == .Away
+    assert !b.tend(HALF + 4u64) && b.s.caret_state() == .Away
 }
 
 test "the caret stands still when that is asked for, while composing, and where nobody sees it" {
     let b = blinking("one\n")
     b.s.settings.blinks = false
-    assert !b.s.tend_caret(HALF) && b.s.caret_state() == .Shown && b.s.caret_wait(HALF) == .None
+    assert !b.tend(HALF) && b.s.caret_state() == .Shown && b.s.caret_wait(HALF) == .None
     b.s.settings.blinks = true
     b.s.still = true
-    assert !b.s.tend_caret(HALF) && b.s.caret_wait(HALF) == .None
+    assert !b.tend(HALF) && b.s.caret_wait(HALF) == .None
     b.s.still = false
     b.s.docs[0].decorations.preedit = "に"
-    assert !b.s.tend_caret(HALF) && b.s.caret_wait(HALF) == .None
+    assert !b.tend(HALF) && b.s.caret_wait(HALF) == .None
     b.s.docs[0].decorations.preedit = ""
     // Scrolled away.
     let vp = b.s.docs[0].vp
     b.s.docs[0].vp = ide_editor.Viewport { first_line: 1u64, rows: 1u64, scroll_x: 0.0 }
-    assert !b.s.tend_caret(HALF) && b.s.caret_wait(HALF) == .None
+    assert !b.tend(HALF) && b.s.caret_wait(HALF) == .None
     b.s.docs[0].vp = vp
-    assert b.s.tend_caret(HALF) && b.s.caret_state() == .Hidden
+    assert b.tend(HALF) && b.s.caret_state() == .Hidden
     // It must not stay away when it stops.
     b.s.still = true
-    assert b.s.tend_caret(HALF + 1u64) && b.s.caret_state() == .Shown
+    assert b.tend(HALF + 1u64) && b.s.caret_state() == .Shown
 }
 
 test "the caret keeps the beat of the system" {
@@ -70,11 +73,11 @@ test "the caret keeps the beat of the system" {
         let b = blinking("one\n")
         ide_dialogs.DialogScript.turn_caret(.Some(200u64))
         let _ = b.s.follow_system()
-        assert b.s.caret_wait(0u64) == .Some(200u64 * MS) && b.s.tend_caret(200u64 * MS) && b.s.caret_state() == .Hidden
+        assert b.s.caret_wait(0u64) == .Some(200u64 * MS) && b.tend(200u64 * MS) && b.s.caret_state() == .Hidden
         ide_dialogs.DialogScript.turn_caret(.Some(0u64))
         b.s.next_light_look = 0u64
         let _ = b.s.follow_system()
-        assert b.s.tend_caret(200u64 * MS) && b.s.caret_state() == .Shown && b.s.caret_wait(200u64 * MS) == .None
+        assert b.tend(200u64 * MS) && b.s.caret_state() == .Shown && b.s.caret_wait(200u64 * MS) == .None
     }
 }
 
@@ -91,12 +94,24 @@ test "the settings for the caret take what VS Code writes" {
     assert read_all("{\"editor.cursorStyle\": \"round\"}")?.1.contains("editor.cursorStyle must be")
 }
 
+test "the caret blinks before anything was pressed" {
+    let b = blinking("one\n")
+    // What the library says of the keyboard counts, because it tells the editor only with the next key or click.
+    b.s = App.new([Document.new("a.blood", "one\n")])
+    let _ = b.s.resize(800.0, 600.0)
+    b.s.in_front = true
+    b.frame()
+    assert b.w.focused() == pane_id(.Editor)
+    let _ = b.tend(0u64)
+    assert b.s.caret_state() == .Shown && b.tend(HALF) && b.s.caret_state() == .Hidden
+}
+
 test "the caret is pale while a button has the keyboard" {
     let b = blinking("one\n")
     b.w.input_with(mut b.s, .Focus { id: ui.key("window").child("root").child("status").child("eol") }, no_terminal, on)
     b.frame()
     assert b.w.focused() != pane_id(.Editor) && b.s.focus == .Editor
-    assert b.s.tend_caret(1u64) && b.s.caret_state() == .Away && b.s.caret_wait(1u64) == .None
+    assert b.tend(1u64) && b.s.caret_state() == .Away && b.s.caret_wait(1u64) == .None
     b.click(0.0, 0.0, false)
-    assert b.s.tend_caret(2u64) && b.s.caret_state() == .Shown
+    assert b.tend(2u64) && b.s.caret_state() == .Shown
 }
