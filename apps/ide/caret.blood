@@ -22,12 +22,12 @@ struct Blink {
     from: u64 = 0
     seen: Option<CaretSeen> = .None
     hidden: bool = false
-    /// Whether keys go to the text. `App.focus` stays on the editor while one of the buttons has them.
-    keys: bool = false
+    /// What has the keyboard. `App.focus` stays on the editor while one of the buttons has it.
+    keys: ui.Id = ui.Id.none()
 }
 
 /// Whether what is typed now goes into the text.
-fn App.types_here(s: App) -> bool { s.in_front && s.blink.keys && s.focus_id() == pane_id(.Editor) }
+fn App.types_here(s: App) -> bool { s.in_front && s.blink.keys == pane_id(.Editor) && s.focus_id() == pane_id(.Editor) }
 
 fn App.caret_state(s: App) -> ide_editor.CaretState {
     if s.carry is .Some(_) { return .Shown }
@@ -42,8 +42,10 @@ fn App.caret_blinks(s: App) -> bool {
     d.decorations.preedit.len() == 0u64 && row >= first && row < end
 }
 
-/// Lets the caret come or go when it is time. Returns true when it has to be drawn again.
-fn App.tend_caret(mut s: App, time: u64) -> bool {
+/// Lets the caret come or go when it is time, while `keys` has the keyboard. Returns true when it has to be
+/// drawn again.
+fn App.tend_caret(mut s: App, time: u64, keys: ui.Id) -> bool {
+    s.blink.keys = keys
     let d = s.docs[s.active]
     let seen = CaretSeen { doc: d.id, at: d.caret, revision: d.buffer.revision(), state: if s.types_here() { .Shown } else { .Away } }
     let was = s.blink.seen
