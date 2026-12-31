@@ -48,7 +48,7 @@ In the order in which it is planned. Every single gap is in [conformance.md](con
 2. **By hand on Windows,** because a program can't show it: an input method for Japanese or Chinese, a screen reader, pasting into PowerShell, the clipboard, and resizing at several scalings. Also 100 tabs, a full disk and a folder without permission.
 3. **The check** in [conformance.md](conformance.md) once more, on the version that is to be released.
 
-Not planned yet, to be decided before the release: text dropped from other programs, hard links and access rules on saving, limits for the queues, less motion, and the 2 seconds for an error to show.
+Not planned yet, to be decided before the release: text dropped from other programs, limits for the queues, less motion, and the 2 seconds for an error to show.
 
 The package is not signed and the program has no icon of its own yet. Three things need Youssef, not code: a license for the repository, agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
 
@@ -56,6 +56,7 @@ The package is not signed and the program has no icon of its own yet. Three thin
 
 - Installing is a script in a zip file and not an MSI, because it needs no other tool and no administrator rights. It lists the app under "Open with" and never makes it the one that opens a file type.
 - A folder opens where the window was when it was last open. Changing to another folder in the same window does not move it. After a change of the scaling the window can come back too small or too large once. A window that was moved away with a screen that is gone opens where a new one would.
+- Saving a file with several names (hard links) replaces it under one of them. Keeping them would mean writing into the old file, and the MVP forbids that, because a crash could then destroy it.
 - Folding goes by indentation, not by `blood lsp`, whose answers are about the last text without mistakes.
 - Several targets of a definition need no list, because `blood lsp` 0.0.26 always answers with one.
 - The marks for folding stay characters of the font. They look like the drawn icons, and the editor draws them with every picture.

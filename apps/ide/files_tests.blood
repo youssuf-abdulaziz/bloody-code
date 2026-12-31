@@ -420,3 +420,54 @@ test "files dropped on the window open, and one folder becomes the open folder" 
         assert b.s.take_dropped() && b.s.tree.menu is .None
     }
 }
+
+test "saving keeps the rules of a file that has its own, or says that they are lost" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        for name in ["/own", "/plain"] { std.sys.Fs.write(name, std.bytes.of_str("one\n"))? }
+        ide_dialogs.DialogScript.guard(["/own"], true)
+        let b = opened(["/own", "/plain"])
+        for i in 0u64..2u64 { b.s.select_tab(i); b.w.input_with(mut b.s, .Commit { text: "1" }, no_terminal, on); b.press('s') }
+        assert on_disk("/own") == "1one\n" && on_disk("/plain") == "1one\n" && b.s.status == ""
+        // Only the first one was made beside the old file, and nothing is left there.
+        let copies = ide_dialogs.DialogScript.handled()
+        assert copies.len() == 1u64 && copies[0].starts_with("/own.") && !std.sys.Fs.exists(copies[0])?
+        ide_dialogs.DialogScript.guard(["/own"], false)
+        b.s.select_tab(0u64)
+        b.w.input_with(mut b.s, .Commit { text: "2" }, no_terminal, on)
+        b.press('s')
+        assert on_disk("/own").contains("2") && b.s.notices.any(|n| n.text.contains("lost its hidden flag"))
+        assert !std.sys.Fs.exists(ide_dialogs.DialogScript.handled()[1])?
+    }
+}
+
+/// What a program of Windows says about a file, without the name of the file in it.
+fn windows_says(program: str, args: Vec<str>, path: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program.clone())
+    for a in args { std.sys.arg(mut cmd, a.clone()) }
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        if out.status is .Code(0) { out.stdout.replace(path, "") } else { "failed: ${out.stdout}${out.stderr}" }
+    } catch { std.sys.IoError { kind, .. } => "failed: ${kind.message()}" }
+}
+
+test "Windows still has its own rules and the hidden flag of a file after saving" {
+    if std.os.target() is .Windows {} else { return }
+    provide { std.sys.Host, ide_dialogs.DialogSys, ide_dialogs.Dialogs.Live } {
+        let temp = std.sys.Fs.resolve(std.sys.temp_dir_for(std.path.host_flavor()))?
+        let path = join_path(temp, "bloody_code_rules_${std.sys.Process.pid()}_${now()}.txt")
+        std.sys.Fs.write(path, std.bytes.of_str("old"))?
+        let plain = ide_dialogs.Dialogs.has_own_rules(path)
+        // Everyone, and nothing from the folder.
+        let set = windows_says("icacls", [path.clone(), "/inheritance:r", "/grant:r", "*S-1-1-0:(F)"], path)
+        let ruled = ide_dialogs.Dialogs.has_own_rules(path)
+        let hid = windows_says("attrib", ["+h", path.clone()], path)
+        let before = (windows_says("icacls", [path.clone()], path), windows_says("attrib", [path.clone()], path))
+        let _ = write_file(path, true, "new")?
+        let after = (windows_says("icacls", [path.clone()], path), windows_says("attrib", [path.clone()], path))
+        let text = std.sys.Fs.read_text(path)?
+        std.sys.Fs.remove(path) ?? ()
+        assert !plain && ruled && text == "new"
+        assert !set.contains("failed:") && !hid.contains("failed:") && before.1.contains("H")
+        assert before.0 == after.0 && before.1 == after.1
+    }
+}

@@ -42,7 +42,7 @@ The rows are checked again on the version that is released. No later phase start
 | 7. Terminal | Partly | Pasting into PowerShell is open. After a clean `exit` the panel closes, as in VS Code, instead of keeping the last screen as the MVP says |
 | 8. Command palette, quick open | Met | |
 | 9. Settings, themes, keys | Partly | Every setting has a control on the settings page (`prefs_tests`). A list with a comment, a condition or a second value for the same name in it is only changed in the file. A setting that changed in the file while it was typed is not overwritten. `files.autoSave` is not on the page, and only `"off"` is accepted, as the MVP says |
-| 10. Saved state, recovery, changes on disk | Partly | Saving does not keep hard links or, on Windows, the hidden flag and the file's own access rules |
+| 10. Saved state, recovery, changes on disk | Met | `files_tests`, `disk_tests`, `recovery_tests`. Saving does not keep hard links, which is [decided](README.md#decided-on-the-way) |
 | 11. Nothing blocks the window | Partly | Opening and saving files run on the window's thread, see [the architecture](#3-the-architecture). With 10 MB that takes 26 ms at most on a fast laptop, within the 50 ms |
 | 12. Keyboard, screen readers, platform | Partly | Names and roles are tested without a window. A real screen reader and less motion are open |
 | [Shortcuts](../mvp.md#commands-and-default-shortcuts-mvp) | Partly | All are bound as listed on Windows. `commands_tests` compares every shortcut that is shown with what it does. Three differ on macOS (Replace, Back, Forward) |
@@ -122,7 +122,7 @@ Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel,
 | First-party code is Blood | Met | C only as a thin layer to Windows, in `pkg/ide_dialogs` |
 | Slow work never on the window's thread | **Differs** | Folders, the list of names, the server, the commands and the recovery copies have their own threads. Opening, saving, looking at open files, copying the text for recovery, ranking in quick open, Replace All and ending a terminal run on the window's thread |
 | Queues have a limit ([§3.3](../architecture.md#33-backpressure)) | **Differs** | Only the one for recovery copies |
-| Atomic saves, own copies after a crash, changes on disk | Partly | [§8.2](../architecture.md#82-atomic-writes-and-self-write-suppression), [§11.3](../architecture.md#113-recovery-journal). The checksum and damage at every byte are tested. Hard links and, on Windows, the hidden flag and own access rules are lost on saving |
+| Atomic saves, own copies after a crash, changes on disk | Partly | [§8.2](../architecture.md#82-atomic-writes-and-self-write-suppression), [§11.3](../architecture.md#113-recovery-journal). The checksum and damage at every byte are tested. A file of Windows keeps its hidden flag and its own access rules. Hard links are not kept, which is [decided](README.md#decided-on-the-way) |
 | A project can't choose which programs run | Met | `blood.lsp.path` and the shell only count from the user's own settings |
 | Old answers are dropped | Met | Server, index, folders, search |
 | Text knows nothing of windows; the editor builds on it | Met | `ide_text`, `ide_editor` |

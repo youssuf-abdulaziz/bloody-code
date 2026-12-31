@@ -123,8 +123,9 @@ only in the output.
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
 Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
 common one is used throughout. A file that another program changed is only
-replaced after asking. Replacing a file does not keep its hard links or, on Windows, its hidden flag and
-its own access rules.
+replaced after asking. On Windows a file keeps its hidden flag and its own access rules; if that fails, a message
+says so. A file with several names (hard links) is replaced under the name it was opened with, and the other
+names keep the old text.
 
 About once a second the app looks whether open files changed on disk. Without unsaved changes the new
 version appears, and undo brings the old one back. With unsaved changes a bar asks which version to keep.

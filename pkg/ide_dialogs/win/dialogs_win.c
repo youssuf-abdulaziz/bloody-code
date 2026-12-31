@@ -3,6 +3,7 @@
  * -2 means failed and -3 that the Recycle Bin cannot take it; see dialogs.blood. */
 #define COBJMACROS
 #include <windows.h>
+#include <aclapi.h>
 #include <commdlg.h>
 #include <initguid.h>
 #include <objbase.h>
@@ -247,6 +248,82 @@ int64_t ide_dialog_light(void) {
     if (got == ERROR_FILE_NOT_FOUND) return 1;
     if (got != ERROR_SUCCESS) return -1;
     return light != 0 ? 1 : 0;
+}
+
+#define HIDDEN_BITS (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)
+
+/* A path for the functions that take any length only with this in front. */
+static wchar_t *long_path(const uint8_t *path, uint64_t len) {
+    wchar_t *wide = to_wide(path, len);
+    wchar_t *full = same_path(wide);
+    free(wide);
+    if (full == NULL || wcslen(full) < MAX_PATH || wcsncmp(full, L"\\\\", 2) == 0) return full;
+    size_t n = wcslen(full) + 5u;
+    wchar_t *any = calloc(n, sizeof *any);
+    if (any != NULL) { wcscpy(any, L"\\\\?\\"); wcscat(any, full); }
+    free(full);
+    return any;
+}
+
+/* Reads who may use a file. `held` must be freed with LocalFree. */
+static BOOL read_rules(wchar_t *path, PACL *rules, BOOL *closed, PSECURITY_DESCRIPTOR *held) {
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    if (GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, rules, NULL, held) != ERROR_SUCCESS) return FALSE;
+    *closed = GetSecurityDescriptorControl(*held, &control, &revision) && (control & SE_DACL_PROTECTED) != 0;
+    return TRUE;
+}
+
+/* 1 when the file is hidden, or when a rule about who may use it does not come from its folder. */
+int64_t ide_dialog_own_rules(const uint8_t *path, uint64_t path_len) {
+    wchar_t *file = long_path(path, path_len);
+    PSECURITY_DESCRIPTOR held = NULL;
+    PACL rules = NULL;
+    BOOL closed = FALSE;
+    int64_t own = 0;
+    if (file == NULL) return FAILED_CODE;
+    DWORD bits = GetFileAttributesW(file);
+    if (bits != INVALID_FILE_ATTRIBUTES && (bits & HIDDEN_BITS) != 0) own = 1;
+    /* A disk without such rules, as most USB sticks are, has none to lose. */
+    if (own == 0 && read_rules(file, &rules, &closed, &held)) {
+        if (closed) own = 1;
+        for (DWORD i = 0; own == 0 && rules != NULL && i < rules->AceCount; i++) {
+            void *rule = NULL;
+            if (GetAce(rules, i, &rule) && (((ACE_HEADER *)rule)->AceFlags & INHERITED_ACE) == 0) own = 1;
+        }
+        LocalFree(held);
+    }
+    free(file);
+    return own;
+}
+
+int64_t ide_dialog_copy_rules(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len) {
+    wchar_t *old = long_path(from, from_len);
+    wchar_t *file = long_path(to, to_len);
+    PSECURITY_DESCRIPTOR held = NULL;
+    PACL rules = NULL;
+    BOOL closed = FALSE;
+    int64_t result = FAILED_CODE;
+    if (old != NULL && file != NULL) {
+        DWORD bits = GetFileAttributesW(old);
+        DWORD now = GetFileAttributesW(file);
+        BOOL ok = bits != INVALID_FILE_ATTRIBUTES && now != INVALID_FILE_ATTRIBUTES;
+        if (ok && read_rules(old, &rules, &closed, &held)) {
+            SECURITY_INFORMATION what = DACL_SECURITY_INFORMATION | (closed ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION);
+            ok = SetNamedSecurityInfoW(file, SE_FILE_OBJECT, what, NULL, NULL, rules, NULL) == ERROR_SUCCESS;
+            LocalFree(held);
+        } else if (ok) {
+            /* Only a disk that has no rules at all may go on without them. */
+            wchar_t root[MAX_PATH + 1];
+            DWORD can = 0;
+            ok = GetVolumePathNameW(old, root, MAX_PATH + 1) && GetVolumeInformationW(root, NULL, 0, NULL, NULL, &can, NULL, 0) && (can & FILE_PERSISTENT_ACLS) == 0;
+        }
+        if (ok && (bits & HIDDEN_BITS) != 0) ok = SetFileAttributesW(file, (now & ~(DWORD)FILE_ATTRIBUTE_NORMAL) | (bits & HIDDEN_BITS));
+        if (ok) result = 0;
+    }
+    free(file);
+    free(old);
+    return result;
 }
 
 /* Files dropped on the window. The window library does not know WM_DROPFILES, so its window procedure is

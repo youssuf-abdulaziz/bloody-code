@@ -368,7 +368,7 @@ fn App.own_settings(s: App) -> Settings {
 }
 
 /// Writes one value into the user's settings file, and uses it.
-fn App.write_setting(mut s: App, key: str, to: PrefChange) needs { std.sys.Fs } {
+fn App.write_setting(mut s: App, key: str, to: PrefChange) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     let before = s.own_settings()
     let value = ""
     let was: Option<str> = .None
@@ -400,7 +400,7 @@ fn App.write_setting(mut s: App, key: str, to: PrefChange) needs { std.sys.Fs } 
 }
 
 /// Returns what went wrong, or an empty string.
-fn App.try_setting(mut s: App, key: str, value: str, was: Option<str>) -> str needs { std.sys.Fs } {
+fn App.try_setting(mut s: App, key: str, value: str, was: Option<str>) -> str needs { std.sys.Fs, ide_dialogs.Dialogs } {
     let path = s.yours.path.clone()
     if path.len() == 0u64 { return "The system does not say where settings go." }
     if s.tab_of(path) is .Some(i) { if s.docs[i].holds_unsaved() { return "${SETTINGS_NAME} is open with changes, or its file is gone. Save that tab first." } }

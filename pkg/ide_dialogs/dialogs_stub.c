@@ -42,3 +42,14 @@ int64_t ide_dialog_dropped(uint8_t *out, uint64_t out_cap) {
     (void)out; (void)out_cap;
     return -1;
 }
+
+/* Replacing a file keeps its mode here, and a hidden file is one whose name begins with a dot. */
+int64_t ide_dialog_own_rules(const uint8_t *path, uint64_t path_len) {
+    (void)path; (void)path_len;
+    return 0;
+}
+
+int64_t ide_dialog_copy_rules(const uint8_t *from, uint64_t from_len, const uint8_t *to, uint64_t to_len) {
+    (void)from; (void)from_len; (void)to; (void)to_len;
+    return -1;
+}
