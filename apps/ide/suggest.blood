@@ -71,8 +71,10 @@ fn word_step(text: str, i: u64) -> u64 {
 }
 
 /// The words around the caret without the one it is in, each once and the nearest first.
-fn Document.words_near(d: Document) -> Vec<str> {
+fn Document.words_near(mut d: Document) -> Vec<str> {
     let out: Vec<str> = []
+    // The words a snippet put into places that are still to come say nothing.
+    let places = d.places_to_come()
     let seen = std.Set.new<str>()
     let read = 0u64
     let count = d.buffer.line_count()
@@ -92,7 +94,7 @@ fn Document.words_near(d: Document) -> Vec<str> {
                 if n == 0u64 { i = after_char(text, i); continue }
                 let from = i
                 while n > 0u64 { i += n; n = word_step(text, i) }
-                if i - from < 2u64 || is_digit(text.byte(from)) || (line == at.line && from <= at.col && at.col <= i) { continue }
+                if i - from < 2u64 || is_digit(text.byte(from)) || (line == at.line && from <= at.col && at.col <= i) || places.contains((line, from, i)) { continue }
                 let word = text[from..i]
                 if !seen.contains(word) { seen.insert(word.clone()); out.push(word.clone()) }
             }
@@ -150,7 +152,8 @@ fn App.follow_suggest(mut s: App, typed: bool) {
     let r = s.docs[i].typed_word()
     let word = s.docs[i].buffer.line(r.start.line)[r.start.col..r.end.col].clone()
     let known = s.suggest.doc == s.docs[i].id && s.suggest.start == r.start
-    if s.suggest.open && known && (word.len() > 0u64 || s.suggest.asked) {
+    let snippet = !s.suggest.asked && s.docs[i].typed_snippet() is .Some(_)
+    if s.suggest.open && known && !snippet && (word.len() > 0u64 || s.suggest.asked) {
         s.suggest.end = r.end
         s.suggest.revision = s.docs[i].buffer.revision()
         s.fill_suggest(word)
@@ -162,7 +165,8 @@ fn App.follow_suggest(mut s: App, typed: bool) {
     for k in 0u64..word.len() { if !is_inside_char(word.byte(k)) { letters += 1u64 } }
     if !(typed || waited) || letters < SUGGEST_LETTERS || is_digit(word.byte(0u64)) || s.docs[i].anchor != s.docs[i].caret { return }
     s.docs[i].know_place()
-    if s.docs[i].in_text() { return }
+    // `Tab` makes a snippet of its word.
+    if s.docs[i].in_text() || s.docs[i].typed_snippet() is .Some(_) { return }
     s.suggest = Suggest { since: .Some(now()), doc: s.docs[i].id, revision: s.docs[i].buffer.revision(), start: r.start, end: r.end }
 }
 
@@ -176,10 +180,12 @@ fn App.fill_suggest(mut s: App, word: str) {
 }
 
 fn App.open_suggest(mut s: App, asked: bool) {
-    let d = s.docs[s.active]
+    let i = s.active
+    let words = s.docs[i].words_near()
+    let d = s.docs[i]
     let r = d.typed_word()
     let word = d.buffer.line(r.start.line)[r.start.col..r.end.col].clone()
-    let next = Suggest { open: true, asked, doc: d.id, revision: d.buffer.revision(), start: r.start, end: r.end, words: d.words_near() }
+    let next = Suggest { open: true, asked, doc: d.id, revision: d.buffer.revision(), start: r.start, end: r.end, words: move words }
     s.suggest = move next
     s.fill_suggest(word)
 }

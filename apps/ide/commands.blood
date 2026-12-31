@@ -45,9 +45,10 @@ enum Command {
     Unfold
     FoldAll
     UnfoldAll
+    Snippet { index: u64 }
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -84,6 +85,7 @@ fn Command.title(c: Command) -> str {
         .Unfold => "Unfold"
         .FoldAll => "Fold All"
         .UnfoldAll => "Unfold All"
+        .Snippet { index } => return "Insert Snippet: ${SNIPPETS[index].name}"
         .ToggleProblems => "View: Toggle Problems"
         .ToggleTerminal => "View: Toggle Terminal"
         .ToggleSidebar => "View: Toggle Side Bar"
@@ -129,7 +131,7 @@ fn Command.keys(c: Command) -> str {
         .ToggleTerminal => return "Ctrl+`"
         .ToggleSidebar => "Ctrl+B"
         .ShowTree => "Ctrl+Shift+E"
-        .FoldAll | .UnfoldAll | .OpenFolder | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
+        .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenFolder | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
     }
     if mac { keys.replace("Ctrl", "Cmd") } else { keys }
 }
@@ -138,6 +140,7 @@ fn Command.keys(c: Command) -> str {
 fn App.can_run(s: App, c: Command) -> bool {
     match c {
         .OpenProjectSettings | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree => s.tree.root.len() > 0u64
+        .Snippet { .. } => s.docs[s.active].is_blood() && !s.welcome()
         .StopTools => { for l in s.logs { if l.running { return true } }; false }
         _ => true
     }
@@ -179,6 +182,7 @@ fn Command.message(c: Command) -> Msg {
         .Unfold => .Fold { act: .Unfold }
         .FoldAll => .Fold { act: .FoldAll }
         .UnfoldAll => .Fold { act: .UnfoldAll }
+        .Snippet { index } => .Snippet { index }
         .ToggleProblems => .ToggleProblems
         .ToggleTerminal => .ToggleTerminal
         .ToggleSidebar => .ToggleSidebar

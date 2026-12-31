@@ -1,0 +1,206 @@
+namespace ide
+
+test "a snippet's text and its places" {
+    let (text, stops) = expand("a $${1:one} é $$3($$2)\n\t$$0;", "  ", "\t")
+    assert text == "a one é ()\n\t  ;"
+    assert stops == [Blank { order: 1, at: 2, len: 3 }, Blank { order: 2, at: 10, len: 0 }, Blank { order: 3, at: 9, len: 0 }, Blank { order: 0, at: 15, len: 0 }]
+    let (plain, end) = expand("cost $$", "", "")
+    assert plain == "cost $$" && end == [Blank { order: 0, at: 6, len: 0 }]
+    for s in SNIPPETS { assert expand(s.body, "    ", "").1.len() > 1u64 }
+}
+
+test "Tab after a word makes a snippet, and goes through its places" {
+    let b = typing("    |\nend", "fn\t")
+    assert b.text() == "    fn name() {\n        \n    }\nend" && b.s.docs[0].selected_text() == "name"
+    b.keys("area\tx: (u8, u8)\t")
+    assert b.seen() == "    fn area(x: (u8, u8)) {\n        |\n    }\nend" && b.s.docs[0].filling is .None
+    b.keys("\t")
+    assert b.seen() == "    fn area(x: (u8, u8)) {\n            |\n    }\nend"
+}
+
+test "Shift+Tab goes back, and Escape or going elsewhere ends it" {
+    let b = typing("pub |", "struct\tPoint\t")
+    assert b.s.docs[0].selected_text() == "field"
+    b.key(.Tab, SHIFT)
+    assert b.s.docs[0].selected_text() == "Point"
+    b.key(.Tab, SHIFT)
+    b.keys("P\tx\t")
+    assert b.s.docs[0].selected_text() == "u64" && b.text() == "pub struct P {\n    x: u64\n}"
+    b.key(.Escape, ui.Mods {})
+    assert b.s.docs[0].filling is .None && b.s.docs[0].selected_text() == "u64"
+    let away = typing("one\n|", "if\t")
+    assert away.s.docs[0].filling is .Some(_)
+    away.key(.Up, ui.Mods {})
+    assert away.s.docs[0].filling is .None
+    // One step to undo, and redoing it selects the first place again.
+    let u = typing("|", "while\t")
+    u.key(.Char { ch: 122u32 }, CTRL)
+    assert u.seen() == "while|" && u.s.docs[0].filling is .None
+    u.key(.Char { ch: 121u32 }, CTRL)
+    assert u.s.docs[0].selected_text() == "condition"
+}
+
+test "words that are not a snippet's keep Tab as it is" {
+    for (path, text, keys, want) in [
+        ("a.blood", "|", "fnx\t", "fnx "), ("a.txt", "|", "fn\t", "fn  "), ("a.blood", "// |", "for\t", "// for  "),
+        ("a.blood", "x.|", "if\t", "x.if    "), ("a.blood", "let fn |", "for\t", "let fn for  "),
+        ("a.blood", "pub |", "for\t", "pub for "), ("a.blood", "| x > 1 {", "if\t", "if   x > 1 {"),
+    ] {
+        let b = typing_in(path, text, keys)
+        assert b.s.docs[0].filling is .None && b.text().trim_end() == want.trim_end()
+    }
+    let b = typing("let x = |", "match\t")
+    assert b.text() == "let x = match value {\n    pattern => \n}"
+}
+
+test "a snippet from the list of commands takes the place of the selection" {
+    let b = typing("    old|", "")
+    b.s.docs[0].select(pos(0, 4), pos(0, 7))
+    b.w.input_with(mut b.s, .Focus { id: b.s.focus_id() }, no_terminal, on)
+    editor_input(mut b.s, .Snippet { index: 4 })
+    assert b.text() == "    test \"what it shows\" {\n        \n    }" && b.s.docs[0].selected_text() == "what it shows"
+    assert b.s.can_run(.Snippet { index: 0 })
+    assert !typing_in("a.txt", "|", "").s.can_run(.Snippet { index: 0 })
+}
+
+test "the list of words leaves Tab to a snippet" {
+    let b = typing("format\n|", "fo")
+    assert b.pause()
+    b.keys("r")
+    assert !b.s.suggest.open && !b.pause()
+    b.keys("\t")
+    assert b.s.docs[0].selected_text() == "item"
+    // In a place of a snippet it takes the word, and Tab goes on after that.
+    b.keys("form")
+    assert b.pause()
+    b.keys("\t\t")
+    assert b.text() == "format\nfor format in list {\n    \n}" && b.s.docs[0].selected_text() == "list"
+}
+
+test "a snippet at the bottom of the window is all in view" {
+    let b = typing("${"a\n".repeat(100u64)}|", "test\t")
+    let d = b.s.docs[0]
+    assert d.vp.first_line + d.vp.rows > 102u64 && d.caret.line == 100u64 && d.vp.first_line <= 100u64
+}
+
+test "brackets and quotes in a place" {
+    for (keys, want) in [
+        ("for\t(a, b)\t[1, 2]\t", "for (a, b) in [1, 2] {\n    \n}"), ("if\t(x || y) && z\t", "if (x || y) && z {\n    \n}"),
+        ("struct\tP\tx\t(u8, u8)\t", "struct P {\n    x: (u8, u8)\n}"), ("match\t\"a\"\t", "match \"a\" {\n    pattern => \n}"),
+        // Typing the end of a place steps over it, and what follows there keeps the snippet going.
+        ("fn\ta\tx: u8) -> u8\ty", "fn a(x: u8) -> u8 {\n    y\n}"), ("test\tabc\"\ty", "test \"abc\" {\n    y\n}"),
+    ] {
+        assert typing("|", keys).text() == want
+    }
+    assert typing("|", "priv fn\ta").text() == "priv fn a() {\n    \n}"
+}
+
+test "edits around a place end the filling in" {
+    let b = typing("|", "for\t")
+    b.s.type_keys("éé")
+    b.keys("\t")
+    b.key(.Char { ch: 47u32 }, CTRL)
+    assert b.s.docs[0].filling is .None && b.s.docs[0].buffer.line(0) == "// for éé in list {"
+    let p = typing("let a = 1\n|", "for\tit\tls")
+    p.s.line_copy = "let a = 1\n"
+    p.s.paste_text("let a = 1\n")
+    p.s.settle()
+    assert p.s.docs[0].filling is .None
+    // Find can select more than the place.
+    let f = typing("|", "for\tit\tls")
+    f.s.docs[0].select(pos(0, 5), pos(0, 10))
+    f.s.settle()
+    assert f.s.docs[0].filling is .None
+}
+
+test "undo goes back to the place it was in" {
+    for name in ["ab", "longer", "x"] {
+        let b = typing("|", "fn\t${name}\t")
+        b.key(.Char { ch: 122u32 }, CTRL)
+        assert b.s.docs[0].selected_text() == "name"
+        b.keys("go\tn\ty")
+        assert b.text() == "fn go(n) {\n    y\n}"
+    }
+}
+
+test "the words of places that are still to come are not offered" {
+    let b = typing("|", "for\tli")
+    assert !b.pause()
+    b.keys("\t")
+    assert b.s.docs[0].selected_text() == "list"
+}
+
+test "going into the body without Tab ends the filling in" {
+    let b = typing("|", "if\tx")
+    b.key(.End, ui.Mods {})
+    b.keys("\nmatch\t")
+    assert b.s.docs[0].selected_text() == "value"
+    let c = typing("|", "fn\ta\t")
+    c.key(.Down, ui.Mods {})
+    c.keys("for\t")
+    assert c.s.docs[0].selected_text() == "item"
+    let m = typing("|", "match\tx\t1")
+    m.key(.End, ui.Mods {})
+    m.keys("a\n2 => if\t")
+    assert m.s.docs[0].selected_text() == "condition"
+}
+
+test "edits next to letters beyond ASCII" {
+    let b = typing("// éé\n|", "for\tit")
+    b.s.line_copy = "// éé\n"
+    b.s.paste_text("// éé\n")
+    b.s.settle()
+    assert b.s.docs[0].filling is .None
+    // A find and replace elsewhere, which does not end the filling by itself.
+    let c = typing("|", "fn\t")
+    c.s.type_keys("größe")
+    c.keys("\t")
+    let line = c.s.docs[0].buffer.line(0u64).clone()
+    assert c.s.docs[0].buffer.replace(0u64, 0u64, 0u64, "éé")
+    c.s.docs[0].select(pos(0, 4), pos(0, 4))
+    c.s.settle()
+    assert c.s.docs[0].filling is .None && c.s.docs[0].buffer.line(0u64) == "éé${line}"
+}
+
+test "a line copied in a place" {
+    let b = typing("|", "for\tit")
+    b.s.line_copy = "for it in list {\n"
+    b.s.paste_text("for it in list {\n")
+    b.s.settle()
+    assert b.s.docs[0].filling is .None
+}
+
+test "brackets go around the user's own text, and undo takes one step" {
+    let b = typing("|", "if\tx > 1")
+    b.s.docs[0].select(pos(0, 3), pos(0, 8))
+    b.keys("(")
+    assert b.s.docs[0].buffer.line(0) == "if (x > 1) {"
+    let c = typing("|", "for\t(")
+    assert c.s.docs[0].buffer.line(0) == "for () in list {"
+    c.key(.Char { ch: 122u32 }, CTRL)
+    assert c.s.docs[0].buffer.line(0) == "for item in list {" && c.s.docs[0].selected_text() == "item"
+    c.keys("a\t")
+    assert c.s.docs[0].selected_text() == "list"
+    assert typing("|", "test\t\"abc\"\ty").text() == "test \"abc\" {\n    y\n}"
+}
+
+test "deleting past a place, and undoing a line break in one" {
+    let b = typing("|", "for\t")
+    b.s.docs[0].select(pos(0, 4), pos(0, 11))
+    b.key(.Backspace, ui.Mods {})
+    b.keys("\t")
+    assert b.s.docs[0].selected_text() == "list"
+    assert b.s.docs[0].snippet_tab(true) && b.s.docs[0].selected_text() == "" && b.s.docs[0].caret == pos(0, 4)
+    let e = typing("|", "enum\tE\t\n")
+    e.key(.Char { ch: 122u32 }, CTRL)
+    assert e.s.docs[0].selected_text() == "First"
+    e.keys("\t")
+    assert e.text() == "enum E {\n    First\n}"
+    // Undo right after typing, before the places were moved along.
+    let u = typing("|", "for\t")
+    u.s.docs[0].type_char("é")
+    u.s.docs[0].type_char("x")
+    u.s.docs[0].history(false)
+    u.keys("\t")
+    assert u.s.docs[0].selected_text() == "list"
+}

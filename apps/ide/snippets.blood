@@ -1,0 +1,277 @@
+namespace ide
+
+// Small pieces of code with places to fill in. `$1` is a place, `${1:name}` one with a word in it, and
+// `$0` is where the caret ends up.
+
+struct Snippet {
+    /// What is typed before `Tab`.
+    word: str
+    name: str
+    body: str
+    /// What can be in front of it on the line. `.None` is anything.
+    heads: Option<Vec<str>> = .Some([])
+}
+
+const SNIPPETS: Vec<Snippet> = [
+    Snippet { word: "fn", name: "Function", body: "fn $${1:name}($$2) {\n\t$$0\n}", heads: .Some(["pub", "priv", "linear"]) },
+    Snippet { word: "struct", name: "Struct", body: "struct $${1:Name} {\n\t$${2:field}: $${3:u64}$$0\n}", heads: .Some(["pub", "priv", "linear"]) },
+    Snippet { word: "enum", name: "Enum", body: "enum $${1:Name} {\n\t$${2:First}$$0\n}", heads: .Some(["pub", "priv", "linear"]) },
+    Snippet { word: "match", name: "Match", body: "match $${1:value} {\n\t$${2:pattern} => $$0\n}", heads: .None },
+    Snippet { word: "test", name: "Test", body: "test \"$${1:what it shows}\" {\n\t$$0\n}" },
+    Snippet { word: "for", name: "For Loop", body: "for $${1:item} in $${2:list} {\n\t$$0\n}" },
+    Snippet { word: "while", name: "While Loop", body: "while $${1:condition} {\n\t$$0\n}" },
+    Snippet { word: "if", name: "If", body: "if $${1:condition} {\n\t$$0\n}", heads: .None },
+]
+
+/// A place to fill in, in bytes from the start of the text.
+@derive(Copy, Eq, Show)
+struct Blank {
+    order: u64
+    at: u64
+    len: u64
+}
+
+/// The places of a snippet that is being filled in, in the order they are visited. `$0` is the last.
+@derive(Eq, Show)
+struct Filling {
+    stops: Vec<Blank>
+    /// The words the snippet put into them.
+    words: Vec<str>
+    /// The place the caret is in.
+    on: u64 = 0
+    /// Of the text, when the places were last right.
+    bytes: u64 = 0
+    revision: u64 = 0
+    /// Where the part ends that the caret can be in: on the line of the place, before `{` or the next place.
+    end: u64 = 0
+    /// The line the snippet starts in, and the text from there to the place. Then the rest of the line behind
+    /// the place, and behind `end`. An edit that changes the first or the last was somewhere else.
+    first: u64 = 0
+    before: str = ""
+    behind: str = ""
+    after: str = ""
+}
+
+/// The text of a snippet and its places. `indent` is one level, and `start` goes before each further line.
+fn expand(body: str, indent: str, start: str) -> (str, Vec<Blank>) {
+    let out = ""
+    let stops: Vec<Blank> = []
+    let i = 0u64
+    while i < body.len() {
+        let b = body.byte(i)
+        if b == '\t' { out.push(indent); i += 1u64; continue }
+        if b == '\n' { out.push("\n"); out.push(start); i += 1u64; continue }
+        let open = i + 1u64 < body.len() && body.byte(i + 1u64) == '{'
+        let k = if open { i + 2u64 } else { i + 1u64 }
+        if b != '$' || k >= body.len() || !is_digit(body.byte(k)) {
+            let end = after_char(body, i)
+            out.push(body[i..end])
+            i = end
+            continue
+        }
+        let order = 0u64
+        while k < body.len() && k < i + 6u64 && is_digit(body.byte(k)) { order = order * 10u64 + (body.byte(k) - '0').to_u64(); k += 1u64 }
+        let at = out.len()
+        if open {
+            if k < body.len() && body.byte(k) == ':' { k += 1u64 }
+            let from = k
+            while k < body.len() && body.byte(k) != '}' { k += 1u64 }
+            out.push(body[from..k])
+            if k < body.len() { k += 1u64 }
+        }
+        stops.push(Blank { order, at, len: out.len() - at })
+        i = k
+    }
+    if !stops.any(|s| s.order == 0u64) { stops.push(Blank { order: 0, at: out.len(), len: 0 }) }
+    stops.sort_by(|a, b| {
+        let x = if a.order == 0u64 { std.u64.MAX } else { a.order }
+        let y = if b.order == 0u64 { std.u64.MAX } else { b.order }
+        if x < y { .Less } else if x > y { .Greater } else { .Equal }
+    })
+    (out, stops)
+}
+
+/// The snippet whose word was just typed.
+fn Document.typed_snippet(mut d: Document) -> Option<u64> {
+    if !d.is_blood() || d.caret != d.anchor { return .None }
+    let r = d.word_at(d.caret)
+    if r.end != d.caret || r.start == r.end { return .None }
+    let text = d.buffer.line(d.caret.line)
+    if !SNIPPETS.any(|s| s.word == text[r.start.col..r.end.col]) { return .None }
+    let heads = pick_words(text[..r.start.col])
+    // Its code is already there.
+    for i in r.end.col..text.len() { let b = text.byte(i); if !is_blank(b) && !is_closing(b) && b != ',' && b != ';' { return .None } }
+    let glued = r.start.col > 0u64 && !is_blank(text.byte(r.start.col - 1u64))
+    let word = text[r.start.col..r.end.col].clone()
+    if glued { return .None }
+    for i in 0u64..SNIPPETS.len() {
+        if SNIPPETS[i].word != word { continue }
+        if SNIPPETS[i].heads is .Some(fine) && heads.any(|h| !fine.contains(h)) { continue }
+        d.know_place()
+        return if d.in_text() { .None } else { .Some(i) }
+    }
+    .None
+}
+
+/// Puts a snippet in place of `r`, and selects the first place to fill in.
+fn Document.insert_snippet(mut d: Document, r: ide_editor.Range, index: u64) {
+    let was = (d.caret, d.anchor)
+    let start = indent_of(d.buffer.line(r.start.line)[..r.start.col]).clone()
+    let (text, stops) = expand(SNIPPETS[index].body, d.indent, start)
+    let from = d.buffer.offset_of(r.start.line, r.start.col)
+    d.buffer.end_typing()
+    if !d.buffer.replace(r.start.line, r.start.col, d.count_bytes(r), text) { return }
+    let words = stops.map(|s| text[s.at..s.at + s.len].clone())
+    for i in 0u64..stops.len() { stops[i].at += from }
+    let to = d.buffer.position_of(stops[0u64].at + stops[0u64].len)
+    d.buffer.set_carets(was.0, to)
+    d.buffer.set_selected(was.0, was.1)
+    let first = d.buffer.position_of(stops[0u64].at)
+    d.buffer.set_selects(to, first)
+    d.edited(to)
+    // All of it is in view when it fits.
+    d.scroll_to(d.buffer.position_of(from + text.len()).line)
+    d.filling = .Some(Filling { stops, words })
+    d.ended = .None
+    d.visit(0u64)
+}
+
+/// Goes to a place, with what is in it selected. The last one ends the filling in.
+fn Document.visit(mut d: Document, on: u64) {
+    let .Some(f) = std.mem.take(mut d.filling) else { return }
+    let s = f.stops[on]
+    let from = whole_char(d.buffer, d.buffer.position_of(s.at))
+    let to = whole_char(d.buffer, d.buffer.position_of(s.at + s.len))
+    d.select(from, to)
+    d.scroll_to(to.line)
+    // The bracket or quote after the place is stepped over when it is typed.
+    let line = d.buffer.line(to.line)
+    if from.line == to.line && from.col > 0u64 && to.col < line.len() && closer_of(line.byte(from.col - 1u64)) == .Some(line.byte(to.col)) { d.closers = [Closer { line: to.line, open: from.col - 1u64, col: to.col }] }
+    f.on = on
+    if on + 1u64 < f.stops.len() { d.hold(move f) }
+}
+
+/// Goes on with the filling in, and remembers what is around the place.
+fn Document.hold(mut d: Document, move f: Filling) {
+    let s = f.stops[f.on]
+    f.bytes = d.buffer.byte_len()
+    f.revision = d.buffer.revision()
+    let least = s.at
+    for x in f.stops { least = std.num.min<u64>(least, x.at) }
+    f.first = d.buffer.position_of(least).line
+    f.before = d.text_before(f.first, s.at)
+    f.behind = d.line_after(s.at + s.len)
+    f.end = s.at + s.len + (f.behind.find("{") ?? f.behind.len())
+    for i in 0u64..f.stops.len() { if i != f.on && f.stops[i].at >= s.at + s.len { f.end = std.num.min<u64>(f.end, f.stops[i].at) } }
+    f.after = d.line_after(f.end)
+    d.filling = .Some(move f)
+}
+
+/// The text from the start of a line to `at`.
+fn Document.text_before(mut d: Document, line: u64, at: u64) -> str {
+    // After an edit elsewhere it can be inside a character.
+    let to = whole_char(d.buffer, d.buffer.position_of(at))
+    let out = ""
+    for i in line..to.line { out.push(d.buffer.line(i)); out.push("\n") }
+    if line <= to.line { out.push(d.buffer.line(to.line)[..to.col]) }
+    out
+}
+
+/// The rest of the line after `at`.
+fn Document.line_after(mut d: Document, at: u64) -> str {
+    let to = whole_char(d.buffer, d.buffer.position_of(at))
+    d.buffer.line(to.line)[to.col..].clone()
+}
+
+/// Moves the places along with what was typed. Ends the filling in once the caret or an edit is elsewhere.
+fn Document.follow_filling(mut d: Document) {
+    let .Some(f) = std.mem.take(mut d.filling) else { return }
+    let bytes = d.buffer.byte_len()
+    let s = f.stops[f.on]
+    if f.end + bytes < f.bytes + s.at { return }
+    let end = f.end + bytes - f.bytes
+    let a = d.buffer.offset_of(d.caret.line, d.caret.col)
+    let b = d.buffer.offset_of(d.anchor.line, d.anchor.col)
+    let from = std.num.min<u64>(a, b)
+    let to = std.num.max<u64>(a, b)
+    if from < s.at { return }
+    if d.buffer.revision() == f.revision {
+        if to <= s.at + s.len || to < end { d.filling = .Some(move f) }
+        return
+    }
+    if d.text_before(f.first, s.at) != f.before || d.line_after(end) != f.after { d.ended = .Some(move f); return }
+    // What is typed behind the place, such as after its bracket, is not in it. What is deleted there can
+    // take the end of the place along.
+    let len = std.num.min<u64>(s.len, from - s.at)
+    if s.len + bytes >= f.bytes {
+        let all = s.len + bytes - f.bytes
+        if to <= s.at + all && d.line_after(s.at + all) == f.behind { len = all }
+    }
+    if to > s.at + len && to >= end { return }
+    for i in 0u64..f.stops.len() { if i != f.on && f.stops[i].at >= f.end { f.stops[i].at = f.stops[i].at + bytes - f.bytes } }
+    f.stops[f.on].len = len
+    f.end = end
+    f.bytes = bytes
+    f.revision = d.buffer.revision()
+    f.behind = d.line_after(s.at + len)
+    d.filling = .Some(move f)
+}
+
+/// Whether the selection is the word that the snippet put into the place, which is there to be replaced.
+fn Document.on_own_word(mut d: Document) -> bool {
+    d.follow_filling()
+    if d.filling is .None { return false }
+    let text = d.selected_text()
+    let .Some(f) = d.filling else { return false }
+    let s = f.stops[f.on]
+    let r = d.selection() ?? return false
+    text == f.words[f.on] && d.buffer.offset_of(r.start.line, r.start.col) == s.at && s.len == text.len()
+}
+
+/// Goes back to the place that an undone or redone step was in. Called right after it.
+fn Document.refill(mut d: Document) {
+    if d.filling is .None && std.mem.take(mut d.ended) is .Some(f) {
+        let s = f.stops[f.on]
+        let from = d.buffer.offset_of(d.anchor.line, d.anchor.col)
+        if d.buffer.byte_len() == f.bytes && from >= s.at && from <= s.at + s.len && d.text_before(f.first, s.at) == f.before && d.line_after(s.at + s.len) == f.behind { d.hold(move f) }
+        return
+    }
+    // Line breaks were among it, so it can only be in the place it is in.
+    let .Some((at, out, into)) = d.buffer.history_change() else { d.follow_filling(); return }
+    let .Some(f) = std.mem.take(mut d.filling) else { return }
+    let from = d.buffer.offset_of(at.line, at.col)
+    let on: Option<u64> = .None
+    for i in 0u64..f.stops.len() { if on is .None && f.stops[i].at <= from && from + out <= f.stops[i].at + f.stops[i].len { on = .Some(i) } }
+    let .Some(k) = on else { return }
+    for i in 0u64..f.stops.len() { if i != k && f.stops[i].at >= from + out { f.stops[i].at = f.stops[i].at + into - out } }
+    f.stops[k].len = f.stops[k].len + into - out
+    if k + 1u64 == f.stops.len() { return }
+    f.on = k
+    d.hold(move f)
+}
+
+/// The lines and columns of the places after the one the caret is in.
+fn Document.places_to_come(mut d: Document) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    if d.filling is .Some(f) {
+        for i in f.on + 1u64..f.stops.len() { let at = d.buffer.position_of(f.stops[i].at); out.push((at.line, at.col, at.col + f.stops[i].len)) }
+    }
+    out
+}
+
+/// `Tab` and `Shift+Tab` in a snippet, and `Tab` after the word of one. Returns false when they mean
+/// something else.
+fn Document.snippet_tab(mut d: Document, back: bool) -> bool {
+    d.follow_filling()
+    if d.filling is .Some(f) {
+        let on = f.on
+        if back && on == 0u64 { return true }
+        d.visit(if back { on - 1u64 } else { on + 1u64 })
+        return true
+    }
+    if back { return false }
+    let .Some(index) = d.typed_snippet() else { return false }
+    let r = d.word_at(d.caret)
+    d.insert_snippet(r, index)
+    true
+}
