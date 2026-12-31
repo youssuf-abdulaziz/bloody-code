@@ -1,12 +1,11 @@
 # Phase 1 against the MVP, the roadmap and the architecture
 
-**Checked:** 2026-12-31, the code and its tests at `1aac674` (#44), and the whole acceptance script in the installed app on Windows at `8ce7578` (#43). **Result: most of what the MVP asks for works, but the phase is not finished.** The acceptance script passes with keys that a program sends. The [exit gate of the roadmap](#2-the-roadmap) still asks for things that need other people, another computer or real devices, and for the release.
+**Checked:** 2026-12-31, the code and its tests at `1aac674` (#44), and the whole acceptance script in the installed app on Windows at `8ce7578` (#43). **Result: most of what the MVP asks for works, but the phase is not finished.** The acceptance script passes with keys that a program sends. The [exit gate of the roadmap](#2-the-roadmap) still asks for things that need other people, another computer or real devices.
 
 What stands between this and the end of the phase, all of it explained below:
 
 | Missing | Who can do it |
 |---|---|
-| Release `0.1.0` | [Released](https://github.com/youssuf-abdulaziz/bloody-code/releases/tag/v0.1.0) for Windows and Linux on 2026-12-31 |
 | Ten people use it for two weeks | Youssef |
 | Someone new builds, tests and packages it with the README alone | Youssef, or one of the ten |
 | The script and the budgets on a clean computer like the one the MVP names | Whoever has such a computer |
