@@ -5,7 +5,10 @@ fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 fn editor_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Key { key, .. } => if editor_takes(key, e.mods) { .Send(.EditorKey { key, mods: e.mods }) } else { .Pass }
-        .Text { text } => .Send(.EditorText { text: text.clone() })
+        // Linux sends Alt with a letter as text.
+        .Text { text } => if e.mods.opt && !(std.os.target() is .MacOs) && text.len() == 1u64 {
+            if menu_for(text.byte(0u64)) is .Some(menu) { .Send(.Bar { act: .Open { menu } }) } else { .Take }
+        } else { .Send(.EditorText { text: text.clone() }) }
         .Composing { text, .. } => .Send(.EditorComposing { text: text.clone() })
         .Focus => .Send(.TookFocus { pane: .Editor })
         .Blur => .Send(.EditorBlur)
@@ -316,8 +319,16 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     // Control on macOS, where Cmd+` switches windows.
     v.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { ui.Mods { cmd: true } }, .ToggleTerminal)
     let ctrl = ui.Mods { cmd: true }
+    // Shift makes another character of the key on some systems.
+    let shifted = if std.os.target() is .MacOs { ui.Mods { ctrl: true, shift: true } } else { ui.Mods { cmd: true, shift: true } }
+    v.key(.Char { ch: '`' }, shifted, .NewTerminal)
+    v.key(.Char { ch: '~' }, shifted, .NewTerminal)
+    v.key(.Char { ch: 'j' }, ctrl, .TogglePanel)
+    v.key(.Char { ch: 'k' }, ctrl, .Chord)
+    v.key(.F { n: 10u8 }, ui.Mods {}, .Bar { act: .Open { menu: 0 } })
+    if !(std.os.target() is .MacOs) { for i in 0u64..MENUS.len() { v.key(.Char { ch: MENUS[i].name.lower().byte(0u64).to_u32() }, ui.Mods { opt: true }, .Bar { act: .Open { menu: i } }) } }
     v.key(.Char { ch: 'n' }, ctrl, .NewFile)
-    v.key(.Char { ch: 'o' }, ctrl, .OpenFile)
+    v.key(.Char { ch: 'o' }, ctrl, .OpenKey)
     v.key(.Char { ch: 's' }, ctrl, .Save { rename: false })
     v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .Save { rename: true })
     v.key(.Char { ch: 'b' }, ctrl, .ToggleSidebar)
@@ -361,11 +372,12 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     }
     v.key(.F { n: 3u8 }, ui.Mods {}, .Find { act: .Next })
     v.key(.F { n: 3u8 }, ui.Mods { shift: true }, .Find { act: .Previous })
-    if s.prefs is .Some(_) {} else if s.suggest.open || (s.suggest.since is .Some(_) && !s.find.open && s.help.shown is .None) { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.focus == .Editor && s.docs[s.active].filling is .Some(_) { v.key(.Escape, ui.Mods {}, .EndSnippet) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
+    if s.prefs is .Some(_) || s.keys_shown || s.bar is .Some(_) {} else if s.chord { v.key(.Escape, ui.Mods {}, .EndChord) } else if s.suggest.open || (s.suggest.since is .Some(_) && !s.find.open && s.help.shown is .None) { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.focus == .Editor && s.docs[s.active].filling is .Some(_) { v.key(.Escape, ui.Mods {}, .EndSnippet) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
     let root = v.style(ui.Style { bg: .Some(color(t.canvas)) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
-            v.row("middle", ui.Box { w: .Fill, h: .Fixed { pt: std.f32.max(s.height - STATUS_H, 0.0) } }) { mut v =>
+            draw_menu_bar(s, t, mut v)
+            v.row("middle", ui.Box { w: .Fill, h: .Fixed { pt: std.f32.max(s.height - MENU_BAR_H - STATUS_H, 0.0) } }) { mut v =>
                 if s.sidebar_open { draw_sidebar(s, t, mut v) }
                 v.col("main", ui.Box { w: .Fixed { pt: s.main_width() }, h: .Fill }) { mut v =>
                     draw_tabs(s, t, mut v)
@@ -412,6 +424,8 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
         if s.help.shown is .Some(h) { draw_help(s, h, t, mut v) }
         if s.suggest.open { draw_suggest(s, t, mut v) }
         if s.tree.menu is .Some(m) { draw_menu(m, t, mut v) }
+        if s.bar is .Some(b) { draw_open_menu(s, b, t, mut v) }
+        if s.keys_shown { draw_keys(s, t, mut v) }
         if s.prefs is .Some(p) { draw_prefs(s, p, t, mut v) }
         if s.pick is .Some(p) { draw_pick(s, p, t, mut v) }
         if s.question is .Some(q) { draw_question(s, q, t, mut v) }

@@ -46,10 +46,20 @@ enum Command {
     Unfold
     FoldAll
     UnfoldAll
+    Exit
+    Cut
+    Copy
+    Paste
+    SelectAll
+    ShowCommands
+    ShowKeys
+    TogglePanel
+    NewTerminal
+    KillTerminal
     Snippet { index: u64 }
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .TogglePanel, .NewTerminal, .KillTerminal, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -87,6 +97,16 @@ fn Command.title(c: Command) -> str {
         .Unfold => "Unfold"
         .FoldAll => "Fold All"
         .UnfoldAll => "Unfold All"
+        .Exit => "File: Exit"
+        .Cut => "Edit: Cut"
+        .Copy => "Edit: Copy"
+        .Paste => "Edit: Paste"
+        .SelectAll => "Selection: Select All"
+        .ShowCommands => "View: Command Palette"
+        .ShowKeys => "Help: Keyboard Shortcuts"
+        .TogglePanel => "View: Toggle Panel"
+        .NewTerminal => "Terminal: New Terminal"
+        .KillTerminal => "Terminal: Kill Terminal"
         .Snippet { index } => return "Insert Snippet: ${SNIPPETS[index].name}"
         .ToggleProblems => "View: Toggle Problems"
         .ToggleTerminal => "View: Toggle Terminal"
@@ -133,7 +153,16 @@ fn Command.keys(c: Command) -> str {
         .ToggleTerminal => return "Ctrl+`"
         .ToggleSidebar => "Ctrl+B"
         .ShowTree => "Ctrl+Shift+E"
-        .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenFolder | .OpenSettings | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
+        .Exit => return if mac { "Cmd+Q" } else { "Alt+F4" }
+        .Cut => "Ctrl+X"
+        .Copy => "Ctrl+C"
+        .Paste => "Ctrl+V"
+        .SelectAll => "Ctrl+A"
+        .ShowCommands => "Ctrl+Shift+P"
+        .TogglePanel => "Ctrl+J"
+        .NewTerminal => return "Ctrl+Shift+`"
+        .OpenFolder => "Ctrl+K Ctrl+O"
+        .ShowKeys | .KillTerminal | .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenSettings | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
     }
     if mac { keys.replace("Ctrl", "Cmd") } else { keys }
 }
@@ -144,8 +173,24 @@ fn App.can_run(s: App, c: Command) -> bool {
         .OpenProjectSettings | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree => s.tree.root.len() > 0u64
         .Snippet { .. } => s.docs[s.active].is_blood() && !s.welcome()
         .StopTools => { for l in s.logs { if l.running { return true } }; false }
+        // They work on what has the keyboard. The boxes to type in have only their keys.
+        .Undo | .Redo | .Cut | .SelectAll | .ToggleComment => s.focus == .Editor
+        .Paste => s.focus == .Editor || (s.focus == .Terminal && s.has_live_pane())
+        .Copy => s.focus == .Editor || s.focus == .Output || (s.focus == .Terminal && s.has_live_pane())
+        .KillTerminal => s.has_terminal
         _ => true
     }
+}
+
+/// Whether a terminal is in the panel.
+fn App.has_live_pane(s: App) -> bool { if s.panel == .Program { s.program_path.len() > 0u64 } else { s.has_terminal } }
+
+/// Runs a command that was chosen in a list or a menu, on what has the keyboard.
+fn App.run_command(mut s: App, c: Command) {
+    if !s.can_run(c) { return }
+    if s.focus == .Terminal && c == .Paste { s.requests.push(.Paste { pane: .Terminal }); return }
+    if s.focus == .Terminal && c == .Copy { s.requests.push(.ToTerminal { input: .Copy, program: s.panel == .Program }); return }
+    s.run = .Some(if s.focus == .Output && c == .Copy { Msg.Output { act: .Copy } } else { c.message() })
 }
 
 fn Command.message(c: Command) -> Msg {
@@ -185,6 +230,16 @@ fn Command.message(c: Command) -> Msg {
         .Unfold => .Fold { act: .Unfold }
         .FoldAll => .Fold { act: .FoldAll }
         .UnfoldAll => .Fold { act: .UnfoldAll }
+        .Exit => .CloseWindow
+        .Cut => .EditorKey { key: .Char { ch: 'x' }, mods: ctrl }
+        .Copy => .EditorKey { key: .Char { ch: 'c' }, mods: ctrl }
+        .Paste => .EditorKey { key: .Char { ch: 'v' }, mods: ctrl }
+        .SelectAll => .EditorKey { key: .Char { ch: 'a' }, mods: ctrl }
+        .ShowCommands => .Pick { act: .Open { text: ">" } }
+        .ShowKeys => .ShowKeys { on: true }
+        .TogglePanel => .TogglePanel
+        .NewTerminal => .NewTerminal
+        .KillTerminal => .KillTerminal
         .Snippet { index } => .Snippet { index }
         .ToggleProblems => .ToggleProblems
         .ToggleTerminal => .ToggleTerminal

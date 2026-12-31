@@ -56,7 +56,8 @@ fn is_problems(key: ui.KeyIn, mods: ui.Mods) -> bool { is_letter(key, 'm') && mo
 /// `Ctrl+Shift+U` shows the output, `Ctrl+Shift+B` checks and `Ctrl+F5` runs the shown file, also from the terminal.
 fn is_tool(key: ui.KeyIn, mods: ui.Mods) -> bool {
     if !mods.cmd || mods.opt { return false }
-    if mods.shift { is_letter(key, 'u') || is_letter(key, 'b') } else { key == .F { n: 5u8 } }
+    if is_letter(key, 'j') && !mods.shift { return true }
+    if mods.shift { key == .Char { ch: '`' } || key == .Char { ch: '~' } || is_letter(key, 'u') || is_letter(key, 'b') } else { key == .F { n: 5u8 } }
 }
 
 /// `Ctrl+Tab` changes the tab, also from the terminal.
@@ -89,7 +90,10 @@ fn terminal_input(e: ui.InputEvent, cells: ui.terminal.CellMetrics, size: vt.Gri
             let k = terminal_key(key)?
             .Some(ui.terminal.PaneInput.Key(vt.KeyEvent { key: k, mods, action: if repeat { .Repeat } else { .Press } }))
         }
-        .Text { text } => .Some(ui.terminal.PaneInput.Commit { text: text.clone(), composed: false })
+        // Linux sends Alt with a letter as text. The shell wants the key.
+        .Text { text } => if e.mods.opt && !(std.os.target() is .MacOs) && text.len() == 1u64 {
+            .Some(ui.terminal.PaneInput.Key(vt.KeyEvent { key: .Char(text.byte(0u64).to_u32()), mods, action: .Press }))
+        } else { .Some(ui.terminal.PaneInput.Commit { text: text.clone(), composed: false }) }
         .Composing { text, caret } => .Some(ui.terminal.PaneInput.Preedit { text: text.clone(), cursor: caret })
         .Focus => .Some(ui.terminal.PaneInput.Focus(true))
         .Blur => .Some(ui.terminal.PaneInput.Focus(false))

@@ -1,0 +1,195 @@
+namespace ide
+
+fn Bench.point(mut b: Bench, x: f32, y: f32, press: bool) {
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    if press { b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on); b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on) }
+    b.frame()
+}
+
+/// The middle of a row of the open menu.
+fn row_at(menu: u64, row: u64) -> (f32, f32) {
+    let y = MENU_BAR_H + MENU_PAD
+    for i in 0u64..row { y += if MENUS[menu].rows[i] is .Some(_) { BAR_ROW_H } else { BAR_LINE_H } }
+    (menu_left(menu) + 60.0, y + BAR_ROW_H / 2.0)
+}
+
+test "every row of the menus is a command with a name" {
+    for m in MENUS { for r in m.rows { if r is .Some(c) { assert COMMANDS.contains(c) && c.label().len() > 0u64 } } }
+    // Each menu opens with Alt and its first letter.
+    let seen = ""
+    for m in MENUS { assert !seen.contains(m.name[..1u64]) || m.name == "Selection"; seen.push(m.name[..1u64]) }
+    assert menu_for('t') == .Some(6u64) && menu_for('S') == .Some(2u64) && menu_for('x') is .None
+    assert menu_at(menu_left(2u64) + 1.0, 5.0) == .Some(2u64) && menu_at(1.0, 5.0) is .None && menu_at(20.0, 40.0) is .None
+}
+
+test "the mouse opens a menu, goes along the bar, and runs a row" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one\ntwo|", "")
+        b.point(menu_left(0u64) + 5.0, 10.0, true)
+        assert b.s.bar == .Some(Bar { menu: 0, at: 0 })
+        b.point(menu_left(2u64) + 5.0, 10.0, false)
+        assert b.s.bar == .Some(Bar { menu: 2, at: 0 })
+        let (x, y) = row_at(2u64, 0u64)
+        b.point(x, y, true)
+        b.serve()
+        assert b.s.bar is .None && b.s.docs[0].selected_text() == "one\ntwo"
+        // The same name again closes it, and so does a click elsewhere, which does nothing more.
+        b.point(menu_left(1u64) + 5.0, 10.0, true)
+        b.point(menu_left(1u64) + 5.0, 10.0, true)
+        assert b.s.bar is .None
+        b.point(menu_left(1u64) + 5.0, 10.0, true)
+        b.point(600.0, 400.0, true)
+        assert b.s.bar is .None && b.s.docs[0].selected_text() == "one\ntwo"
+        b.serve()
+        b.keys("x")
+        assert b.text() == "x"
+    }
+}
+
+test "the menus work with the keyboard, and skip what can't be used" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.key(.F { n: 10u8 }, ui.Mods {})
+        b.serve()
+        assert b.s.bar == .Some(Bar { menu: 0, at: 0 })
+        b.key(.Down, ui.Mods {})
+        assert b.s.bar == .Some(Bar { menu: 0, at: 2 })
+        b.key(.Left, ui.Mods {})
+        b.key(.Left, ui.Mods {})
+        // There is no terminal to end.
+        assert b.s.bar == .Some(Bar { menu: 6, at: 0 })
+        b.key(.Up, ui.Mods {})
+        assert b.s.bar == .Some(Bar { menu: 6, at: 0 })
+        b.key(.Escape, ui.Mods {})
+        b.serve()
+        assert b.s.bar is .None && b.text() == "one"
+        b.key(.Char { ch: 'h' }, ui.Mods { opt: true })
+        b.serve()
+        if !(std.os.target() is .MacOs) {
+            b.key(.End, ui.Mods {})
+            b.key(.Enter, ui.Mods {})
+            assert b.s.keys_shown && b.s.bar is .None
+            b.key(.Escape, ui.Mods {})
+            assert !b.s.keys_shown
+        }
+    }
+}
+
+test "Ctrl+K Ctrl+O opens a folder, and any other key in between calls it off" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.key(.Char { ch: 'k' }, CTRL)
+        assert b.s.chord && b.s.status == FIRST_KEY
+        b.key(.Char { ch: 'o' }, CTRL)
+        assert !b.s.chord && b.s.status == "" && b.s.requests.len() == 1u64 && b.s.requests[0] is .OpenFolder
+        b.s.requests = []
+        b.key(.Char { ch: 'k' }, CTRL)
+        b.key(.Left, ui.Mods {})
+        b.key(.Char { ch: 'o' }, CTRL)
+        assert b.s.requests.len() == 1u64 && b.s.requests[0] is .Open
+    }
+}
+
+test "Escape or some seconds end the wait for the second key, and only Ctrl+O is one" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.key(.Char { ch: 'k' }, CTRL)
+        b.key(.Escape, ui.Mods {})
+        assert !b.s.chord && b.s.status == ""
+        b.key(.Char { ch: 'k' }, CTRL)
+        b.key(.F { n: 7u8 }, ui.Mods {})
+        let at = b.s.chord_at
+        assert b.s.chord && !b.s.chord_is_old(at + 1_000_000_000u64) && b.s.chord_is_old(at + 6_000_000_000u64)
+        assert !b.s.chord && b.s.status == ""
+        // The button on the welcome page always means a file.
+        b.key(.Char { ch: 'k' }, CTRL)
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .OpenFile, mut cmds)
+        assert b.s.requests[0] is .Open
+    }
+}
+
+test "the edit commands work on what has the keyboard" {
+    let b = typing("one|", "")
+    let edits: Vec<Command> = [.Undo, .Redo, .Cut, .SelectAll, .ToggleComment]
+    for c in edits { assert b.s.can_run(c) }
+    let others: Vec<Pane> = [.Find, .Tree, .Outline, .Problems, .Output, .Terminal]
+    for p in others {
+        b.s.focus = p
+        for c in edits { assert !b.s.can_run(c) }
+        assert b.s.can_run(.Copy) == (p == .Output) && !b.s.can_run(.Paste)
+        b.s.run_command(.Cut)
+        assert b.s.run is .None
+    }
+    b.s.focus = .Output
+    b.s.run_command(.Copy)
+    assert b.s.run is .Some(m) && m is .Output { act: .Copy }
+    // The list of commands goes the same way.
+    b.s.focus = .Terminal
+    b.s.panel = .Terminal
+    b.s.has_terminal = true
+    b.s.requests = []
+    b.s.open_pick(">paste")
+    b.s.use_pick(0u64, true)
+    b.s.run_command(.Copy)
+    assert b.s.requests.len() == 2u64 && b.s.requests[0] is .Paste { pane: .Terminal } && b.s.requests[1] is .ToTerminal { input: .Copy, program: false }
+}
+
+test "the page with shortcuts scrolls with the keyboard" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .ShowKeys { on: true }, mut cmds)
+        b.frame()
+        b.serve()
+        b.key(.Down, ui.Mods {})
+        assert b.s.keys_first == 1u64
+        b.key(.End, ui.Mods {})
+        assert b.s.keys_first == key_rows().len() - b.s.keys_fit()
+        // A window that grows shows more rows, not an empty part.
+        b.s.resize(800.0, 900.0)
+        assert b.s.keys_first == key_rows().len() - b.s.keys_fit()
+        b.key(.PageUp, ui.Mods {})
+        b.key(.Home, ui.Mods {})
+        assert b.s.keys_first == 0u64 && b.text() == "one"
+    }
+}
+
+test "Alt with another letter goes to that menu while one is open" {
+    if std.os.target() is .MacOs { return () }
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.key(.Char { ch: 't' }, ui.Mods { opt: true })
+        b.serve()
+        b.key(.Char { ch: 'h' }, ui.Mods { opt: true })
+        assert b.s.bar is .Some(o) && o.menu == 7u64
+    }
+}
+
+test "Ctrl+J opens no part that is gone" {
+    let b = typing("one|", "")
+    b.s.last_panel = .Program
+    b.key(.Char { ch: 'j' }, CTRL)
+    assert b.s.panel == .Terminal
+    // A session that was opened again.
+    b.s.last_panel = .Problems
+    b.s.flip_panel()
+    b.s.flip_panel()
+    assert b.s.panel == .Terminal
+}
+
+test "Ctrl+J shows the part of the panel that was open last" {
+    let b = typing("one|", "")
+    b.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
+    b.key(.Char { ch: 'j' }, CTRL)
+    assert b.s.panel == .Closed && b.s.focus == .Editor
+    b.key(.Char { ch: 'j' }, CTRL)
+    assert b.s.panel == .Problems
+}
+
+test "alt with a letter goes to the shell as a key" {
+    if std.os.target() is .MacOs { return () }
+    let e = ui.InputEvent { kind: .Text { text: "b" }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods { opt: true }, time_ns: 0 }
+    let .Some(.Key(k)) = terminal_input(e, ui.terminal.CellMetrics.default_mono(), vt.GridSize.new(24, 80), 0) else { assert false; return () }
+    assert k.key == .Char('b') && k.mods.alt
+}

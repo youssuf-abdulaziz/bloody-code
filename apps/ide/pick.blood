@@ -375,7 +375,7 @@ fn App.use_pick(mut s: App, index: u64, enter: bool) {
             let kept: Vec<Command> = [command]
             for c in s.recent_commands { if c != command { kept.push(c) } }
             s.recent_commands = move kept
-            s.run = .Some(command.message())
+            s.run_command(command)
         }
     }
 }

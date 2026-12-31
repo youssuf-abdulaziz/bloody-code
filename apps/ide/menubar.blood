@@ -1,0 +1,253 @@
+namespace ide
+
+// The bar with menus at the top of the window. Each row runs a command that the list of commands has too.
+
+const BAR_KEY: str = "bar"
+const MENU_BAR_H: f32 = 28.0
+const BAR_ROW_H: f32 = 24.0
+const BAR_LINE_H: f32 = 9.0
+const BAR_MENU_W: f32 = 300.0
+const BAR_LEFT: f32 = 6.0
+
+struct Menu {
+    name: str
+    /// `.None` is a line between groups.
+    rows: Vec<Option<Command>>
+}
+
+const MENUS: Vec<Menu> = [
+    Menu { name: "File", rows: [.Some(.NewFile), .None, .Some(.OpenFile), .Some(.OpenFolder), .None, .Some(.Save), .Some(.SaveAs), .None, .Some(.OpenPrefs), .Some(.OpenSettings), .None, .Some(.Close), .Some(.Exit)] },
+    Menu { name: "Edit", rows: [.Some(.Undo), .Some(.Redo), .None, .Some(.Cut), .Some(.Copy), .Some(.Paste), .None, .Some(.Find), .Some(.Replace), .None, .Some(.ToggleComment), .Some(.Suggest)] },
+    Menu { name: "Selection", rows: [.Some(.SelectAll), .None, .Some(.Fold), .Some(.Unfold), .Some(.FoldAll), .Some(.UnfoldAll)] },
+    Menu { name: "View", rows: [.Some(.ShowCommands), .None, .Some(.ShowTree), .Some(.ShowOutline), .Some(.ToggleSidebar), .None, .Some(.ToggleProblems), .Some(.ToggleOutput), .Some(.ToggleTerminal), .Some(.TogglePanel)] },
+    Menu { name: "Go", rows: [.Some(.GoBack), .Some(.GoForward), .None, .Some(.GoToFile), .Some(.GoToSymbol), .Some(.GoToDefinition), .Some(.GoToLine), .None, .Some(.NextProblem), .Some(.LastProblem)] },
+    Menu { name: "Run", rows: [.Some(.CheckProject), .Some(.RunTests), .Some(.RunFile), .Some(.StopTools), .None, .Some(.RestartLanguage)] },
+    Menu { name: "Terminal", rows: [.Some(.NewTerminal), .Some(.KillTerminal)] },
+    Menu { name: "Help", rows: [.Some(.ShowCommands), .Some(.ShowKeys)] },
+]
+
+/// The menu that is open, and the row the keyboard is on.
+@derive(Copy, Eq, Show)
+struct Bar {
+    menu: u64
+    at: u64
+}
+
+@derive(Copy)
+enum BarAct {
+    Open { menu: u64 }
+    /// The mouse went to another name while a menu was open.
+    Over { menu: u64 }
+    Key { key: ui.KeyIn }
+    Take { command: Command }
+    Close
+}
+
+fn menu_width(name: str) -> f32 { name.len().to_f32() * 7.0 + 20.0 }
+
+/// Where a menu's name starts.
+fn menu_left(menu: u64) -> f32 {
+    let x = BAR_LEFT
+    for i in 0u64..menu { x += menu_width(MENUS[i].name) }
+    x
+}
+
+/// The menu whose name is at a place in the window.
+fn menu_at(x: f32, y: f32) -> Option<u64> {
+    if y < 0.0 || y >= MENU_BAR_H { return .None }
+    for i in 0u64..MENUS.len() { if x >= menu_left(i) && x < menu_left(i + 1u64) { return .Some(i) } }
+    .None
+}
+
+/// The menu that `Alt` opens with a letter.
+fn menu_for(letter: u8) -> Option<u64> {
+    for i in 0u64..MENUS.len() { let b = MENUS[i].name.byte(0u64); if letter == b || letter == b + 32u8 { return .Some(i) } }
+    .None
+}
+
+fn alt_menu(key: ui.KeyIn) -> Option<u64> {
+    if key is .Char { ch } { if ch < 128u32 { return menu_for(ch.to_u8()) } }
+    .None
+}
+
+/// The name of a command in a menu, which says already what it belongs to.
+fn Command.label(c: Command) -> str {
+    let title = c.title()
+    let at = title.find(": ") ?? return title
+    title[at + 2u64..].clone()
+}
+
+/// The next row that can be used, going up or down from `from`.
+fn App.bar_row(s: App, menu: u64, from: u64, up: bool) -> u64 {
+    let rows = MENUS[menu].rows
+    let n = rows.len()
+    let at = from
+    for _ in 0u64..n {
+        at = wrapped(at, n, up)
+        if rows[at] is .Some(c) { if s.can_run(c) { return at } }
+    }
+    from
+}
+
+fn App.open_bar(mut s: App, menu: u64) {
+    if s.question is .Some(_) { return }
+    s.finish_composing()
+    s.end_edit(false)
+    s.pick = .None
+    s.prefs = .None
+    s.keys_shown = false
+    s.tree.menu = .None
+    s.bar = .Some(Bar { menu, at: s.bar_row(menu, MENUS[menu].rows.len() - 1u64, false) })
+    s.refocus = true
+}
+
+fn App.bar_act(mut s: App, act: BarAct) {
+    match act {
+        .Open { menu } => { if s.bar is .Some(b) { if b.menu == menu { s.bar = .None; s.refocus = true; return } }; s.open_bar(menu) }
+        .Over { menu } => { if s.bar is .Some(b) { if b.menu != menu { s.open_bar(menu) } } }
+        .Close => { s.bar = .None; s.refocus = true }
+        .Take { command } => s.run_from_bar(command)
+        .Key { key } => {
+            let .Some(b) = s.bar else { return }
+            let n = MENUS.len()
+            let rows = MENUS[b.menu].rows
+            match key {
+                .Up | .Down => { s.bar = .Some(Bar { menu: b.menu, at: s.bar_row(b.menu, b.at, key is .Up) }) }
+                .Home => { s.bar = .Some(Bar { menu: b.menu, at: s.bar_row(b.menu, rows.len() - 1u64, false) }) }
+                .End => { s.bar = .Some(Bar { menu: b.menu, at: s.bar_row(b.menu, 0u64, true) }) }
+                .Left | .Right => s.open_bar(wrapped(b.menu, n, key is .Left))
+                .Enter | .Space => { if rows[b.at] is .Some(c) { s.run_from_bar(c) } }
+                _ => { s.bar = .None; s.refocus = true }
+            }
+        }
+    }
+}
+
+fn App.run_from_bar(mut s: App, c: Command) {
+    if !s.can_run(c) { return }
+    s.bar = .None
+    s.refocus = true
+    s.run_command(c)
+}
+
+fn draw_menu_bar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style { bg: .Some(color(t.surface)) })
+    v.row(BAR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: MENU_BAR_H }, align: .Center, pad: ui.Insets { left: BAR_LEFT, top: 0.0, right: 0.0, bottom: 0.0 }, style: bar }) { mut v =>
+        for i in 0u64..MENUS.len() {
+            let open = if s.bar is .Some(b) { b.menu == i } else { false }
+            let look = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(if open { t.text_primary } else { t.text_secondary })), bg: .Some(if open { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(color(t.hover)), radius: 4.0, pad: ui.Insets.xy(0.0, 3.0) })
+            v.button_box(MENUS[i].name, MENUS[i].name, .Fixed { pt: menu_width(MENUS[i].name) }, .Fixed { pt: 22.0 }, look, .Bar { act: .Open { menu: i } })
+        }
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+}
+
+/// The open menu, in front of everything.
+fn draw_open_menu(s: App, b: Bar, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let behind = v.style(ui.Style { overlay: true, blocks_input: true })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.all(MENU_PAD), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
+    let w = std.f32.min(BAR_MENU_W, s.width)
+    let left = std.f32.max(std.f32.min(menu_left(b.menu), s.width - w), 0.0)
+    v.col("menus", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top: MENU_BAR_H, right: 0.0, bottom: 0.0 }, style: behind }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: panel }) { mut v =>
+            for i in 0u64..MENUS[b.menu].rows.len() { draw_bar_row(s, i, MENUS[b.menu].rows[i], i == b.at, t, mut v) }
+        }
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+            match e.kind { .Key { key, .. } => .Send(if e.mods.opt && alt_menu(key) is .Some(menu) { Msg.Bar { act: .Open { menu } } } else { Msg.Bar { act: .Key { key } } }), .Text { text } => if e.mods.opt && text.len() == 1u64 && menu_for(text.byte(0u64)) is .Some(menu) { .Send(.Bar { act: .Open { menu } }) } else { .Pass }, .Down { .. } => .Take, _ => .Pass }
+        })
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+        // The names are behind this, so it stands in for them.
+        let over = menu_at(e.x, e.y)
+        match e.kind {
+            .Move => if over is .Some(menu) { if menu != b.menu { .Send(.Bar { act: .Over { menu } }) } else { .Pass } } else { .Pass }
+            .Down { .. } => if over is .Some(menu) { .Send(.Bar { act: .Open { menu } }) } else { .Send(.Bar { act: .Close }) }
+            _ => .Pass
+        }
+    })
+}
+
+fn draw_bar_row(s: App, i: u64, row: Option<Command>, at: bool, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let .Some(c) = row else {
+        v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: BAR_LINE_H }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(color(t.border_strong)) }) })
+        }
+        return
+    }
+    let can = s.can_run(c)
+    let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if can { t.text_primary } else { t.text_muted })), pad: ui.Insets.xy(0.0, 2.0) })
+    let hint = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_muted)), pad: ui.Insets.xy(0.0, 2.0) })
+    let back = v.style(ui.Style { bg: .Some(if at && can { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(if can { color(t.active) } else { ui.Color.clear() }), radius: 3.0 })
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: BAR_ROW_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: back }) { mut v =>
+        if can { v.on_click(.Bar { act: .Take { command: c } }) }
+        v.text_box("label", c.label(), .Fill, .Hug, text)
+        v.text("key", c.keys(), hint)
+    }
+}
+
+fn keys_id() -> ui.Id { ui.key("window").child("keys").child("panel") }
+
+const KEYS_ROW_H: f32 = 26.0
+
+/// Keys that belong to no command.
+const MORE_KEYS: Vec<(str, str)> = [("Next Tab, Last Used First", "Ctrl+Tab"), ("Next Tab", "Ctrl+PageDown"), ("Previous Tab", "Ctrl+PageUp"), ("Find: Next Match", "F3"), ("Find: Previous Match", "Shift+F3"), ("Open the Menus", "F10"), ("Terminal: Copy", "Ctrl+Shift+C"), ("Terminal: Paste", "Ctrl+Shift+V")]
+
+/// The rows of the page with shortcuts: a name and its keys.
+fn key_rows() -> Vec<(str, str)> {
+    let rows: Vec<(str, str)> = []
+    for c in COMMANDS { let k = c.keys(); if k.len() > 0u64 { rows.push((c.title(), k)) } }
+    let mac = std.os.target() is .MacOs
+    // Control stays with Tab on macOS.
+    for r in MORE_KEYS { rows.push((r.0.clone(), if !mac || r.1 == "Ctrl+Tab" { r.1.clone() } else { r.1.replace("Ctrl+Shift", "Cmd").replace("Ctrl", "Cmd") })) }
+    rows
+}
+
+/// Whole rows of the page that fit.
+fn App.keys_fit(s: App) -> u64 { std.num.max<u64>((std.f32.max(s.prefs_height() - PREFS_HEAD_H - 16.0, 0.0) / KEYS_ROW_H).to_u64(), 1u64) }
+
+fn App.keys_move(mut s: App, by: i64) {
+    let n = key_rows().len()
+    let fit = s.keys_fit()
+    let want = s.keys_first.to_i64() + by
+    s.keys_first = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), if n > fit { n - fit } else { 0u64 }) }
+}
+
+/// Every key there is, to read.
+fn draw_keys(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let behind = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0u32, 0.35)) })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 8.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45 })
+    let title = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
+    let name = v.style(small_text(t.text_primary, 12.5))
+    let keys = v.style(small_text(t.text_secondary, 12.5))
+    v.col("keys", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: behind }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: std.f32.min(520.0, std.f32.max(s.width - 32.0, 0.0)) }, h: .Fixed { pt: s.prefs_height() }, style: panel }) { mut v =>
+            v.describe_dialog()
+            if s.question is .None {
+                let page = s.keys_fit().to_i64()
+                v.key(.Escape, ui.Mods {}, .ShowKeys { on: false })
+                v.key(.Up, ui.Mods {}, .KeysMove { by: -1i64 })
+                v.key(.Down, ui.Mods {}, .KeysMove { by: 1i64 })
+                v.key(.PageUp, ui.Mods {}, .KeysMove { by: -page })
+                v.key(.PageDown, ui.Mods {}, .KeysMove { by: page })
+                v.key(.Home, ui.Mods {}, .KeysMove { by: -10000i64 })
+                v.key(.End, ui.Mods {}, .KeysMove { by: 10000i64 })
+            }
+            v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PREFS_HEAD_H }, align: .Center, pad: ui.Insets.xy(20.0, 0.0), style: v.style(ui.Style { bg: .Some(color(t.surface)) }) }) { mut v =>
+                v.text_box("title", "Keyboard Shortcuts", .Fill, .Hug, title)
+                pref_button(mut v, t, "close", "Close", false, .ShowKeys { on: false })
+            }
+            v.col("list", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(20.0, 8.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let rows = key_rows()
+                // One more than fits, for the part of a row at the bottom.
+                for i in s.keys_first..std.num.min<u64>(s.keys_first + s.keys_fit() + 1u64, rows.len()) {
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: KEYS_ROW_H }, align: .Center, gap: 12.0 }) { mut v =>
+                        v.text_box("name", rows[i].0, .Fill, .Hug, name)
+                        v.text("keys", rows[i].1, keys)
+                    }
+                }
+            }
+        }
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { match e.kind { .Wheel { dy, precise, .. } => .Send(.KeysWheel { dy, precise }), .Down { .. } => .Take, _ => .Pass } })
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { if e.kind is .Down { .. } { .Send(.ShowKeys { on: false }) } else { .Pass } })
+}

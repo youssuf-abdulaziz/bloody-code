@@ -243,7 +243,7 @@ fn draw_help(s: App, h: HelpBox, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let d = s.docs[s.active]
     if h.doc != d.id || h.at.line >= d.buffer.line_count() || d.row_of(h.at.line) < d.vp.first_line { return }
     let line_h = s.metrics.line_height.to_f32()
-    let top = TAB_BAR_H + s.banner_height()
+    let top = MAIN_TOP + s.banner_height()
     let y = top + ide_editor.row_y(d.vp, d.row_of(h.at.line), s.metrics).to_f32()
     let w = std.f32.min(HELP_W, std.f32.max(s.main_width() - 24.0, 0.0))
     let cell = ide_editor.cell_at(d.buffer.line(h.at.line), h.at.col, d.tab_size)

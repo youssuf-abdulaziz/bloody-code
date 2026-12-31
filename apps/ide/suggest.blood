@@ -194,7 +194,7 @@ fn App.open_suggest(mut s: App, asked: bool) {
 fn App.want_suggest(mut s: App) -> bool {
     let .Some(since) = s.suggest.since else { return false }
     if now() - since < SUGGEST_AFTER_NS { return false }
-    if s.suggest_is_old() || s.focus != .Editor || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) { s.close_suggest(); return false }
+    if s.suggest_is_old() || s.focus != .Editor || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown { s.close_suggest(); return false }
     s.drop_help()
     s.open_suggest(false)
     s.suggest.open
@@ -215,7 +215,7 @@ fn App.suggest_act(mut s: App, act: SuggestAct) {
         }
         .Close => s.close_suggest()
         .Take { index } => {
-            if index >= s.suggest.first { s.word_y = s.suggest_place().0 - TAB_BAR_H - s.banner_height() + 4.0 + (index - s.suggest.first).to_f32() * SUGGEST_ROW_H }
+            if index >= s.suggest.first { s.word_y = s.suggest_place().0 - MAIN_TOP - s.banner_height() + 4.0 + (index - s.suggest.first).to_f32() * SUGGEST_ROW_H }
             s.word_clicked = now()
             s.take_suggested(index)
             s.refocus = true
@@ -275,7 +275,7 @@ fn keeps_suggest(msg: Msg) -> bool {
 /// Where the top of the list is, below the line of the caret or above it, and how many rows fit there.
 fn App.suggest_place(s: App) -> (f32, u64) {
     let d = s.docs[s.active]
-    let y = TAB_BAR_H + s.banner_height() + ide_editor.row_y(d.vp, d.row_of(s.suggest.start.line), s.metrics).to_f32()
+    let y = MAIN_TOP + s.banner_height() + ide_editor.row_y(d.vp, d.row_of(s.suggest.start.line), s.metrics).to_f32()
     let under = y + s.metrics.line_height.to_f32() + 2.0
     let rows = std.num.min<u64>(s.suggest.list.len(), SUGGEST_ROWS)
     let below = rows_in(s.height - STATUS_H - under)
