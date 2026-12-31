@@ -313,6 +313,12 @@ test "files dropped on the window open, and one folder becomes the open folder" 
         assert b.s.take_dropped()
         b.serve()
         assert b.s.tree.root == "/w"
+        // What a request before it says stays.
+        ide_dialogs.DialogScript.drop(["/w/a.txt"])
+        assert b.s.take_dropped()
+        b.s.status = "Could not rename"
+        b.serve()
+        assert b.s.status == "Could not rename"
         // A menu of the tree does not stay in front.
         b.s.tree.menu = .Some(TreeMenu { x: 1.0, y: 1.0, acts: [], path: "", folder: false })
         ide_dialogs.DialogScript.drop(["/w/a.txt"])
