@@ -207,7 +207,7 @@ fn App.back_up_if_due(mut s: App) needs { std.sys.Fs } {
 /// Opens what an app that died had not saved, or throws it away.
 fn App.recover(mut s: App, restore: bool) needs { std.sys.Fs } {
     s.refocus = true
-    s.recovered_at = now()
+    s.bar_answered = now()
     let found = std.mem.take(mut s.recovered)
     if restore {
         for snap in found { s.restore(snap) }

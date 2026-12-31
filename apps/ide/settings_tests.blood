@@ -146,6 +146,11 @@ test "a file with line breaks keeps how it ends them, and one without takes the 
         std.sys.Fs.write("/one", std.bytes.of_str("another"))?
         b.wait()
         assert b.s.docs[1].buffer.text() == "another" && b.s.docs[1].format == Format { crlf: true, bom: false }
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"files.encoding\": \"utf8bom\"}"))?
+        b.wait()
+        assert b.s.docs[1].format.crlf == (std.os.target() is .Windows)
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"files.encoding\": \"utf8bom\", \"files.eol\": \"\\r\\n\"}"))?
+        b.wait()
         b.s.open_path("/new")
         assert b.s.docs[2].format == Format { crlf: true, bom: true }
     }
@@ -192,5 +197,35 @@ test "an answer about a folder from before the settings changed does not count" 
         assert !b.s.hear(move late)
         b.read_tree()
         for r in b.s.tree.rows { assert r.name != "a.o" }
+    }
+}
+
+test "undo after saving one line brings back the line endings too" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("a\r\nb\r\n"))?
+        let b = opened(["/a"])
+        b.key(.Char { ch: 'a' }, CTRL)
+        b.key(.Backspace, ui.Mods {})
+        b.press('s')
+        let new = Settings {}
+        let _ = new.read("{\"files.eol\": \"\\n\"}")?
+        b.s.use_settings(move new)
+        b.key(.Char { ch: 'z' }, CTRL)
+        b.press('s')
+        assert on_disk("/a") == "a\r\nb\r\n"
+    }
+}
+
+test "a double click on Dismiss does not hide the next problem, and a project does not choose the shell" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = bench("")
+        b.s.yours.problem = "one"
+        b.s.project.problem = "two"
+        for _ in 0u64..2u64 { editor_input(mut b.s, .SettingsProblem { open: false }) }
+        assert b.s.yours.problem == "" && b.s.project.problem == "two"
+        std.sys.Fs.make_dir_all("/p/.vscode")?
+        std.sys.Fs.write("/p/.vscode/settings.json", std.bytes.of_str("{\"editor.tabSize\": 3, \"${shell_key()}\": \"fish\"}"))?
+        b.s.open_folder("/p")
+        assert b.s.settings.tab_size == 3u64 && b.s.settings.shell == ""
     }
 }

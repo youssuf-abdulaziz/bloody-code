@@ -215,7 +215,7 @@ fn draw_banners(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     }
     let d = s.docs[s.active]
     if d.conflict is .None {
-        if s.settings_problem() is .Some((text, project)) { draw_banner(s, t, mut v, text, "Open", .OpenSettings { project }, "Dismiss", .HideSettingsProblem) }
+        if s.settings_problem() is .Some((text, _)) { draw_banner(s, t, mut v, text, "Open", .SettingsProblem { open: true }, "Dismiss", .SettingsProblem { open: false }) }
         return
     }
     draw_banner(s, t, mut v, "Another program changed this file, and you have unsaved changes.", "Revert", .Resolve { id: d.id, revert: true }, "Keep My Version", .Resolve { id: d.id, revert: false })

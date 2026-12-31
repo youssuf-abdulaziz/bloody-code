@@ -32,8 +32,8 @@ enum Msg {
     ShowTree
     OpenFolder
     OpenSettings { project: bool }
-    /// The bar about a mistake in the settings was read.
-    HideSettingsProblem
+    /// The bar about a mistake in the settings was answered.
+    SettingsProblem { open: bool }
     TreeKey { key: ui.KeyIn }
     TreeDown { y: f32, clicks: u32 }
     TreeWheel { dy: f32, precise: bool }
@@ -129,8 +129,8 @@ struct App {
     /// Unsaved text of apps that died, until the user says what to do with it, and the folders it is in.
     recovered: Vec<Snapshot> = []
     old_backups: Vec<OldBackup> = []
-    /// When the bar about them was answered.
-    recovered_at: u64 = 0
+    /// When a bar above the editor was last answered.
+    bar_answered: u64 = 0
     /// When to look for changed files again.
     next_check: u64 = 0
     requests: Vec<Request> = []
@@ -492,7 +492,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -508,6 +508,14 @@ fn editor_input(mut s: App, msg: Msg) {
         .OpenFile => { s.finish_composing(); s.requests.push(.Open) }
         .OpenFolder => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenFolder) }
         .OpenSettings { project } => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenSettings { project }) }
+        // Also a second click, on the bar that took the place of another.
+        .SettingsProblem { .. } if now() - s.bar_answered < DOUBLE_CLICK_NS => {}
+        .SettingsProblem { open } => {
+            s.finish_composing()
+            s.bar_answered = now()
+            if s.settings_problem() is .Some((_, project)) { if open { s.requests.push(.OpenSettings { project }) } else { s.hide_settings_problem() } }
+            s.refocus = true
+        }
         .TreeKey { key } => s.tree_key(key)
         .TreeWheel { dy, precise } => s.tree_wheel(dy, precise)
         .CollapseTree => { s.end_edit(false); s.tree.collapse(); s.tree.clamp(s.tree_rows()); s.refocus = true }
@@ -527,8 +535,8 @@ fn editor_input(mut s: App, msg: Msg) {
         .CloseWindow => s.close(.Window)
         .Recover { restore } => { s.finish_composing(); s.requests.push(.Recover { restore }) }
         // The second click of a double click on Restore, on the bar that took its place.
-        .Resolve { .. } if now() - s.recovered_at < DOUBLE_CLICK_NS => {}
-        .Resolve { id, revert } => { s.finish_composing(); s.requests.push(.Resolve { id, revert }) }
+        .Resolve { .. } if now() - s.bar_answered < DOUBLE_CLICK_NS => {}
+        .Resolve { id, revert } => { s.finish_composing(); s.bar_answered = now(); s.requests.push(.Resolve { id, revert }) }
         .EditorKey { key, mods } => editor_key(mut s, key, mods)
         .EditorText { text } => s.type_keys(text)
         .EditorComposing { text } => { let i = s.active; s.docs[i].decorations.preedit = text.clone() }
@@ -595,7 +603,6 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if pane != .Tree { s.end_edit(false) }
         }
         .EditName { change } => s.change_name(change)
-        .HideSettingsProblem => { s.hide_settings_problem(); s.refocus = true }
         .CloseMenu => { s.close_menu(); s.refocus = false; cmds.focus(s.focus_id()) }
         .FocusPane { pane } => {
             s.focus = pane

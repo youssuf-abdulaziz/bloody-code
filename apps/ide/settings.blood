@@ -311,7 +311,7 @@ fn Document.configure(mut d: Document, c: Settings) {
 
 /// Uses the line ending from the settings in a file that has none of its own.
 fn Document.use_eol(mut d: Document) {
-    if d.eol is .Some(crlf) { if d.one_line && d.buffer.line_count() == 1u64 { d.format.crlf = crlf } }
+    if d.one_line && d.buffer.line_count() == 1u64 { d.format.crlf = d.eol ?? (std.os.target() is .Windows) }
 }
 
 /// Removes spaces and tabs at the ends of lines, and ends the last line, as one undo step.
@@ -426,7 +426,10 @@ fn App.check_settings(mut s: App, written: str) -> bool needs { std.sys.Fs } {
     let all = Settings {}
     // Both were read before without a mistake.
     let _ = all.read(s.yours.good) ?? ""
+    let shell = all.shell.clone()
     let _ = all.read(s.project.good) ?? ""
+    // A folder from someone else does not choose which program runs.
+    all.shell = move shell
     if all != s.settings { s.use_settings(move all) }
     s.relayout_around_caret(end)
     true

@@ -108,7 +108,7 @@ test "a file that changed since the crash asks which version to keep" {
         again.serve()
         // A double click on Restore must not answer the bar that comes next.
         assert again.text() == "mine one"
-        again.s.recovered_at = 0u64
+        again.s.bar_answered = 0u64
         update(mut again.s, .Resolve { id: again.s.docs[0].id, revert: true }, mut cmds)
         again.serve()
         assert again.text() == "theirs"

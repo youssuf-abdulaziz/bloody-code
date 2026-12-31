@@ -55,6 +55,7 @@ test "unsaved changes are kept, and the banner decides" {
         b.s.type_text("more ")
         put("/a", "theirs again")
         b.wait()
+        b.s.bar_answered = 0u64
         update(mut b.s, .Resolve { id: b.s.docs[0].id, revert: true }, mut cmds)
         b.serve()
         assert b.text() == "theirs again" && !b.s.docs[0].buffer.is_modified()

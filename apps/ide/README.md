@@ -51,7 +51,8 @@ in `%APPDATA%\Bloody Code\User` on Windows, `~/Library/Application Support/Blood
 VS Code: `editor.fontSize` (also for the terminal), `editor.lineHeight`, `editor.tabSize`, `editor.insertSpaces`, `editor.lineNumbers`,
 `workbench.colorTheme` (a name with "light" in it gives Blood Light, any other Blood Dark), `files.eol` and
 `files.encoding` for new files, `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.exclude`,
-`search.exclude`, `files.associations` and `terminal.integrated.defaultProfile.*` for the next terminal. Other names are
+`search.exclude`, `files.associations` and `terminal.integrated.defaultProfile.*` for the next terminal, which
+only your own file can set. Other names are
 left alone. A bar says when a file has a mistake, and the last good version stays in use. Files that show their own
 indentation keep it.
 
