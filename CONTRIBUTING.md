@@ -56,9 +56,23 @@ Bug reports, ideas and pull requests are welcome. For something large, please op
 
 3. **Package it.** `tools/linux/package.sh` makes the portable archive, the archive with an installer and the `.deb` in `dist`. It also needs Docker, `rsvg-convert`, `dpkg-deb`, `curl` and `unzip`, and links against the libraries of Ubuntu 22.04, so that the result runs on older systems than yours.
 
-## Changes
+## Pull requests
 
-Changes go in small pull requests with [Conventional Commits](https://www.conventionalcommits.org) and branches named after them, such as `feat/tab-colors`. [AGENTS.md](AGENTS.md) has the rules for the code, and [docs/phase-1](docs/phase-1/README.md) changes together with it.
+1. **Talk first about large things.** Open an issue before a new feature or a change of the architecture. Small fixes can go straight to a pull request.
+2. **Work in a fork.** Name the branch after the change, such as `feat/tab-colors` or `fix/save-on-close`, and start each commit message in the style of [Conventional Commits](https://www.conventionalcommits.org): `feat:`, `fix:`, `docs:`, `chore:`.
+3. **One change per pull request.** Keep it small, add tests for what it changes, and leave out unrelated clean-ups. [AGENTS.md](AGENTS.md) has the rules for the code, and [docs/phase-1](docs/phase-1/README.md) changes together with it.
+4. **Say how you tested it.** Run `blood check`, `blood test` and `blood lint`, and write in the pull request on which systems you did. GitHub runs the check and the tests on Windows, only a part of them on Linux and macOS, and never `blood lint`.
+5. **You answer for what you send.** Code written with an AI tool is welcome if you have read it, understand it and tested it. Say in the pull request that you used one.
+6. **Only send what may be shared.** Your change becomes part of Bloody Code under its [MIT License](LICENSE). Name the source and the license of anything you did not write yourself.
 
+## Who decides and who merges
 
-Nothing checks pull requests by itself at the moment, so please say on which systems you ran `blood check`, `blood test` and `blood lint`. How a release is made is in [docs/releasing.md](docs/releasing.md).
+- [@youssuf-abdulaziz](https://github.com/youssuf-abdulaziz) maintains Bloody Code and decides what goes in. The maintainer, or a tool working on the maintainer's behalf, merges pull requests. Nobody else merges without the maintainer's approval.
+- `main` changes only through pull requests. A pull request from anyone else needs the maintainer's approval, and a new push after the approval needs a new one. [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json) holds these rules in the form that GitHub imports.
+- Changes to the workflows, the packaging scripts and the rules in `.github` get a closer look, because they run on other people's machines or decide who can change the code.
+- A pull request can be declined even when the code is good, for example when it does not fit the [roadmap](docs/roadmap.md). You will get a reason.
+- Write access is by invitation from the maintainer only. Please don't ask for it in a first contribution.
+
+Found a security problem? Don't open an issue. [SECURITY.md](SECURITY.md) says how to report it in private.
+
+How a release is made is in [docs/releasing.md](docs/releasing.md).
