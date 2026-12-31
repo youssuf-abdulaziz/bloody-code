@@ -45,7 +45,7 @@ fn draw_rail(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         draw_rail_item(s, .Settings, s.prefs is .Some(_), .Prefs { act: .Open }, t, mut v)
     }
     v.on_input_masked(ui.InputMask.of(.Down).with(.Up).with(.Move).with(.Leave), |move e: ui.InputEvent| -> ui.Reply<Msg> {
-        let over: Option<RailItem> = if e.kind is .Move { s.rail_at(MENU_BAR_H + e.y) } else { .None }
+        let over: Option<RailItem> = if e.kind is .Move && e.x >= 0.0 && e.x < RAIL_W { s.rail_at(MENU_BAR_H + e.y) } else { .None }
         if e.kind is .Move || e.kind is .Leave { return if over != s.rail_over { .Send(.Rail { over }) } else { .Pass } }
         bar_reply(s, e)
     })
@@ -55,13 +55,11 @@ fn draw_rail_item(s: App, i: RailItem, on: bool, move msg: Msg, t: ide_theme.The
     let over = s.rail_over == .Some(i)
     let ink = color(if on || over { t.text_primary } else { t.text_muted })
     v.stack(i.label(), ui.Box { w: .Fill, h: .Fixed { pt: RAIL_ITEM_H } }) { mut v =>
-        // Room for the line around it when the keyboard is on it.
-        v.col("pad", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(4.0) }) { mut v =>
-            let look = v.style(ui.Style { font: ui.Font.sized(1.0, 0u8), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.hover)), radius: 4.0, focus_for: v.scope_id().child("button") })
-            v.button_box("button", "", .Fill, .Fill, look, move msg)
-            v.describe_label(i.label())
-            if i == .Explorer { v.describe_switch(on) }
-        }
+        // All of the part, so that a click at the edge of the screen counts too.
+        let look = v.style(ui.Style { font: ui.Font.sized(1.0, 0u8), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.hover)), focus_for: v.scope_id().child("button") })
+        v.button_box("button", "", .Fill, .Fill, look, move msg)
+        v.describe_label(i.label())
+        if i == .Explorer { v.describe_switch(on) }
         v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.canvas_static("icon", ui.Size { w: ICON, h: ICON }, |mut c| { paint_icon(i, ink, mut c) })
         }

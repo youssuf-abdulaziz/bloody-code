@@ -83,3 +83,22 @@ test "the menu of the tree opens at the mouse, beside the icons" {
         assert b.s.tree.menu is .Some(m) && m.x == RAIL_W + 40.0
     }
 }
+
+test "all of an icon's part can be clicked, and only the mouse over it lights it" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.s.resize(1000.0, 700.0)
+        b.frame()
+        let spots: Vec<(f32, f32)> = [(0.5, 48.0), (47.0, 48.0), (24.0, MENU_BAR_H + 1.0), (24.0, MENU_BAR_H + RAIL_ITEM_H - 1.0)]
+        for at in spots {
+            let was = b.s.sidebar_open
+            b.point(at.0, at.1, true)
+            b.serve()
+            assert b.s.sidebar_open != was
+        }
+        // A press on the empty part, and a drag over the text.
+        b.w.input_with(mut b.s, .Down { x: 20.0, y: 300.0 }, no_terminal, on)
+        b.w.input_with(mut b.s, .Move { x: 500.0, y: 88.0 }, no_terminal, on)
+        assert b.s.rail_over is .None
+    }
+}
