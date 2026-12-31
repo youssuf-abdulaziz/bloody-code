@@ -411,3 +411,16 @@ test "only what fits one line can be typed" {
     assert readable("", "files.exclude", .Globs) && readable("{}", "files.exclude", .Globs)
     assert !readable("{ \"blood.lsp.path\": [\"x\"] }", "blood.lsp.path", .Text)
 }
+
+test "every line of the new settings file can be used after the page wrote the first one" {
+    for line in STARTER.split("\n") {
+        if !line.contains("// \"") { continue }
+        let first = with_setting(STARTER, "editor.fontSize", "20") ?? ""
+        let second = with_setting(first, "editor.tabSize", "2") ?? ""
+        for text in [first, second] {
+            let own = Settings {}
+            assert own.takes(text.replace(line, line.replace("// ", "")))
+            assert own.font_size == 20.0 || line.contains("fontSize")
+        }
+    }
+}
