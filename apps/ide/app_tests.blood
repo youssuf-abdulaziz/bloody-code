@@ -146,18 +146,18 @@ test "opening the terminal shrinks the editor, sizes the terminal and takes the 
     let b = bench("abc\n")
     let rows = b.s.docs[0].vp.rows
     b.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL })
-    assert b.s.terminal_open && b.s.focus == .Terminal
+    assert b.s.panel == .Terminal && b.s.focus == .Terminal
     assert b.s.docs[0].vp.rows == rows - 12
-    assert b.s.requests[0] is .ToTerminal { input } && input == ui.terminal.PaneInput.Resize { width_pt: 800.0, height_pt: 230.0 }
+    assert b.s.requests[0] is .ToTerminal { input, .. } && input == ui.terminal.PaneInput.Resize { width_pt: 800.0, height_pt: 230.0 }
     b.s.requests.clear()
     b.frame()
     b.key(.Enter, ui.Mods {})
     assert b.text() == "abc\n"
     let entered = false
-    for q in b.s.requests { if q is .ToTerminal { input } { if input is .Key(k) { entered = k.key == vt.Key.Enter } } }
+    for q in b.s.requests { if q is .ToTerminal { input, .. } { if input is .Key(k) { entered = k.key == vt.Key.Enter } } }
     assert entered
     b.key(.Char { ch: '`' }, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL })
-    assert !b.s.terminal_open && b.s.focus == .Editor
+    assert b.s.panel == .Closed && b.s.focus == .Editor
 }
 
 test "terminal keys carry the platform's modifiers" {
@@ -297,7 +297,7 @@ test "the terminal's paste warning can be answered from the keyboard" {
     b.w.input_with(mut b.s, .Key { key: .Enter }, |s, mut v| draw(s, mut v, |mut v| ui.terminal.view_pane(pane, mut v)), on)
     let (entered, clicked) = (false, false)
     for q in b.s.requests {
-        if q is .ToTerminal { input } {
+        if q is .ToTerminal { input, .. } {
             if input is .Key(k) { entered = k.key == vt.Key.Enter }
             if input is .PointerDown { .. } { clicked = true }
         }

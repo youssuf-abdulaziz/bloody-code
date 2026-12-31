@@ -60,7 +60,7 @@ fn frame_drawn(mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
     ok
 }
 
-fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>, size: Size) -> bool
+fn measure_size(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, size: Size) -> bool
     needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio }
 {
     s.docs[0] = Document.new("sample.blood", sample_text(size.lines))
@@ -121,7 +121,7 @@ fn measure_typing(shot: str) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialog
     let s = App.new([])
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
-    let term: Vec<ide_terminal.Session> = []
+    let term = Terminals {}
     if !open_window(mut r, mut s, mut term) {
         say("Could not open a window")
         close_terminals(move term)

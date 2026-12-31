@@ -201,22 +201,28 @@ fn App.draw_marks(mut s: App, i: u64) {
     s.docs[i].decorations.diagnostics = move out
 }
 
+/// Moves problems with the lines they are on. `lines` is how many the text has now.
+fn follow_edits(mut marks: Vec<Mark>, edits: ide_text.TouchedLines, lines: u64) {
+    for m in 0u64..marks.len() {
+        let r = marks[m].range
+        if r.end.line < edits.first { continue }
+        if r.start.line + edits.rest >= edits.count {
+            r.start.line = r.start.line + lines - edits.count
+            r.end.line = r.end.line + lines - edits.count
+            marks[m].range = r
+        } else { marks[m].old = true }
+    }
+}
+
 /// Keeps problems at their lines while the text changes, until the server has looked at it again.
 fn App.move_marks(mut s: App) {
     let i = s.active
     let .Some(edits) = s.docs[i].buffer.take_touched() else { return }
     if s.docs[i].path.len() == 0u64 { return }
-    let .Some(k) = s.language.marks_of(s.docs[i].path) else { return }
     let lines = s.docs[i].buffer.line_count()
-    for m in 0u64..s.language.files[k].marks.len() {
-        let r = s.language.files[k].marks[m].range
-        if r.end.line < edits.first { continue }
-        if r.start.line + edits.rest >= edits.count {
-            r.start.line = r.start.line + lines - edits.count
-            r.end.line = r.end.line + lines - edits.count
-            s.language.files[k].marks[m].range = r
-        } else { s.language.files[k].marks[m].old = true }
-    }
+    for k in 0u64..s.logs.len() { for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, s.docs[i].path) { follow_edits(mut s.logs[k].found[f].marks, edits, lines) } } }
+    let .Some(k) = s.language.marks_of(s.docs[i].path) else { return }
+    follow_edits(mut s.language.files[k].marks, edits, lines)
     s.draw_marks(i)
 }
 
@@ -238,20 +244,15 @@ fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
     let last = std.mem.replace(mut s.language, Language {})
     s.language = Language { run: last.run + 1u64, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, out: move last.out, last_id: last.last_id }
     s.drop_marks(.None)
-    // A path from the project's folder would let the project choose the program.
-    if !is_whole(name) && (name.contains("/") || name.contains("\\")) {
+    let before = s.status.clone()
+    let .Some(program) = s.find_blood() else {
         s.language.phase = .Failed
         s.language.out.push(.Stop)
-        s.status = "blood.lsp.path must be a name or a full path, not \"${name}\""
-        return
-    }
-    let .Some(program) = std.sys.which(name, .BinaryOnly) else {
-        s.language.phase = .Failed
-        s.language.out.push(.Stop)
-        if !s.language.warned { s.status = "\"${name}\" was not found, so Blood files get no errors or help. Install Blood, or set blood.lsp.path in the settings." }
+        if s.language.warned { s.status = before }
         s.language.warned = true
         return
     }
+    s.log(.Server, ["> blood lsp   (in ${root})"])
     s.language.phase = .Starting
     s.language.out.push(.Start { run: s.language.run, program, args: ["lsp"], folder: root.clone() })
     s.language.say(ide_lsp.initialize(root, s.language.process))
@@ -524,9 +525,10 @@ fn App.take_problems(mut s: App, uri: str, version: Option<u64>, move problems: 
     marks.sort_by(|a, b| if before(a.range.start, b.range.start) { .Less } else if before(b.range.start, a.range.start) { .Greater } else { .Equal })
     let kept: Vec<FileMarks> = []
     for f in move std.mem.take(mut s.language.files) { if !same_file(f.path, path) { kept.push(move f) } }
-    if marks.len() > 0u64 { kept.push(FileMarks { path, marks }) }
+    if marks.len() > 0u64 { kept.push(FileMarks { path: path.clone(), marks }) }
     kept.sort_by(|a, b| if a.path < b.path { .Less } else if b.path < a.path { .Greater } else { .Equal })
     s.language.files = move kept
+    s.forget_found(path)
     if shown is .Some(i) { let _ = s.docs[i].buffer.take_touched(); s.draw_marks(i) }
     s.clamp_problems()
 }
@@ -588,6 +590,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
         .Asks { id, .. } => s.language.say(ide_lsp.refuse(id))
         .Complains { text } => {
             s.language.words = text.clone()
+            s.log(.Server, [text.clone()])
             // Other lines are notices, such as about an older version that the project asks for.
             if s.language.told.len() > 0u64 && text.starts_with("blood lsp: ") && !text.ends_with("; using scratch store") {
                 s.language.trouble = s.language.without_root(text.replace("blood lsp: ", "").replace("discover failed: ", ""))
@@ -597,6 +600,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
         .Other => {}
         .Stopped { why } => {
             let steady = now() - s.language.started > STEADY_NS
+            s.log(.Server, ["The server stopped: ${why}"])
             if s.language.jump is .Some(_) { s.status = "" }
             s.language.phase = .Failed
             // It may only have refused to work here.

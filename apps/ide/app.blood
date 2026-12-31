@@ -16,7 +16,7 @@ fn window_title(s: App) -> str {
 }
 
 /// Measures one cell of the monospace font, once per backing scale.
-fn measure_cells(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>, scale: f32) needs { ui.WindowHost } {
+fn measure_cells(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, scale: f32) needs { ui.WindowHost } {
     if scale == s.scale { return }
     let points = s.font_points()
     let theme = if s.settings.light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
@@ -41,64 +41,130 @@ fn measure_cells(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: V
         }
     }
     s.cells.scale_factor = scale
-    for t in mut term { t.pane.set_metrics(s.cells, points); t.set_theme(s.theme()) }
+    for t in mut term.shell { t.pane.set_metrics(s.cells, points); t.set_theme(s.theme()) }
+    for t in mut term.program { t.pane.set_metrics(s.cells, points); t.set_theme(s.theme()) }
     s.relayout()
     if s.width > 0.0 { s.reveal_caret() }
 }
 
 fn terminal_failed(mut s: App, what: str, e: std.sys.IoError) { s.status = "${what}: ${e}" }
 
-/// Starts, feeds and ends the terminal. Returns true when it has something new to show.
-fn run_terminal(mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, std.sys.Fs, pty.PtySys, std.os.Libc, std.sys.Env } {
-    let changed = false
-    if s.terminal_open && term.len() == 0u64 {
-        let shells = ide_terminal.shell_candidates(ide_terminal.Platform.current(), s.settings.shell, std.sys.Env.var("SHELL"))
-        let folder = if is_folder(s.tree.root) { s.tree.root.clone() } else { "" }
-        let started: Result<ide_terminal.Session, std.sys.IoError> = try { ide_terminal.Session.start(shells.view_of(), folder, s.terminal_size(), s.theme())? }
-        match move started {
-            .Ok(t) => {
-                t.pane.set_metrics(s.cells, s.font_points())
-                s.terminal_name = t.profile.name.clone()
-                let wanted = s.settings.shell.clone()
-                if wanted.len() > 0u64 && t.profile.name != wanted { s.status = "The terminal could not start \"${wanted}\" from the settings, so this is ${t.profile.name}" }
-                term.push(move t)
-            }
-            .Err(e) => {
-                terminal_failed(mut s, "The terminal could not start", e)
-                s.terminal_open = false
-                s.focus = .Editor
-                s.refocus = true
-                s.relayout()
-            }
+/// The running terminals: the shell, and the file that was run. Each has at most one session.
+struct Terminals {
+    shell: Vec<ide_terminal.Session> = []
+    program: Vec<ide_terminal.Session> = []
+}
+
+/// Whether something in a terminal can write at any time.
+fn Terminals.is_live(t: Terminals) -> bool {
+    for p in t.program { if p.is_running() { return true } }
+    t.shell.len() > 0u64
+}
+
+/// Starts the shell when its panel is open.
+fn start_shell(mut s: App, mut term: Terminals) -> bool needs { std.sys.Fs, pty.PtySys, std.os.Libc, std.sys.Env } {
+    if s.panel != .Terminal || term.shell.len() > 0u64 { return false }
+    let shells = ide_terminal.shell_candidates(ide_terminal.Platform.current(), s.settings.shell, std.sys.Env.var("SHELL"))
+    let folder = if is_folder(s.tree.root) { s.tree.root.clone() } else { "" }
+    let started: Result<ide_terminal.Session, std.sys.IoError> = try { ide_terminal.Session.start(shells.view_of(), folder, s.terminal_size(), s.theme())? }
+    match move started {
+        .Ok(t) => {
+            t.pane.set_metrics(s.cells, s.font_points())
+            s.terminal_name = t.profile.name.clone()
+            let wanted = s.settings.shell.clone()
+            if wanted.len() > 0u64 && t.profile.name != wanted { s.status = "The terminal could not start \"${wanted}\" from the settings, so this is ${t.profile.name}" }
+            term.shell.push(move t)
         }
-        changed = true
+        .Err(e) => {
+            terminal_failed(mut s, "The terminal could not start", e)
+            s.show_panel(.Closed)
+            s.refocus = true
+        }
     }
+    true
+}
+
+/// Starts the file that is to be run, in place of the one before, and ends it when that was asked for.
+fn start_program(mut s: App, mut term: Terminals) -> bool needs { pty.PtySys, std.os.Libc } {
+    if std.mem.replace(mut s.end_program, false) {
+        if s.program_runs { for p in mut term.program { p.kill(now()) } } else {
+            close_all(std.mem.take(mut term.program))
+            s.program_path = ""
+            if s.panel == .Program { s.show_panel(.Closed); s.refocus = true }
+        }
+        return true
+    }
+    let .Some(l) = std.mem.take(mut s.launch) else { return false }
+    close_all(std.mem.take(mut term.program))
+    let runs: Vec<ide_terminal.Profile> = [ide_terminal.Profile { name: file_name(l.path), program: l.program.clone(), args: ["run", l.path.clone()] }]
+    let started: Result<ide_terminal.Session, std.sys.IoError> = try { ide_terminal.Session.start(runs.view_of(), l.folder, s.terminal_size(), s.theme())? }
+    match move started {
+        .Ok(t) => {
+            t.pane.set_metrics(s.cells, s.font_points())
+            term.program.push(move t)
+            s.program_path = l.path.clone()
+            // The program may ask for something, so it gets the keyboard.
+            s.show_panel(.Program)
+        }
+        .Err(e) => {
+            terminal_failed(mut s, "${file_name(l.path)} could not start", e)
+            s.program_path = ""
+            if s.panel == .Program { s.show_panel(.Closed) }
+        }
+    }
+    s.refocus = true
+    true
+}
+
+/// Starts, feeds and ends the terminals. Returns true when there is something new to show.
+fn run_terminal(mut s: App, mut term: Terminals) -> bool needs { ui.WindowHost, std.sys.Fs, pty.PtySys, std.os.Libc, std.sys.Env } {
+    let changed = start_program(mut s, mut term)
+    if start_shell(mut s, mut term) { changed = true }
     let ended = false
     let asks = false
+    let runs = false
     let out: Vec<ui.terminal.PaneAction> = []
-    for t in mut term {
-        try { let _ = t.pump(now(), mut out)? } catch { e => terminal_failed(mut s, "Terminal", e) }
-        if t.pane.dirty { t.pane.dirty = false; changed = true }
-        asks = t.pane.overlay is .SafePaste(_)
-        ended = !t.is_running() && (t.status == .Exited { code: 0u32 } || !s.terminal_open)
+    for t in mut term.shell {
+        if pump_pane(mut s, mut t, mut out) { changed = true }
+        if s.panel == .Terminal { asks = t.pane.overlay is .SafePaste(_) }
+        ended = !t.is_running() && (t.status == .Exited { code: 0u32 } || s.panel != .Terminal)
+    }
+    for t in mut term.program {
+        if pump_pane(mut s, mut t, mut out) { changed = true }
+        if s.panel == .Program { asks = t.pane.overlay is .SafePaste(_) }
+        runs = t.is_running()
     }
     serve_pane(mut s, move out)
     if asks != s.terminal_asks { s.terminal_asks = asks; s.refocus = true; changed = true }
+    if runs != s.program_runs { s.program_runs = runs; changed = true }
     // A clean `exit` closes the panel; after a failure the screen stays until the panel is closed.
     if ended {
-        close_terminals(std.mem.take(mut term))
-        if s.terminal_open {
-            s.terminal_open = false
-            if s.focus == .Terminal { s.focus = .Editor; s.refocus = true }
-            s.relayout()
+        close_all(std.mem.take(mut term.shell))
+        if s.panel == .Terminal {
+            let typed = s.focus == .Terminal
+            let focus = s.focus
+            s.show_panel(.Closed)
+            if typed { s.refocus = true } else { s.focus = focus }
         }
         changed = true
     }
     changed
 }
 
-fn close_terminals(move term: Vec<ide_terminal.Session>) needs { pty.PtySys, std.os.Libc } {
-    for t in move term { let _ = t.close() }
+/// Moves input and output of one terminal. Returns true when its screen changed.
+fn pump_pane(mut s: App, mut t: ide_terminal.Session, mut out: Vec<ui.terminal.PaneAction>) -> bool needs { pty.PtySys, std.os.Libc } {
+    try { let _ = t.pump(now(), mut out)? } catch { e => terminal_failed(mut s, "Terminal", e) }
+    std.mem.replace(mut t.pane.dirty, false)
+}
+
+fn close_all(move sessions: Vec<ide_terminal.Session>) needs { pty.PtySys, std.os.Libc } {
+    for t in move sessions { let _ = t.close() }
+}
+
+fn close_terminals(move term: Terminals) needs { pty.PtySys, std.os.Libc } {
+    let Terminals { shell, program } = move term
+    close_all(move shell)
+    close_all(move program)
 }
 
 fn serve_pane(mut s: App, move actions: Vec<ui.terminal.PaneAction>) {
@@ -114,7 +180,7 @@ fn serve_pane(mut s: App, move actions: Vec<ui.terminal.PaneAction>) {
 
 /// Does what `update` asked for, then applies editor input that waited for a paste, in order. Returns
 /// true when that changed something on screen.
-fn serve_requests(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc } {
+fn serve_requests(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals) -> bool needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc } {
     let any = serve_queue(mut r, mut s, mut term)
     for msg in move std.mem.take(mut s.deferred) {
         if s.behind_question(msg) { continue }
@@ -128,7 +194,7 @@ fn serve_requests(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: 
     any
 }
 
-fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc } {
+fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals) -> bool needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc } {
     let any = s.requests.len() > 0u64
     let out: Vec<ui.terminal.PaneAction> = []
     for q in move std.mem.take(mut s.requests) {
@@ -144,13 +210,13 @@ fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec
                 let .Some(text) = move got else { continue }
                 match pane {
                     .Editor => s.paste_text(if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text })
-                    .Tree | .Find | .Problems => {}
+                    .Tree | .Find | .Problems | .Output => {}
                     .Terminal => {
-                        if text.len() > 0u64 { feed(mut s, mut term, ui.terminal.PaneInput.Paste(text), mut out) }
+                        if text.len() > 0u64 { feed(mut s, mut term, s.panel == .Program, ui.terminal.PaneInput.Paste(text), mut out) }
                     }
                 }
             }
-            .ToTerminal { input } => feed(mut s, mut term, move input, mut out)
+            .ToTerminal { input, program } => feed(mut s, mut term, program, move input, mut out)
             other => serve_file(mut s, other)
         }
     }
@@ -158,15 +224,19 @@ fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec
     any
 }
 
-fn feed(mut s: App, mut term: Vec<ide_terminal.Session>, move input: ui.terminal.PaneInput, mut out: Vec<ui.terminal.PaneAction>) needs { pty.PtySys, std.os.Libc } {
-    for t in mut term {
-        try { t.input(input, now(), mut out)? } catch { e => terminal_failed(mut s, "Terminal", e) }
+fn feed(mut s: App, mut term: Terminals, program: bool, move input: ui.terminal.PaneInput, mut out: Vec<ui.terminal.PaneAction>) needs { pty.PtySys, std.os.Libc } {
+    if program {
+        for t in mut term.program { try { t.input(input, now(), mut out)? } catch { e => terminal_failed(mut s, "Terminal", e) } }
+        return
     }
+    for t in mut term.shell { try { t.input(input, now(), mut out)? } catch { e => terminal_failed(mut s, "Terminal", e) } }
 }
 
+fn App.see_cursor(mut s: App, t: ide_terminal.Session) { if t.pane.snap.cursor is .Visible { row, col, .. } { s.terminal_col = col; s.terminal_row = row } }
+
 /// Where the caret is in the window, for the input method's own windows.
-fn ime_cursor(mut s: App, term: Vec<ide_terminal.Session>) -> ui.ImeCursor {
-    if s.pick is .Some(_) || s.focus == .Tree || s.focus == .Find || s.focus == .Problems { return ui.ImeCursor.inactive() }
+fn ime_cursor(mut s: App, term: Terminals) -> ui.ImeCursor {
+    if s.pick is .Some(_) || s.focus == .Tree || s.focus == .Find || s.focus == .Problems || s.focus == .Output { return ui.ImeCursor.inactive() }
     let left = s.sidebar_width()
     if s.focus == .Editor {
         let d = s.docs[s.active]
@@ -177,7 +247,7 @@ fn ime_cursor(mut s: App, term: Vec<ide_terminal.Session>) -> ui.ImeCursor {
     }
     // Programs hide the cursor for a moment or for good. Switching the input method off then would throw
     // away what is being composed, so the last place seen stands in.
-    for t in term { if t.pane.snap.cursor is .Visible { row, col, .. } { s.terminal_col = col; s.terminal_row = row } }
+    if s.panel == .Program { for t in term.program { s.see_cursor(t) } } else { for t in term.shell { s.see_cursor(t) } }
     let m = s.cells
     let top = TAB_BAR_H + s.banner_height() + s.editor_height() + PANEL_HEAD_H
     ui.ImeCursor.at(ui.Rect.new(left + m.pad_x + s.terminal_col.to_f32() * m.cell_w, top + m.pad_y + s.terminal_row.to_f32() * m.cell_h, m.cell_w, m.cell_h), 0u32, 0u32)
@@ -185,7 +255,7 @@ fn ime_cursor(mut s: App, term: Vec<ide_terminal.Session>) -> ui.ImeCursor {
 
 /// Tells the input method where the caret is. The window switches it off when the focus moves, so it
 /// is told again for two turns after any input.
-fn place_ime(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, term: Vec<ide_terminal.Session>) needs { ui.WindowHost } {
+fn place_ime(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, term: Terminals) needs { ui.WindowHost } {
     if s.ime_refresh == 0u8 { return }
     s.ime_refresh -= 1u8
     let at = ime_cursor(mut s, term)
@@ -199,9 +269,13 @@ fn place_ime(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, term: Vec<ide_t
     }
 }
 
+fn draw_terminal(s: App, term: Terminals, mut v: ui.View<Msg>) {
+    if s.panel == .Program { for t in term.program { ui.terminal.view_pane(t.pane, mut v) } } else { for t in term.shell { ui.terminal.view_pane(t.pane, mut v) } }
+}
+
 /// One turn of the app: catch up on work, draw, then wait up to `wait_ms` for input and handle it.
 /// Returns false once the window is closed.
-fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>, wait_ms: u64) -> bool
+fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, wait_ms: u64) -> bool
     needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env }
 {
     if s.quit { return false }
@@ -213,6 +287,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_te
     if serve_requests(mut r, mut s, mut term) { redraw = true }
     if run_terminal(mut s, mut term) { redraw = true }
     if s.check_disk() { redraw = true }
+    if s.tend_tools() { redraw = true }
     if s.tend_language() { redraw = true }
     if s.find_due() {
         s.settle()
@@ -226,7 +301,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_te
         r.wake_now()
     }
     if redraw { s.ime_refresh = 2u8; r.invalidate(ui.app.MAIN) }
-    r.set_idle_wait_ms(if term.len() > 0u64 || s.tree.waiting > 0u64 || (s.index.waiting && s.pick is .Some(_)) || s.waits_for_language() { std.num.min<u64>(wait_ms, TERMINAL_WAIT_MS) } else { wait_ms })
+    r.set_idle_wait_ms(if term.is_live() || s.runs_tool() || s.tree.waiting > 0u64 || (s.index.waiting && s.pick is .Some(_)) || s.waits_for_language() { std.num.min<u64>(wait_ms, TERMINAL_WAIT_MS) } else { wait_ms })
     if std.mem.take(mut s.run) is .Some(chosen) {
         // It was chosen while a paste was on its way.
         s.refocus = true
@@ -243,19 +318,20 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_te
             sh.on_close(.CloseWindow)
             sh.on_quit(.CloseWindow)
         },
-        |_id, s, mut v| draw(s, mut v, |mut v| { if term.len() > 0u64 { ui.terminal.view_pane(term[0].pane, mut v) } }),
+        |_id, s, mut v| draw(s, mut v, |mut v| { draw_terminal(s, term, mut v) }),
         |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds),
     )
     if open {
         // The terminal only accepts an answer to its paste warning once the warning was on screen.
-        for t in mut term { t.pane.mark_presented() }
+        for t in mut term.shell { if s.panel == .Terminal { t.pane.mark_presented() } }
+        for t in mut term.program { if s.panel == .Program { t.pane.mark_presented() } }
         place_ime(mut r, mut s, term)
     }
     open
 }
 
 /// Opens the window and gives the editor the keyboard. False when no window could be opened.
-fn open_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_terminal.Session>) -> bool
+fn open_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals) -> bool
     needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env }
 {
     let _ = turn(mut r, mut s, mut term, 0u64)

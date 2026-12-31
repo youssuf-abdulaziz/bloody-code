@@ -162,7 +162,7 @@ test "the list of problems goes to one with the keyboard" {
         let b = blood_project()?
         b.hear(.Problems { uri: "file:///w/app/m.blood", version: .Some(1u64), problems: [problem(4, 13, 18, "unknown name"), problem(3, 4, 7, "why")] })
         b.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
-        assert b.s.problems_open && b.s.focus == .Problems
+        assert b.s.panel == .Problems && b.s.focus == .Problems
         b.key(.Down, ui.Mods {})
         b.key(.Down, ui.Mods {})
         assert b.s.problems.at == 1u64
@@ -171,7 +171,7 @@ test "the list of problems goes to one with the keyboard" {
         assert b.caret() == (4u64, 13u64) && b.s.focus == .Editor
         // The terminal takes the same place.
         toggle(mut b)
-        assert b.s.terminal_open && !b.s.problems_open
+        assert b.s.panel == .Terminal
     }
 }
 
@@ -366,21 +366,21 @@ test "a project that could not be checked is not shown as free of errors" {
         let b = blood_project()?
         b.hear(.Complains { text: "blood lsp: discover failed: /w/package.blood: 4:2: no quote" })
         b.hear(.Nothing { id: b.fence() })
-        assert b.s.language.trouble == "package.blood: 4:2: no quote" && problems_label(b.s.language) == "Not checked"
+        assert b.s.language.trouble == "package.blood: 4:2: no quote" && b.s.problems_label() == "Not checked"
         b.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
         b.frame()
         // The next check goes well.
         b.s.await_check(0u64)
-        assert problems_label(b.s.language) == "Not checked"
+        assert b.s.problems_label() == "Not checked"
         b.hear(.Nothing { id: b.fence() })
-        assert problems_label(b.s.language) == "Errors: 0   Warnings: 0"
+        assert b.s.problems_label() == "Errors: 0   Warnings: 0"
     }
 }
 
 test "two failed checks in a row do not look like a good one" {
     provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
         let b = blood_project()?
-        assert problems_label(b.s.language) == "Checking…"
+        assert b.s.problems_label() == "Checking…"
         b.s.open_path("/w/app/n.blood")
         b.s.tell_files()
         b.hear(.Nothing { id: b.fence() })
@@ -398,7 +398,7 @@ test "two failed checks in a row do not look like a good one" {
         for _ in 0u64..2u64 { b.hear(.Complains { text: "blood lsp: discover failed" }) }
         b.hear(.Nothing { id: old })
         b.hear(.Nothing { id: b.fence() })
-        assert problems_label(b.s.language) == "Not checked"
+        assert b.s.problems_label() == "Not checked"
         // It is tried again after a while, and goes well.
         b.s.language.ended_at = 0u64
         for i in 0u64..2u64 { b.s.language.told[i].revision = b.s.docs[i].buffer.revision(); b.s.language.told[i].disk = b.s.docs[i].disk }
@@ -406,11 +406,11 @@ test "two failed checks in a row do not look like a good one" {
         b.s.tell_files()
         assert b.sent().contains("didSave")
         b.hear(.Nothing { id: b.fence() })
-        assert problems_label(b.s.language) == "Errors: 0   Warnings: 0"
+        assert b.s.problems_label() == "Errors: 0   Warnings: 0"
         // Closing the last file leaves nothing to say.
         b.s.language.told.clear()
         b.s.language.forget_checks()
-        assert problems_label(b.s.language) == "Not checked"
+        assert b.s.problems_label() == "Not checked"
         b.hear(.Complains { text: "blood lsp: too late" })
         assert b.s.language.trouble == ""
     }
@@ -426,7 +426,7 @@ test "a notice is not a failed check, but tells why a server stopped" {
         b.hear(.Complains { text: "blood: a bad version" })
         b.s.language.started = now()
         b.hear(.Stopped { why: "it closed the connection" })
-        assert b.s.status.contains("a bad version") && problems_label(b.s.language) == "Not checked"
+        assert b.s.status.contains("a bad version") && b.s.problems_label() == "Not checked"
     }
 }
 

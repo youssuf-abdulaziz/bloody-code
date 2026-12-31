@@ -1,0 +1,405 @@
+namespace ide
+
+// `blood check` and `blood test`, each run on a thread of its own, and what they find.
+
+/// How long to wait for more output before looking for something else to do.
+const TOOL_LISTEN_NS: u64 = 20_000_000u64
+/// Of a longer line only the start is kept.
+const MAX_LOG_LINE: u64 = 2_000u64
+/// Problems kept from one run.
+const MAX_FINDINGS: u64 = 500u64
+
+/// Something with lines of its own in the output panel.
+@derive(Copy, Eq, Show)
+enum Log { Check, Tests, Server }
+
+fn Log.index(l: Log) -> u64 { match l { .Check => 0u64, .Tests => 1u64, .Server => 2u64 } }
+
+/// The part of the command after `blood`.
+fn Log.verb(l: Log) -> str { match l { .Check => "check", .Tests => "test", .Server => "lsp" } }
+
+enum ToolAsk {
+    /// Runs `program` with `args` in `folder`. What ran before is ended.
+    Start { run: u64, program: str, args: Vec<str>, folder: str }
+    Stop
+}
+
+@derive(Eq, Show)
+enum ToolEnd {
+    Code { code: u8 }
+    /// Something else ended it.
+    Killed
+    /// The user did.
+    Stopped
+    Failed { why: str }
+}
+
+enum ToolNews { Lines { lines: Vec<str> }, Ended { how: ToolEnd } }
+
+struct ToolSays {
+    log: Log
+    /// The number of the run that says it.
+    run: u64
+    news: ToolNews
+}
+
+fn next_tool_ask(asks: std.sync.Channel<ToolAsk>) -> Option<ToolAsk> { try { .Some(asks.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
+
+/// Runs one command at a time until `asks` closes. Made for a thread of its own.
+fn run_tools(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>) needs { std.sys.Process } {
+    let next = next_tool_ask(asks)
+    while std.mem.take(mut next) is .Some(ask) {
+        next = if ask is .Start { run, program, args, folder } { run_tool(log, asks, says, run, program, args, folder) } else { next_tool_ask(asks) }
+    }
+}
+
+/// Splits output into lines that can be shown. `rest` keeps a line that is not whole yet.
+fn split_output(bytes: [u8], mut rest: std.bytes.Bytes) -> Vec<str> {
+    let lines: Vec<str> = []
+    for i in 0u64..bytes.len() {
+        let b = bytes[i]
+        if b == '\n' {
+            lines.push(std.text.from_utf8_lossy(rest.view_of()).trim_end().clone())
+            rest = std.bytes.Bytes.new()
+        } else if b == '\t' { rest.push_bytes(std.bytes.of_str("    ")) } else if rest.len() < MAX_LOG_LINE && b != '\r' { rest.push_byte(if b < 32u8 || b == 127u8 { 32u8 } else { b }) }
+    }
+    lines
+}
+
+/// Runs one command until it ends or something else is asked for. Returns what to do after it.
+fn run_tool(log: Log, asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>, run: u64, program: str, args: Vec<str>, folder: str) -> Option<ToolAsk> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.cwd = folder.clone()
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stderr = .MergeStdout
+    let child = try { std.sys.spawn_io(cmd, options)? } catch {
+        std.sys.IoError { kind, .. } => { let _ = says.send(ToolSays { log, run, news: .Ended { how: .Failed { why: kind.message() } } }); return next_tool_ask(asks) }
+    }
+    let rest = std.bytes.Bytes.new()
+    let reads = true
+    loop {
+        match asks.try_recv() {
+            .Ok(ask) => { child.abort(); let _ = says.send(ToolSays { log, run, news: .Ended { how: .Stopped } }); return .Some(move ask) }
+            .Err(why) => if why is .Closed { child.abort(); return .None }
+        }
+        let quiet = true
+        if reads {
+            let got = std.bytes.Bytes.new()
+            try { if child.read_stdout_within(mut got, TOOL_LISTEN_NS)? == 0u64 { reads = false } else { quiet = false } } catch { std.sys.IoError { kind, .. } => { if !(kind is .TimedOut) { reads = false } } }
+            let lines = split_output(got.view_of(), mut rest)
+            if lines.len() > 0u64 { let _ = says.send(ToolSays { log, run, news: .Lines { lines } }) }
+        }
+        // A program that it left behind can hold the output open.
+        if quiet && ((child.wait_within(if reads { 0u64 } else { TOOL_LISTEN_NS }) ?? .Some(.Unknown)) is .Some(_)) { break }
+    }
+    let last = std.text.from_utf8_lossy(rest.view_of()).trim_end().clone()
+    if last.len() > 0u64 { let _ = says.send(ToolSays { log, run, news: .Lines { lines: [last] } }) }
+    let how: ToolEnd = match child.close_exit() ?? .Unknown { .Code { code } => .Code { code }, _ => .Killed }
+    let _ = says.send(ToolSays { log, run, news: .Ended { how } })
+    next_tool_ask(asks)
+}
+
+/// A place in a file as Blood writes it, counted from 1. `column` is 0 when there is none.
+@derive(Eq, Show)
+struct Place {
+    path: str
+    line: u64
+    column: u64 = 0
+}
+
+/// The number at `at`, which moves behind it.
+fn read_number(text: str, mut at: u64) -> u64 {
+    let n = 0u64
+    while at < text.len() && is_digit(text.byte(at)) { if n < 100_000_000u64 { n = n * 10u64 + (text.byte(at) - '0').to_u64() }; at += 1u64 }
+    n
+}
+
+/// Reads `path:line` or `path:line:column` at the start of a text.
+fn read_place(text: str) -> Option<Place> {
+    for i in 1u64..text.len() {
+        if text.byte(i) != ':' || i + 1u64 >= text.len() || !is_digit(text.byte(i + 1u64)) { continue }
+        let at = i + 1u64
+        let line = read_number(text, mut at)
+        let column = 0u64
+        if at + 1u64 < text.len() && text.byte(at) == ':' && is_digit(text.byte(at + 1u64)) { at += 1u64; column = read_number(text, mut at) }
+        let path = text[..i].clone()
+        if line == 0u64 || !file_name(path).contains(".") || path.contains("://") { return .None }
+        return .Some(Place { path, line, column })
+    }
+    .None
+}
+
+/// The text after the last `mark`.
+fn after_last(text: str, mark: str) -> Option<str> { try { .Some(text[text.rfind(mark)? + mark.len()..].clone()) } catch { std.NotFound { .. } => .None } }
+
+fn after_first(text: str, mark: str) -> Option<str> { try { .Some(text[text.find(mark)? + mark.len()..].clone()) } catch { std.NotFound { .. } => .None } }
+
+/// The place a line of output names, if any.
+fn place_in(text: str) -> Option<Place> {
+    // Here the path can have spaces.
+    if text.trim().starts_with("--> ") { if after_first(text, "--> ") is .Some(rest) { return read_place(rest) } }
+    let from = 0u64
+    let found: Option<Place> = .None
+    for i in 0u64..text.len() + 1u64 {
+        if i < text.len() && !(text.byte(i) == ' ' || text.byte(i) == '(' || text.byte(i) == ')' || text.byte(i) == '"' || text.byte(i) == '`') { continue }
+        // The last one, because names from the program come before it.
+        if read_place(text[from..i]) is .Some(p) { found = .Some(p) }
+        from = i + 1u64
+    }
+    found
+}
+
+/// One problem of a run, before it is sorted into its file.
+struct Finding {
+    place: Place
+    message: str
+}
+
+/// An error in the code: `[check] rejected rule: message (place) at path:line:column (expr 1)`.
+fn read_error(line: str) -> Option<Finding> {
+    let .Some(said) = after_first(line, "] rejected ") else { return .None }
+    let .Some(where) = after_last(said, " at ") else { return .None }
+    let .Some(place) = read_place(where) else { return .None }
+    let message = said[..said.len() - where.len() - 4u64].clone()
+    let tail = " (${place.path})"
+    if message.ends_with(tail) { message = message[..message.len() - tail.len()].clone() }
+    // The name of the rule says nothing that the message does not.
+    if after_first(message, ": ") is .Some(rest) { if !message[..message.len() - rest.len()].trim().contains(" ") { message = rest } }
+    .Some(Finding { place, message })
+}
+
+/// A test that failed: `fail cases=1: blood failure: assert failed in demo:demo.one (path:line)`, or a trap,
+/// which has ` at path:line: more` in place of the brackets.
+fn read_failure(name: str, line: str, next: str) -> Option<Finding> {
+    let .Some(said) = after_first(line, ": ") else { return .None }
+    let place: Option<Place> = .None
+    let what = said.clone()
+    if said.ends_with(")") {
+        if after_last(said, " (") is .Some(rest) { place = read_place(rest); what = said[..said.len() - rest.len() - 2u64].clone() }
+    }
+    if place is .None {
+        if after_last(said, " at ") is .Some(rest) {
+            place = read_place(rest)
+            what = said[..said.len() - rest.len() - 4u64].clone()
+            // `19: index 2 out of bounds` after the path.
+            if after_first(rest, ": ") is .Some(more) { what = "${before_last(what, " in ")}: ${more}" }
+        }
+    }
+    let .Some(p) = place else { return .None }
+    let why = before_last(what, " in ").replace("blood failure: ", "").replace("blood trap: ", "").replace("_", " ")
+    let more = next.trim().clone()
+    .Some(Finding { place: p, message: "Test \"${name}\" failed: ${why}${if more.len() > 0u64 && !next.starts_with(" ") && more != "backtrace:" { " (${more})" } else { "" }}" })
+}
+
+fn before_last(text: str, mark: str) -> str { try { text[..text.rfind(mark)?].clone() } catch { std.NotFound { .. } => text.clone() } }
+
+/// Everything in the output that can be shown at its place, by file. `folder` is where the command ran.
+fn read_findings(lines: Vec<str>, folder: str) -> Vec<FileMarks> {
+    let out: Vec<FileMarks> = []
+    let test_name = ""
+    let n = 0u64
+    for i in 0u64..lines.len() {
+        let line = lines[i]
+        if n >= MAX_FINDINGS { break }
+        if !line.starts_with(" ") && line.contains(" (depth ") { test_name = before_last(line, " (depth "); continue }
+        let found = if line.trim().starts_with("fail cases=") { read_failure(test_name, line, if i + 1u64 < lines.len() { lines[i + 1u64] } else { "" }) } else { read_error(line) }
+        let .Some(f) = move found else { continue }
+        let path = if is_whole(f.place.path) { f.place.path.clone() } else { join_path(folder, if std.os.target() is .Windows { f.place.path.replace("/", "\\") } else { f.place.path }) }
+        let start = pos(f.place.line - 1u64, if f.place.column > 0u64 { f.place.column - 1u64 } else { 0u64 })
+        let mark = Mark { range: ide_editor.Range { start, end: start }, severity: .Error, message: f.message.clone() }
+        let known = false
+        let place: Option<u64> = .None
+        for k in 0u64..out.len() { if same_file(out[k].path, path) { place = .Some(k) } }
+        if place is .Some(k) {
+            // `blood check` can say the same thing twice.
+            for m in out[k].marks { if m.range == mark.range && m.message == mark.message { known = true } }
+            if !known { out[k].marks.push(move mark); n += 1u64 }
+        } else { out.push(FileMarks { path, marks: [move mark] }); n += 1u64 }
+    }
+    out
+}
+
+/// A number from the last line of `blood test`, such as `passed=12`.
+fn total_of(lines: Vec<str>, name: str) -> u64 {
+    for i in 0u64..lines.len() {
+        let line = lines[lines.len() - 1u64 - i]
+        if !line.starts_with("listed=") { continue }
+        if after_first(line, " ${name}=") is .Some(rest) { let at = 0u64; return read_number(rest, mut at) }
+    }
+    0u64
+}
+
+fn count_of(n: u64, one: str) -> str { if n == 1u64 { "1 ${one}" } else { "${n} ${one}s" } }
+
+/// How a run went, in one line.
+fn verdict(log: Log, how: ToolEnd, lines: Vec<str>, found: u64) -> str {
+    let name = "blood ${log.verb()}"
+    match how {
+        .Stopped => return "${name} was stopped"
+        .Failed { why } => return "${name} could not start: ${why}"
+        .Killed => return "${name} was ended from outside"
+        .Code { code } => {
+            if log == .Tests {
+                let passed = total_of(lines, "passed")
+                let failed = total_of(lines, "failed")
+                if failed > 0u64 { return "${count_of(failed, "test")} failed, ${passed} passed" }
+                if total_of(lines, "refused") > 0u64 { return "Blood could not run all tests${if found > 0u64 { ": ${count_of(found, "error")} in the code" } else { "" }}" }
+                if code == 0u8 { return if passed == 0u64 { "There are no tests to run" } else if passed == 1u64 { "The test passed" } else { "All ${passed} tests passed" } }
+            } else if code == 0u8 { return "Blood found no errors" } else if found > 0u64 { return "Blood found ${count_of(found, "error")}" }
+            "${name} ended with exit code ${code}"
+        }
+    }
+}
+
+/// A program to start in its own terminal.
+struct Launch {
+    program: str
+    path: str
+    folder: str
+}
+
+@derive(Copy, Eq, Show)
+enum ToolAct {
+    Start { log: Log }
+    Stop { log: Log }
+    StopAll
+    /// The shown file, in a terminal.
+    RunFile
+    /// The file that ran before.
+    RunAgain
+    /// Ends the program in the terminal, or takes its terminal away when it has ended.
+    EndProgram
+}
+
+/// The program that knows Blood: `blood`, or the one from the user's own settings. Says so when there is none.
+fn App.find_blood(mut s: App) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let name = s.server_name()
+    // A path from the project's folder would let the project choose the program.
+    if !is_whole(name) && (name.contains("/") || name.contains("\\")) { s.status = "blood.lsp.path must be a name or a full path, not \"${name}\""; return .None }
+    let found = std.sys.which(name, .BinaryOnly)
+    if found is .None { s.status = "\"${name}\" was not found. Install Blood, or set blood.lsp.path in the settings." }
+    found
+}
+
+/// The project that Blood's commands are about: that of the shown file, or of the open folder.
+fn App.blood_folder(s: App) -> Option<str> needs { std.sys.Fs } {
+    let d = s.docs[s.active]
+    let inside = s.tree.root.len() == 0u64 || is_within(d.path, s.tree.root)
+    if d.path.len() > 0u64 && inside { if blood_root(d.path) is .Some(root) { return .Some(root) } }
+    if s.tree.root.len() == 0u64 { return .None }
+    blood_root(join_path(s.tree.root, "x"))
+}
+
+/// Saves every changed file, because the commands read them from disk. False when one could not be saved.
+fn App.save_for_tools(mut s: App) -> bool needs { std.sys.Fs } {
+    for i in 0u64..s.docs.len() {
+        if s.docs[i].path.len() == 0u64 || !s.docs[i].buffer.is_modified() { continue }
+        if s.docs[i].conflict is .Some(_) { s.status = "Nothing was run: first choose which version of ${s.docs[i].name()} to keep"; return false }
+        if !s.store(i, s.docs[i].path.clone(), false) { return false }
+    }
+    true
+}
+
+fn App.start_tool(mut s: App, log: Log) needs { std.sys.Fs, std.sys.Env } {
+    let .Some(folder) = s.blood_folder() else { s.status = "Open a Blood project first: a folder with workspace.blood or package.blood"; return }
+    let .Some(program) = s.find_blood() else { return }
+    if !s.save_for_tools() { return }
+    let k = log.index()
+    s.logs[k] = LogView { run: s.logs[k].run + 1u64, running: true, since: now(), folder: folder.clone(), found: std.mem.take(mut s.logs[k].found) }
+    s.log(log, ["> blood ${log.verb()}   (in ${folder})"])
+    s.tool_asks.push((log, .Start { run: s.logs[k].run, program, args: [log.verb(), "--no-color"], folder }))
+    s.status = ""
+    s.show_log(log)
+}
+
+/// Starts a file in its own terminal, in place of what ran there before.
+fn App.run_file(mut s: App, path: str) needs { std.sys.Fs, std.sys.Env } {
+    if path.len() == 0u64 { s.status = "Save the file before running it"; return }
+    if !path.ends_with(".blood") { s.status = "Only Blood files can be run"; return }
+    let .Some(program) = s.find_blood() else { return }
+    if !s.save_for_tools() { return }
+    s.status = ""
+    s.launch = .Some(Launch { program, path: path.clone(), folder: blood_root(path) ?? folder_of(path) })
+}
+
+/// Does what the user asked for since the last turn. Returns true when something changed.
+fn App.tend_tools(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let any = s.tool_acts.len() > 0u64
+    for act in move std.mem.take(mut s.tool_acts) {
+        match act {
+            .Start { log } => s.start_tool(log)
+            .Stop { log } => if s.logs[log.index()].running { s.tool_asks.push((log, .Stop)) }
+            .StopAll => for log in [Log.Check, Log.Tests] { if s.logs[log.index()].running { s.tool_asks.push((log, .Stop)) } }
+            .RunFile => s.run_file(s.docs[s.active].path.clone())
+            .RunAgain => s.run_file(s.program_path.clone())
+            .EndProgram => { s.end_program = true }
+        }
+    }
+    any
+}
+
+/// Takes in what a command says.
+fn App.hear_tool(mut s: App, move said: ToolSays) {
+    let k = said.log.index()
+    if said.run != s.logs[k].run { return }
+    match move said.news {
+        .Lines { lines } => s.log(said.log, move lines)
+        .Ended { how } => {
+            let took = (now() - s.logs[k].since) / 100_000_000u64
+            // A run that was stopped says nothing about what it did not get to.
+            if !(how is .Stopped) { s.logs[k].found = read_findings(s.logs[k].lines, s.logs[k].folder) }
+            let n = 0u64
+            for f in s.logs[k].found { n += f.marks.len() }
+            let line = verdict(said.log, how, s.logs[k].lines, n)
+            s.logs[k].running = false
+            s.log(said.log, ["", "${line}. (${took / 10u64}.${took % 10u64} s)"])
+            s.status = line
+            s.drop_doubles(k)
+            s.clamp_problems()
+        }
+    }
+}
+
+/// Whether the problem at this place is also known from somewhere else than log `k`.
+fn App.known_elsewhere(s: App, k: u64, path: str, start: ide_text.Position) -> bool {
+    if s.language.marks_of(path) is .Some(f) { for m in s.language.files[f].marks { if m.range.start.line == start.line { return true } } }
+    for other in 0u64..s.logs.len() {
+        if other == k { continue }
+        for f in s.logs[other].found { if same_file(f.path, path) { for m in f.marks { if m.range.start == start { return true } } } }
+    }
+    false
+}
+
+/// Takes problems off log `k` that the list has already.
+fn App.drop_doubles(mut s: App, k: u64) {
+    let kept: Vec<FileMarks> = []
+    for f in move std.mem.take(mut s.logs[k].found) {
+        let marks: Vec<Mark> = []
+        for m in f.marks { if !s.known_elsewhere(k, f.path, m.range.start) { marks.push(m.clone()) } }
+        if marks.len() > 0u64 { kept.push(FileMarks { path: f.path.clone(), marks }) }
+    }
+    s.logs[k].found = move kept
+}
+
+/// The language server has looked at this file since `blood check` did.
+fn App.forget_found(mut s: App, path: str) {
+    let k = Log.Check.index()
+    let kept: Vec<FileMarks> = []
+    for f in move std.mem.take(mut s.logs[k].found) { if !same_file(f.path, path) { kept.push(move f) } }
+    s.logs[k].found = move kept
+}
+
+/// Swaps messages with the threads of the commands. Returns true when something came.
+fn App.swap_tools(mut s: App, checks: std.sync.Channel<ToolAsk>, tests: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>) -> bool {
+    let changed = false
+    while says.try_recv() is .Ok(said) { s.hear_tool(move said); changed = true }
+    for (log, ask) in move std.mem.take(mut s.tool_asks) { let _ = if log == .Check { checks.try_send(move ask) } else { tests.try_send(move ask) } }
+    changed
+}
+
+fn App.runs_tool(s: App) -> bool {
+    for l in s.logs { if l.running { return true } }
+    false
+}

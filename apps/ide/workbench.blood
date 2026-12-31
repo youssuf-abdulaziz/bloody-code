@@ -1,7 +1,7 @@
 namespace ide
 
 @derive(Copy, Eq, Show)
-enum Pane { Editor, Terminal, Tree, Find, Problems }
+enum Pane { Editor, Terminal, Tree, Find, Problems, Output }
 
 enum Msg {
     SelectTab { index: u64 }
@@ -28,6 +28,14 @@ enum Msg {
     RestartLanguage
     ToggleProblems
     Problems { act: ProblemAct }
+    NextProblem { back: bool }
+    ToggleOutput
+    Output { act: LogAct }
+    /// Starts or ends one of Blood's commands.
+    Tool { act: ToolAct }
+    /// The terminal of the file that was run.
+    ToggleProgram
+    ClosePanel
     EditorWheel { dx: f32, dy: f32, precise: bool }
     TerminalEvent { event: ui.InputEvent }
     NewFile
@@ -80,7 +88,8 @@ enum SaveHow { Plain, Rename, Replace }
 enum Request {
     Copy { text: str }
     Paste { pane: Pane }
-    ToTerminal { input: ui.terminal.PaneInput }
+    /// `program` for the terminal of the file that was run.
+    ToTerminal { input: ui.terminal.PaneInput, program: bool }
     Open
     OpenFolder
     /// A place that the language server named, in its own units, and one of ours.
@@ -114,9 +123,17 @@ struct App {
     quit: bool = false
     active: u64 = 0
     focus: Pane = .Editor
-    terminal_open: bool = false
-    /// The list of problems is where the terminal would be. Only one of them shows.
-    problems_open: bool = false
+    panel: Panel = .Closed
+    /// Output of Blood's commands, by `Log.index`, and the one that shows.
+    logs: Vec<LogView> = [LogView {}, LogView {}, LogView {}]
+    shown_log: Log = .Check
+    tool_acts: Vec<ToolAct> = []
+    tool_asks: Vec<(Log, ToolAsk)> = []
+    /// A file to run, the one that ran last, and whether it still does.
+    launch: Option<Launch> = .None
+    program_path: str = ""
+    program_runs: bool = false
+    end_program: bool = false
     problems: ProblemList = ProblemList {}
     language: Language = Language {}
     help: Help = Help {}
@@ -226,6 +243,7 @@ fn pane_id(pane: Pane) -> ui.Id {
         .Tree => ui.key("window").child("root").child("middle").child("sidebar").child(TREE_KEY)
         .Find => find_field_id(false)
         .Problems => main_id().child("panel").child(PROBLEMS_KEY)
+        .Output => main_id().child("panel").child(OUTPUT_KEY)
     }
 }
 
@@ -310,10 +328,14 @@ fn App.relayout(mut s: App) {
     let i = s.active
     s.docs[i].vp.rows = (s.editor_height().to_f64() / s.metrics.line_height).to_u64()
     s.docs[i].colored = false
-    if s.terminal_open {
-        s.requests.push(.ToTerminal { input: .Resize { width_pt: s.main_width(), height_pt: PANEL_H - PANEL_HEAD_H } })
+    if s.shows_terminal() {
+        s.requests.push(.ToTerminal { input: .Resize { width_pt: s.main_width(), height_pt: PANEL_H - PANEL_HEAD_H }, program: s.panel == .Program })
     }
+    s.wrap_logs()
 }
+
+/// Whether a terminal is on screen: the shell, or the file that was run.
+fn App.shows_terminal(s: App) -> bool { s.panel == .Terminal || s.panel == .Program }
 
 /// Lays out again after something above or below the editor changed, without covering the line being
 /// typed on. `end` is the line after the last one that was visible.
@@ -555,7 +577,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -595,6 +617,9 @@ fn editor_input(mut s: App, msg: Msg) {
         }
         .Travel { back } => { s.finish_composing(); s.requests.push(.Travel { back }) }
         .Problems { act } => s.problem_act(act)
+        .NextProblem { back } => s.next_problem(back)
+        .Output { act } => s.log_act(act)
+        .Tool { act } => { s.finish_composing(); s.end_edit(false); s.tool_acts.push(act) }
         .OpenRecent { index } => { s.finish_composing(); if index < s.folders.len() { s.requests.push(.SwitchFolder { path: s.folders[index].clone() }) } }
         .OpenSettings { project } => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenSettings { project }) }
         // Also a second click, on the bar that took the place of another.
@@ -674,18 +699,17 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 return
             }
             let lines = if event.kind is .Wheel { dy, precise, .. } { s.wheel_lines(dy, precise, s.cells.cell_h, s.terminal_size().rows) } else { 0i64 }
-            if terminal_input(event, s.cells, s.terminal_size(), lines) is .Some(input) { s.requests.push(.ToTerminal { input }) }
+            if terminal_input(event, s.cells, s.terminal_size(), lines) is .Some(input) { s.requests.push(.ToTerminal { input, program: s.panel == .Program }) }
         }
         .ToggleTerminal => {
             s.end_edit(false)
-            let end = s.visible_end()
-            s.terminal_open = !s.terminal_open
-            if s.terminal_open { s.problems_open = false }
-            s.relayout_around_caret(end)
-            s.focus = if s.terminal_open { .Terminal } else { .Editor }
+            s.toggle_panel(.Terminal)
             cmds.focus(s.focus_id())
         }
-        .ToggleProblems => { s.end_edit(false); s.toggle_problems(); cmds.focus(s.focus_id()) }
+        .ToggleProblems => { s.end_edit(false); s.toggle_panel(.Problems); cmds.focus(s.focus_id()) }
+        .ToggleOutput => { s.end_edit(false); s.toggle_panel(.Output); cmds.focus(s.focus_id()) }
+        .ToggleProgram => { s.end_edit(false); s.toggle_panel(.Program); cmds.focus(s.focus_id()) }
+        .ClosePanel => { s.show_panel(.Closed); cmds.focus(s.focus_id()) }
         .RestartLanguage => s.restart_language()
         .EditorHover { x, y } => { s.drop_help(); s.help = s.help_over(s.name_under(x, y), now()) }
         .EditorLeave => {}

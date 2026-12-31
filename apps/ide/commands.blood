@@ -31,9 +31,16 @@ enum Command {
     RefreshTree
     CollapseTree
     RestartLanguage
+    CheckProject
+    RunTests
+    RunFile
+    StopTools
+    ToggleOutput
+    NextProblem
+    LastProblem
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -57,6 +64,13 @@ fn Command.title(c: Command) -> str {
         .GoBack => "Go: Back"
         .GoForward => "Go: Forward"
         .RestartLanguage => "Blood: Restart Language Server"
+        .CheckProject => "Blood: Check Workspace"
+        .RunTests => "Blood: Test"
+        .RunFile => "Blood: Run Active File"
+        .StopTools => "Blood: Stop Check and Tests"
+        .ToggleOutput => "View: Toggle Output"
+        .NextProblem => "Go: Next Problem"
+        .LastProblem => "Go: Previous Problem"
         .ToggleProblems => "View: Toggle Problems"
         .ToggleTerminal => "View: Toggle Terminal"
         .ToggleSidebar => "View: Toggle Side Bar"
@@ -89,10 +103,15 @@ fn Command.keys(c: Command) -> str {
         .GoBack => return if mac { "Ctrl+-" } else { "Alt+Left" }
         .GoForward => return if mac { "Ctrl+Shift+-" } else { "Alt+Right" }
         .ToggleProblems => "Ctrl+Shift+M"
+        .CheckProject => "Ctrl+Shift+B"
+        .RunFile => "Ctrl+F5"
+        .ToggleOutput => "Ctrl+Shift+U"
+        .NextProblem => "F8"
+        .LastProblem => "Shift+F8"
         .ToggleTerminal => return "Ctrl+`"
         .ToggleSidebar => "Ctrl+B"
         .ShowTree => "Ctrl+Shift+E"
-        .OpenFolder | .OpenProjectSettings | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage => ""
+        .OpenFolder | .OpenProjectSettings | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
     }
     if mac { keys.replace("Ctrl", "Cmd") } else { keys }
 }
@@ -101,6 +120,7 @@ fn Command.keys(c: Command) -> str {
 fn App.can_run(s: App, c: Command) -> bool {
     match c {
         .OpenProjectSettings | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree => s.tree.root.len() > 0u64
+        .StopTools => { for l in s.logs { if l.running { return true } }; false }
         _ => true
     }
 }
@@ -128,6 +148,13 @@ fn Command.message(c: Command) -> Msg {
         .GoBack => .Travel { back: true }
         .GoForward => .Travel { back: false }
         .RestartLanguage => .RestartLanguage
+        .CheckProject => .Tool { act: .Start { log: .Check } }
+        .RunTests => .Tool { act: .Start { log: .Tests } }
+        .RunFile => .Tool { act: .RunFile }
+        .StopTools => .Tool { act: .StopAll }
+        .ToggleOutput => .ToggleOutput
+        .NextProblem => .NextProblem { back: false }
+        .LastProblem => .NextProblem { back: true }
         .ToggleProblems => .ToggleProblems
         .ToggleTerminal => .ToggleTerminal
         .ToggleSidebar => .ToggleSidebar
