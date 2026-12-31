@@ -377,9 +377,13 @@ fn App.save_for_tools(mut s: App, act: ToolAct) -> bool needs { std.sys.Fs } {
 
 /// The name of the program in a file: what its first line calls its part of the code, and `main` in it.
 fn program_name(text: str) -> Option<str> {
-    for line in text.split("\n") {
+    for raw in text.split("\n") {
+        let line = raw.replace("\u{feff}", "")
         if !line.starts_with("namespace ") { continue }
-        return .Some("${line["namespace ".len()..].trim()}.main")
+        let name = line["namespace ".len()..].trim().clone()
+        let end = 0u64
+        while end < name.len() && name.byte(end) != ' ' && name.byte(end) != '/' { end += 1u64 }
+        return .Some("${name[..end]}.main")
     }
     .None
 }
@@ -388,12 +392,25 @@ fn App.start_tool(mut s: App, log: Log) needs { std.sys.Fs, std.sys.Env } {
     let .Some(folder) = s.blood_folder() else { s.status = "Open a Blood project first: a folder with workspace.blood or package.blood"; return }
     let .Some(program) = s.find_blood() else { return }
     if !s.save_for_tools(.Start { log }) { return }
+    // Edits from before the run are no edits during it.
+    for i in 0u64..s.docs.len() { s.follow_document(i) }
     let k = log.index()
     s.logs[k] = LogView { run: s.logs[k].run + 1u64, running: true, since: now(), folder: folder.clone(), found: std.mem.take(mut s.logs[k].found) }
     s.log(log, ["> blood ${log.verb()}   (in ${folder})"])
     s.tool_asks.push((log, .Start { run: s.logs[k].run, program, args: [log.verb(), "--no-color"], folder }))
     s.status = if log == .Tests { "Blood runs the tests…" } else { "Blood checks the project…" }
     s.show_log(log)
+}
+
+/// The folder of the package that a file belongs to.
+fn package_folder(path: str) -> Option<str> needs { std.sys.Fs } {
+    let folder = folder_of(path)
+    loop {
+        if std.sys.Fs.exists(join_path(folder, "package.blood")) ?? false { return .Some(folder) }
+        let up = folder_of(folder)
+        if up.len() == 0u64 || up == folder { return .None }
+        folder = up
+    }
 }
 
 /// Starts a file in its own terminal, in place of what ran there before.
@@ -405,8 +422,8 @@ fn App.run_file(mut s: App, path: str, act: ToolAct) needs { std.sys.Fs, std.sys
     let entry = path.clone()
     let folder = folder_of(path)
     // Given a file, Blood runs it without the other files of its package.
-    if blood_root(path) is .Some(root) {
-        folder = root
+    if package_folder(path) is .Some(top) {
+        folder = top
         let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { kind, .. } => { s.status = "Could not run ${file_name(path)}: ${kind.message()}"; return }, std.Malformed { .. } => { s.status = "Could not run ${file_name(path)}: it is not text"; return } }
         if program_name(text) is .Some(name) { entry = name }
     }
@@ -418,7 +435,7 @@ fn App.run_file(mut s: App, path: str, act: ToolAct) needs { std.sys.Fs, std.sys
 fn App.leave_tools(mut s: App) {
     for log in [Log.Check, Log.Tests] {
         let k = log.index()
-        if s.logs[k].running { s.tool_asks.push((log, .Stop)) }
+        if s.logs[k].running { s.tool_asks.push((log, .Stop)); s.status = "" }
         // What an old run still says is not heard.
         s.logs[k] = LogView { run: s.logs[k].run + 1u64 }
     }
@@ -457,7 +474,7 @@ fn App.hear_tool(mut s: App, move said: ToolSays) {
             let took = (now() - s.logs[k].since) / 100_000_000u64
             // A run that was stopped says nothing about what it did not get to.
             if !(how is .Stopped) { s.logs[k].found = read_findings(s.logs[k].lines, s.logs[k].folder) }
-            for e in move std.mem.take(mut s.logs[k].edits) { for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, e.path) { follow_edits(mut s.logs[k].found[f].marks, e.edits, e.lines) } } }
+            for e in move std.mem.take(mut s.logs[k].edits) { if !(how is .Stopped) { for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, e.path) { follow_edits(mut s.logs[k].found[f].marks, e.edits, e.lines) } } } }
             // A check looks at everything, tests too.
             if said.log == .Check && how is .Code { .. } { s.forget_errors(Log.Tests.index(), .None) }
             let n = 0u64

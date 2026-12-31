@@ -219,8 +219,9 @@ fn follow_edits(mut marks: Vec<Mark>, edits: ide_text.TouchedLines, lines: u64) 
 }
 
 /// Keeps problems at their lines while the text changes, until the server has looked at it again.
-fn App.move_marks(mut s: App) {
-    let i = s.active
+fn App.move_marks(mut s: App) { s.follow_document(s.active) }
+
+fn App.follow_document(mut s: App, i: u64) {
     let .Some(edits) = s.docs[i].buffer.take_touched() else { return }
     if s.docs[i].path.len() == 0u64 { return }
     let lines = s.docs[i].buffer.line_count()

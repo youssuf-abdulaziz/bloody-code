@@ -160,9 +160,9 @@ fn App.log(mut s: App, log: Log, move lines: Vec<str>) {
 fn App.show_panel(mut s: App, panel: Panel) {
     let end = s.visible_end()
     // Both terminals are in the same place, so the window does not tell them who has the keyboard.
-    if s.focus == .Terminal && s.shows_terminal() && s.panel != panel && (panel == .Terminal || panel == .Program) {
+    if s.focus == .Terminal && s.shows_terminal() && s.panel != panel {
         s.requests.push(.ToTerminal { input: .Focus(false), program: s.panel == .Program })
-        s.requests.push(.ToTerminal { input: .Focus(true), program: panel == .Program })
+        if panel == .Terminal || panel == .Program { s.requests.push(.ToTerminal { input: .Focus(true), program: panel == .Program }) }
     }
     s.panel = panel
     s.relayout_around_caret(end)
