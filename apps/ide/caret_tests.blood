@@ -1,0 +1,92 @@
+namespace ide
+
+/// A window in front, with the caret in the text.
+fn blinking(text: str) -> Bench {
+    let b = bench(text)
+    b.s.in_front = true
+    let _ = b.s.tend_caret(0u64)
+    b
+}
+
+const HALF: u64 = 500_000_000u64
+
+test "the caret blinks, and only a change of it draws the window again" {
+    let b = blinking("one\ntwo\n")
+    assert b.s.caret_state() == .Shown && b.s.caret_wait(0u64) == .Some(HALF)
+    assert !b.s.tend_caret(HALF - 1u64)
+    assert b.s.tend_caret(HALF) && b.s.caret_state() == .Hidden
+    assert !b.s.tend_caret(HALF + 1u64) && b.s.caret_wait(HALF + 1u64) == .Some(HALF - 1u64)
+    assert b.s.tend_caret(2u64 * HALF) && b.s.caret_state() == .Shown
+}
+
+test "typing and moving show the caret at once, and for a whole beat" {
+    let b = blinking("one\ntwo\n")
+    assert b.s.tend_caret(HALF) && b.s.caret_state() == .Hidden
+    b.s.type_text("x")
+    assert b.s.tend_caret(HALF + 100u64) && b.s.caret_state() == .Shown
+    assert !b.s.tend_caret(2u64 * HALF + 99u64) && b.s.tend_caret(2u64 * HALF + 100u64) && b.s.caret_state() == .Hidden
+    b.key(.Down, ui.Mods {})
+    assert b.s.tend_caret(2u64 * HALF + 200u64) && b.s.caret_state() == .Shown
+}
+
+test "without the keyboard the caret is pale and still" {
+    let b = blinking("one\n")
+    b.s.in_front = false
+    assert b.s.tend_caret(1u64) && b.s.caret_state() == .Away
+    assert !b.s.tend_caret(HALF + 1u64) && b.s.caret_wait(HALF + 1u64) == .None
+    b.s.in_front = true
+    assert b.s.tend_caret(HALF + 2u64) && b.s.caret_state() == .Shown
+    b.s.open_pick(">fold")
+    assert b.s.tend_caret(HALF + 3u64) && b.s.caret_state() == .Away
+    b.s.pick = .None
+    b.s.focus = .Tree
+    assert !b.s.tend_caret(HALF + 4u64) && b.s.caret_state() == .Away
+}
+
+test "the caret stands still when that is asked for, while composing, and where nobody sees it" {
+    let b = blinking("one\n")
+    b.s.settings.blinks = false
+    assert !b.s.tend_caret(HALF) && b.s.caret_state() == .Shown && b.s.caret_wait(HALF) == .None
+    b.s.settings.blinks = true
+    b.s.still = true
+    assert !b.s.tend_caret(HALF) && b.s.caret_wait(HALF) == .None
+    b.s.still = false
+    b.s.docs[0].decorations.preedit = "に"
+    assert !b.s.tend_caret(HALF) && b.s.caret_wait(HALF) == .None
+    b.s.docs[0].decorations.preedit = ""
+    // Scrolled away.
+    let vp = b.s.docs[0].vp
+    b.s.docs[0].vp = ide_editor.Viewport { first_line: 1u64, rows: 1u64, scroll_x: 0.0 }
+    assert !b.s.tend_caret(HALF) && b.s.caret_wait(HALF) == .None
+    b.s.docs[0].vp = vp
+    assert b.s.tend_caret(HALF) && b.s.caret_state() == .Hidden
+    // It must not stay away when it stops.
+    b.s.still = true
+    assert b.s.tend_caret(HALF + 1u64) && b.s.caret_state() == .Shown
+}
+
+test "the caret keeps the beat of the system" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = blinking("one\n")
+        ide_dialogs.DialogScript.turn_caret(.Some(200u64))
+        let _ = b.s.follow_system()
+        assert b.s.caret_wait(0u64) == .Some(200u64 * MS) && b.s.tend_caret(200u64 * MS) && b.s.caret_state() == .Hidden
+        ide_dialogs.DialogScript.turn_caret(.Some(0u64))
+        b.s.next_light_look = 0u64
+        let _ = b.s.follow_system()
+        assert b.s.tend_caret(200u64 * MS) && b.s.caret_state() == .Shown && b.s.caret_wait(200u64 * MS) == .None
+    }
+}
+
+test "the settings for the caret take what VS Code writes" {
+    for (value, blinks) in [("blink", true), ("smooth", true), ("phase", true), ("expand", true), ("solid", false)] {
+        let (got, wrong) = read_all("{\"editor.cursorBlinking\": \"${value}\"}")?
+        assert got.blinks == blinks && wrong == "" && got.value_of("editor.cursorBlinking") == (if blinks { "\"blink\"" } else { "\"solid\"" })
+    }
+    for (value, shape) in [("line", ide_editor.CaretShape.Line), ("line-thin", .LineThin), ("block", .Block), ("block-outline", .BlockOutline), ("underline", .Underline), ("underline-thin", .UnderlineThin)] {
+        let (got, wrong) = read_all("{\"editor.cursorStyle\": \"${value}\"}")?
+        assert got.caret == shape && wrong == "" && got.value_of("editor.cursorStyle") == "\"${value}\""
+    }
+    assert read_all("{\"editor.cursorBlinking\": true}")?.1.contains("editor.cursorBlinking must be")
+    assert read_all("{\"editor.cursorStyle\": \"round\"}")?.1.contains("editor.cursorStyle must be")
+}

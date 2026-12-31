@@ -401,7 +401,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
                     draw_banners(s, t, mut v)
                     v.col(EDITOR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.editor_height() } }) { mut v =>
                         v.describe_label(if s.welcome() { "Welcome" } else { "Text of ${d.name()}" })
-                        let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(s.font_points(), s.font_face), tab_size: d.tab_size, text_width: s.text_width() }
+                        let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(s.font_points(), s.font_face), tab_size: d.tab_size, text_width: s.text_width(), caret: s.settings.caret, caret_state: s.caret_state() }
                         if s.welcome() { draw_welcome(s, t, mut v) } else { ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, s.drawn_caret(), d.decorations, look) }
                     }
                     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {

@@ -30,6 +30,8 @@ int64_t ide_dialog_light(void) { return -1; }
 
 int64_t ide_dialog_still(void) { return -1; }
 
+int64_t ide_dialog_caret_beat(void) { return -1; }
+
 int64_t ide_dialog_place(uint8_t *out, uint64_t out_cap) {
     (void)out; (void)out_cap;
     return -1;

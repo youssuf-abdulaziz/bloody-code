@@ -9,6 +9,20 @@ pub struct Look {
     pub tab_size: u64 = 4
     /// Width of the text area right of the gutter. Text that starts past it is not emitted.
     pub text_width: f64
+    pub caret: CaretShape = .Line
+    pub caret_state: CaretState = .Shown
+}
+
+@derive(Copy, Eq, Show)
+pub enum CaretShape { Line, LineThin, Block, BlockOutline, Underline, UnderlineThin }
+
+@derive(Copy, Eq, Show)
+pub enum CaretState {
+    Shown
+    /// The dark half of its blinking.
+    Hidden
+    /// The keyboard is somewhere else.
+    Away
 }
 
 const SQUIGGLE_STEP: f64 = 2.0
@@ -156,6 +170,43 @@ priv fn paint_line_text<Msg>(mut v: ui.View<Msg>, p: Place, c: HighlightCache, l
     }
 }
 
+/// The caret in front of byte `col`. It lies over the text, and a full block shows the letter under it once more.
+priv fn paint_caret<Msg>(mut v: ui.View<Msg>, p: Place, text: str, col: u64, y: f64, look: Look) {
+    if look.caret_state == .Hidden { return }
+    let away = look.caret_state == .Away
+    let rgb = if away { look.theme.text_muted } else { look.theme.text_primary }
+    let x = p.x(text, col)
+    if x >= p.width { return }
+    let end = std.num.min<u64>(col + 1u64, text.len())
+    while end < text.len() && !text.is_char_boundary(end) { end += 1u64 }
+    let letter = if end > col && text.byte(col) != '\t' { text[col..end] } else { "" }
+    // A tab and the end of a line count as one cell, and so does a mark that has no width of its own.
+    let w = std.f64.max(cell_at(letter, letter.len(), p.tab).to_f64(), 1.0) * p.char_w
+    match look.caret {
+        .Line => fill(mut v, x, y, CARET_WIDTH, p.line_h, rgb)
+        .LineThin => fill(mut v, x, y, 1.0, p.line_h, rgb)
+        .Underline => fill(mut v, x, y + p.line_h - CARET_WIDTH, w, CARET_WIDTH, rgb)
+        .UnderlineThin => fill(mut v, x, y + p.line_h - 1.0, w, 1.0, rgb)
+        .Block if !away => {
+            fill(mut v, x, y, w, p.line_h, rgb)
+            if letter.len() == 0u64 { return }
+            let _ = v.paint_text(letter, ui.PaintText {
+                at: ui.Rect.new(x.to_f32(), y.to_f32(), (w + p.char_w).to_f32(), p.line_h.to_f32()),
+                color: paint_color(look.theme.canvas),
+                font: look.font,
+            })
+        }
+        .Block | .BlockOutline => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), p.line_h.to_f32()),
+                fill: ui.Color.clear(),
+                border_w: 1.0,
+                border_color: paint_color(rgb),
+            })
+        }
+    }
+}
+
 /// Text an input method is still composing, underlined over whatever follows the caret.
 priv fn paint_preedit<Msg>(mut v: ui.View<Msg>, p: Place, x: f64, y: f64, text: str, look: Look) {
     let w = cell_at(text, text.len(), p.tab).to_f64() * p.char_w
@@ -277,10 +328,8 @@ pub fn draw_document<Msg>(
                 let under = Pen {}
                 for diag in d.diagnostics { paint_diagnostic(mut v, p, mut under, diag, line, y, text, t) }
                 let composing = d.preedit.len() > 0u64
-                if line == caret.line && !composing {
-                    fill(mut v, p.x(text, caret.col), y, CARET_WIDTH, m.line_height, t.text_primary)
-                }
                 paint_line_text(mut v, p, c, line, y, text, look)
+                if line == caret.line && !composing { paint_caret(mut v, p, text, caret.col, y, look) }
                 if line == caret.line && composing { paint_preedit(mut v, p, p.x(text, caret.col), y, d.preedit, look) }
                 if d.folds.has(line) && !(line == caret.line && composing) { paint_ellipsis(mut v, p, text, y, look) }
                 line = d.folds.next_line(line + 1u64)

@@ -259,6 +259,13 @@ int64_t ide_dialog_still(void) {
     return moves ? 0 : 1;
 }
 
+/* Milliseconds, 0 when the text cursor should not blink, and -1 when the system does not say. */
+int64_t ide_dialog_caret_beat(void) {
+    UINT ms = GetCaretBlinkTime();
+    if (ms == INFINITE) return 0;
+    return ms == 0 ? -1 : (int64_t)ms;
+}
+
 #define HIDDEN_BITS (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)
 
 /* A full path, with what Windows wants in front of a long one. */

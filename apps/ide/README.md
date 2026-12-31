@@ -70,6 +70,7 @@ uses another value. "Open settings.json" shows the file itself, which works as w
 in `%APPDATA%\Bloody Code\User` on Windows, `~/Library/Application Support/Bloody Code/User` on macOS and
 `~/.config/bloody-code/User` on Linux. `.vscode/settings.json` in the open folder goes over it. The names are those of
 VS Code: `editor.fontSize` (also for the terminal), `editor.fontFamily`, `editor.lineHeight`, `editor.tabSize`, `editor.insertSpaces`, `editor.lineNumbers`, `editor.wordWrap` (remembered, without an effect yet),
+`editor.cursorBlinking` (`"solid"` stands still, and every other value blinks), `editor.cursorStyle`,
 `workbench.colorTheme` (a name with "light" in it gives Blood Light, any other Blood Dark; without one, or with `"auto"`, the colors follow Windows and are dark on other systems), `files.eol` and
 `files.encoding` for new files, `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.exclude`,
 `search.exclude`, `files.associations` and `terminal.integrated.defaultProfile.*` for the next terminal, which
@@ -164,7 +165,7 @@ window was busy at most without looking at new input. It writes about 70,000 sma
 
 - `app.blood`: the loop that feeds the terminal, serves the clipboard and draws.
 - `workbench.blood`: state, messages, keys and the mouse. `document.blood`: one open file.
-- `typing.blood`: what the editor adds to plain typing.
+- `typing.blood`: what the editor adds to plain typing. `caret.blood`: the blinking of the text cursor.
 - `find.blood`: the find bar. The search itself is `pkg/ide_search`.
 - `pick.blood`: the box for files, commands and lines. `commands.blood` has the commands, and `index.blood` reads the
   names of all files on its own thread.

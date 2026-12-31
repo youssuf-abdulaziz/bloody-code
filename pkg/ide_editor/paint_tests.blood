@@ -115,3 +115,52 @@ test "ranges that start inside a character or overlap are still drawn" {
     let w = painted(overlap)
     assert fills(w, t.editor_find_match) == [ui.Rect.new(8.0, 0.0, 24.0, 20.0), ui.Rect.new(16.0, 0.0, 24.0, 20.0)]
 }
+
+/// The caret on the wide letter of "a\t世b", in this shape and state.
+fn caret_fixture(shape: CaretShape, state: CaretState) -> Fixture {
+    let f = fixture("a\t世b\n", Decorations {})
+    f.caret = at(0, 2)
+    f.look.caret = shape
+    f.look.caret_state = state
+    f
+}
+
+test "the caret has the shape that was chosen, and a block shows the letter under it" {
+    let t = ide_theme.Theme.dark()
+    // Tabs are four cells wide, so the letter starts at 8 + 4 * 8.
+    for (shape, want) in [(CaretShape.Line, ui.Rect.new(40.0, 0.0, 2.0, 20.0)), (.LineThin, ui.Rect.new(40.0, 0.0, 1.0, 20.0)), (.Underline, ui.Rect.new(40.0, 18.0, 16.0, 2.0)), (.UnderlineThin, ui.Rect.new(40.0, 19.0, 16.0, 1.0)), (.Block, ui.Rect.new(40.0, 0.0, 16.0, 20.0))] {
+        let w = painted(caret_fixture(shape, .Shown))
+        assert fills(w, t.text_primary) == [want]
+        assert runs(w, t.canvas) == (if shape == .Block { "40,0:世" } else { "" })
+    }
+    assert fills(painted(caret_fixture(.BlockOutline, .Shown)), t.text_primary).len() == 0u64
+    assert outlines(painted(caret_fixture(.BlockOutline, .Shown)), t.text_primary) == [ui.Rect.new(40.0, 0.0, 16.0, 20.0)]
+    // On a tab and behind the last letter a block is one cell wide.
+    for (col, x) in [(1u64, 16.0f32), (6u64, 64.0f32)] {
+        let f = caret_fixture(.Block, .Shown)
+        f.caret = at(0, col)
+        assert fills(painted(f), t.text_primary) == [ui.Rect.new(x, 0.0, 8.0, 20.0)]
+    }
+}
+
+test "the caret goes away while it blinks, and is pale without the keyboard" {
+    let t = ide_theme.Theme.dark()
+    for shape in [CaretShape.Line, .LineThin, .Underline, .UnderlineThin, .Block, .BlockOutline] {
+        let w = painted(caret_fixture(shape, .Hidden))
+        assert fills(w, t.text_primary).len() == 0u64 && outlines(w, t.text_primary).len() == 0u64 && runs(w, t.canvas) == ""
+        let w = painted(caret_fixture(shape, .Away))
+        assert fills(w, t.text_primary).len() == 0u64 && outlines(w, t.text_primary).len() == 0u64 && runs(w, t.canvas) == ""
+        // A block is only a frame then, so that the letter stays readable.
+        let framed = shape == .Block || shape == .BlockOutline
+        assert outlines(w, t.text_muted).len() == (if framed { 1u64 } else { 0u64 })
+        assert fills(w, t.text_muted).len() == (if framed { 0u64 } else { 1u64 })
+    }
+}
+
+/// Every frame of this color.
+fn outlines(w: ui.Scene<u64>, rgb: u32) -> Vec<ui.Rect> {
+    let want = ui.Color.from_rgb(rgb, 1.0)
+    let out: Vec<ui.Rect> = []
+    for m in w.slab.v.decl.paints { if m.mark.border_w > 0.0 && m.mark.border_color == want { out.push(m.mark.at) } }
+    out
+}
