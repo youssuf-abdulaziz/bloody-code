@@ -134,7 +134,8 @@ Unsaved text is copied about once a second to a private folder: `%LOCALAPPDATA%\
 `~/Library/Application Support/Bloody Code/Backups` on macOS and `~/.local/state/bloody-code/backups` on Linux.
 After a crash the next start offers to restore it. Windows may not wait for an answer when you sign out or shut
 down; the text is then offered at the next start too. The file dialogs work on Windows only. There is no search
-across files yet, and painted text is not exposed to screen readers.
+across files yet, and a screen reader gets the text line by line, not as one document:
+it says the line, letter or word the caret moves to, the chosen row of a list, what was selected or deleted, a problem at the caret, the count of a search and the messages of the app.
 
 ## Measuring typing
 

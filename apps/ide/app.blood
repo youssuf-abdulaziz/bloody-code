@@ -348,6 +348,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
         |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds),
     )
     if open {
+        for (text, polite) in s.take_said() { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.a11y_announce(text, polite) } }
         // The terminal only accepts an answer to its paste warning once the warning was on screen.
         for t in mut term.shell { if s.panel == .Terminal { t.pane.mark_presented() } }
         for t in mut term.program { if s.panel == .Program { t.pane.mark_presented() } }

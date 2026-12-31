@@ -267,6 +267,8 @@ struct App {
     status: str = ""
     /// The document saved last, by id.
     saved: u64 = 0
+    /// How often one was.
+    saves: u64 = 0
     /// This app's folder for copies of unsaved text; empty when there is none.
     backup_dir: str = ""
     next_backup: u64 = 0
@@ -292,6 +294,7 @@ struct App {
     terminal_col: u64 = 0
     terminal_row: u64 = 0
     tabs: Tabs = Tabs {}
+    said: Said = Said {}
     width: f32 = 0.0
     height: f32 = 0.0
     /// Backing scale the cell sizes below were measured at; 0 before the first measurement.
@@ -372,11 +375,13 @@ fn App.focus_id(s: App) -> ui.Id {
 /// Space above the editor for a question that can wait.
 fn App.banner_height(s: App) -> f32 { if s.recovered.len() > 0u64 || s.docs[s.active].conflict is .Some(_) || s.settings_problem() is .Some(_) { BANNER_H } else { 0.0 } }
 
+fn Document.unreadable_text(d: Document) -> str { "${d.name()} is no longer a text file on disk. This tab shows the last text." }
+
 /// What the status bar says: a problem, or that the shown file was just saved.
 fn App.status_text(s: App) -> str {
     let d = s.docs[s.active]
     if s.status.len() > 0u64 { return s.status.clone() }
-    if d.unreadable { return "${d.name()} is no longer a text file on disk. This tab shows the last text." }
+    if d.unreadable { return d.unreadable_text() }
     if s.saved == d.id && !d.gone && !d.buffer.is_modified() { "Saved ${d.name()}" } else { "" }
 }
 

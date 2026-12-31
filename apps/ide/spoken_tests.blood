@@ -1,0 +1,186 @@
+namespace ide
+
+/// What a screen reader finds in the window, one part on each line. Groups without a name are left out.
+fn Bench.spoken(mut b: Bench) -> str {
+    b.frame()
+    let out = "\n"
+    for id in b.w.slab.v.decl.id {
+        let said = b.w.a11y.speak(id)
+        if said.len() > 0u64 && said != "group" { out.push(said); out.push("\n") }
+    }
+    out
+}
+
+/// The first part that has no name, or only a sign for one.
+fn nameless(spoken: str) -> str {
+    for line in spoken.split("\n") {
+        if line.len() == 0u64 { continue }
+        for role in ["text", "button", "switch", "text field", "radio button", "image", "dialog", "scroll area", "embed"] { if line == role || line.starts_with("${role}, ") { return line.clone() } }
+        if line.starts_with("?") || line.starts_with(", ") { return line.clone() }
+    }
+    ""
+}
+
+/// What is said, all together.
+fn Bench.voice(mut b: Bench) -> str {
+    b.frame()
+    let out = ""
+    for (text, _) in b.s.take_said() { if out.len() > 0u64 { out.push(" / ") }; out.push(text) }
+    out
+}
+
+fn voiced() -> Bench needs { std.sys.Fs } {
+    project()
+    put("/w/m.blood", "fn a() {\n    b c\n\n}\n")
+    let b = opened(["/w", "/w/m.blood", "/w/file2.txt"])
+    b.read_tree()
+    b
+}
+
+test "every part of the window has a name" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = voiced()
+        b.w.input_with(mut b.s, .Commit { text: "x" }, no_terminal, on)
+        let start = b.spoken()
+        for part in ["Files, group", "Docs, folder, level 1, group", "Outline, button", "Text of ", "Close file2.txt, button", "m.blood, shown, not saved, button", "Line endings: "] { assert start.contains("\n${part}") }
+        assert nameless(start) == ""
+        for panel in [Panel.Problems, Panel.Output, Panel.Terminal] {
+            b.s.show_panel(panel)
+            assert nameless(b.spoken()) == ""
+        }
+        b.s.open_find(true)
+        assert nameless(b.spoken()) == ""
+        b.s.bar = .Some(Bar { menu: 1, at: 0 })
+        let menu = b.spoken()
+        assert nameless(menu) == "" && menu.contains("\nEdit Menu, group\n") && menu.contains("\nUndo, Ctrl+Z, not possible now, group\n")
+        b.s.bar = .None
+        b.s.keys_shown = true
+        let keys = b.spoken()
+        assert nameless(keys) == "" && keys.contains("\nKeyboard Shortcuts, dialog\n")
+        b.s.keys_shown = false
+        b.s.prefs_act(.Open)
+        let prefs = b.spoken()
+        assert nameless(prefs) == "" && prefs.contains("\nSettings, dialog\n")
+        b.s.prefs = .None
+        b.s.open_pick(">")
+        assert nameless(b.spoken()) == ""
+        b.s.pick = .None
+        b.s.closing = .Some(.Window)
+        b.s.question = .Some(.Unsaved)
+        let asks = b.spoken()
+        assert nameless(asks) == "" && asks.contains("\nSave changes to m.blood? If you")
+    }
+}
+
+test "the row that the arrow keys are on is said" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = voiced()
+        let _ = b.voice()
+        assert b.voice() == ""
+        b.s.focus = .Tree
+        b.s.tree.selected = "/w/src"
+        assert b.voice() == "src, folder, level 1" && b.voice() == ""
+        b.s.open_pick(">")
+        let first = b.voice()
+        assert first.contains(", 1 of ")
+        b.s.pick_act(.Down)
+        let next = b.voice()
+        assert next.contains(", 2 of ") && next != first
+        b.s.pick = .None
+        b.s.prefs_act(.Open)
+        assert b.voice().starts_with("Appearance: Color Theme, Automatic, The colors")
+        // Why a change failed is said once, and does not hide the rows.
+        if b.s.prefs is .Some(p) { let q = p.clone(); q.error = "no"; b.s.prefs = .Some(q) }
+        assert b.voice() == "no"
+        b.s.prefs_act(.Move { by: 1i64 })
+        assert b.voice().contains("Font Size, 14")
+        b.s.prefs = .None
+        b.s.show_log(.Check)
+        b.s.focus = .Output
+        b.s.log(.Check, ["one", "two", "", ""])
+        b.s.log_act(.Up)
+        assert b.voice() == "blank, line 4"
+        b.s.log_act(.Up)
+        assert b.voice() == "blank, line 3"
+        b.s.log_act(.Up)
+        assert b.voice() == "two, line 2"
+        b.s.status = "Saved"
+        assert b.voice() == "Saved"
+    }
+}
+
+test "the text at the caret is said when the caret moves" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = voiced()
+        for i in 0u64..b.s.docs.len() { if b.s.docs[i].name() == "m.blood" { b.s.select_tab(i) } }
+        b.s.focus = .Editor
+        let _ = b.voice()
+        let i = b.s.active
+        b.s.docs[i].move_to(pos(1u64, 4u64), false)
+        assert b.voice() == "    b c"
+        b.s.docs[i].move_to(pos(1u64, 5u64), false)
+        assert b.voice() == "space"
+        b.s.docs[i].move_to(pos(1u64, 6u64), true)
+        assert b.voice() == "space, selected"
+        b.s.docs[i].move_to(pos(1u64, 7u64), false)
+        assert b.voice() == "end of line, not selected"
+        b.s.docs[i].move_to(pos(2u64, 0u64), false)
+        assert b.voice() == "blank"
+        b.s.docs[i].move_to(pos(0u64, 3u64), false)
+        let _ = b.voice()
+        b.s.docs[i].move_to(pos(0u64, 0u64), false)
+        assert b.voice() == "fn"
+        b.s.docs[i].move_to(pos(0u64, 6u64), true)
+        assert b.voice() == "fn a(), selected"
+        b.s.docs[i].move_to(pos(0u64, 4u64), true)
+        assert b.voice() == "(), not selected"
+        b.s.docs[i].select(pos(0u64, 0u64), pos(3u64, 1u64))
+        assert b.voice().ends_with("}, selected")
+        b.s.docs[i].move_to(pos(0u64, 0u64), false)
+        let _ = b.voice()
+        // The screen reader says what is typed, but not what is deleted.
+        b.w.input_with(mut b.s, .Commit { text: "x" }, no_terminal, on)
+        assert b.voice() == ""
+        b.key(.Backspace, ui.Mods {})
+        assert b.voice() == "x deleted"
+        b.s.saves += 1u64
+        b.s.status = "Kept"
+        assert b.voice() == "Kept"
+        b.s.select_tab((i + 1u64) % b.s.docs.len())
+        assert b.voice().contains(", shown")
+    }
+}
+
+test "what an edit did to a line is put in words" {
+    assert spoken_edit("ab", "abc") == "" && spoken_edit("a", "a()") == ""
+    assert spoken_edit("a b", "a  b") == "" && spoken_edit("a b", "ab") == "space deleted"
+    assert spoken_edit("let foo", "let foobar") == "foobar" && spoken_edit("xé", "x") == "é deleted"
+    assert spoken_edit("é", "è") == "è" && spoken_edit("same", "same") == ""
+    assert spoken_edit("abc", "    abc") == "4 spaces" && spoken_edit("  abc", "abc") == "2 spaces deleted"
+}
+
+test "a selection that gets smaller says what is let go, and an input method says nothing twice" {
+    let b = bench("abcd efgh\nééé four\n")
+    let _ = b.voice()
+    b.s.docs[0].select(pos(0u64, 3u64), pos(0u64, 1u64))
+    assert b.voice() == "bc, selected"
+    b.s.docs[0].move_to(pos(0u64, 2u64), true)
+    assert b.voice() == "b, not selected"
+    b.s.docs[0].move_to(pos(0u64, 3u64), true)
+    assert b.voice() == "c, not selected"
+    b.s.docs[0].move_to(pos(0u64, 5u64), true)
+    assert b.voice() == "d , selected"
+    b.s.docs[0].move_to(pos(0u64, 9u64), false)
+    let _ = b.voice()
+    b.s.docs[0].decorations.preedit = "に"
+    assert b.voice() == ""
+    b.s.docs[0].decorations.preedit = ""
+    b.w.input_with(mut b.s, .Commit { text: "に" }, no_terminal, on)
+    assert b.voice() == ""
+    // The columns of a command are characters.
+    b.s.logs[0].found = [FileMarks { path: b.s.docs[0].path.clone(), marks: [Mark { range: ide_editor.Range { start: pos(1u64, 4u64), end: pos(1u64, 8u64) }, severity: .Error, message: "unknown name", chars: true }] }]
+    b.s.docs[0].move_to(pos(1u64, 7u64), false)
+    assert b.voice() == "ééé four, Error, unknown name"
+    b.s.docs[0].unreadable = true
+    assert b.voice().contains("no longer a text file")
+}

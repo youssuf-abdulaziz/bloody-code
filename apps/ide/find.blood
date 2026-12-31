@@ -434,7 +434,7 @@ fn draw_find(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                 v.on_key(.Down, ui.Mods {}, .Find { act: .Newer })
                 if f.replace { v.on_key(.Tab, ui.Mods {}, .Find { act: .Switch { with: true } }) }
                 find_keys(mut v)
-                if w >= 360.0 { v.text_box("count", count, .Fixed { pt: 84.0 }, .Hug, count_look); v.describe_live_polite() }
+                if w >= 360.0 { v.text_box("count", count, .Fixed { pt: 84.0 }, .Hug, count_look); if count.len() > 0u64 { v.describe_live_polite() } else { v.decorative() } }
                 if w >= 220.0 {
                     find_toggle(mut v, t, "case", "Aa", "Match Case", f.match_case, .MatchCase)
                     find_toggle(mut v, t, "word", "ab", "Match Whole Word", f.whole_word, .WholeWord)
