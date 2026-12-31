@@ -11,6 +11,7 @@ enum Command {
     OpenProjectSettings
     Save
     SaveAs
+    SaveAll
     Close
     Undo
     Redo
@@ -67,7 +68,7 @@ enum Command {
     Snippet { index: u64 }
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .ShowOpen, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .NextPart, .LastPart, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .AllFeatures, .SwitchEol, .TogglePanel, .NewTerminal, .KillTerminal, .EnlargePanel, .Grow, .Shrink, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .SaveAll, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .ShowOpen, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .NextPart, .LastPart, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .AllFeatures, .SwitchEol, .TogglePanel, .NewTerminal, .KillTerminal, .EnlargePanel, .Grow, .Shrink, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -79,6 +80,7 @@ fn Command.title(c: Command) -> str {
         .OpenProjectSettings => "Preferences: Open Workspace Settings (JSON)"
         .Save => "File: Save"
         .SaveAs => "File: Save As"
+        .SaveAll => "File: Save All"
         .Close => "File: Close Editor"
         .Undo => "Edit: Undo"
         .Redo => "Edit: Redo"
@@ -136,6 +138,76 @@ fn Command.title(c: Command) -> str {
     }
 }
 
+/// The ID that VS Code has for it, so that shortcuts and extensions can name it the same way later. Those that
+/// only this app has begin with `bloodIde.`.
+fn Command.id(c: Command) -> str {
+    match c {
+        .NewFile => "workbench.action.files.newUntitledFile"
+        .OpenFile => "workbench.action.files.openFile"
+        .OpenFolder => "workbench.action.files.openFolder"
+        .OpenPrefs => "workbench.action.openSettings2"
+        .OpenSettings => "workbench.action.openSettingsJson"
+        .OpenProjectSettings => "workbench.action.openWorkspaceSettingsFile"
+        .Save => "workbench.action.files.save"
+        .SaveAs => "workbench.action.files.saveAs"
+        .SaveAll => "workbench.action.files.saveAll"
+        .Close => "workbench.action.closeActiveEditor"
+        .Undo => "undo"
+        .Redo => "redo"
+        .ToggleComment => "editor.action.commentLine"
+        .Find => "actions.find"
+        .Replace => "editor.action.startFindReplaceAction"
+        .GoToFile => "workbench.action.quickOpen"
+        .GoToLine => "workbench.action.gotoLine"
+        .GoToSymbol => "workbench.action.gotoSymbol"
+        .GoToDefinition => "editor.action.revealDefinition"
+        .ShowHelp => "editor.action.showHover"
+        .GoBack => "workbench.action.navigateBack"
+        .GoForward => "workbench.action.navigateForward"
+        .ToggleTerminal => "workbench.action.terminal.toggleTerminal"
+        .ToggleProblems => "workbench.actions.view.problems"
+        .ToggleSidebar => "workbench.action.toggleSidebarVisibility"
+        .ShowTree => "workbench.view.explorer"
+        .ShowOutline => "outline.focus"
+        .ShowOpen => "workbench.action.showAllEditors"
+        .TreeNewFile => "explorer.newFile"
+        .TreeNewFolder => "explorer.newFolder"
+        .RefreshTree => "workbench.files.action.refreshFilesExplorer"
+        .CollapseTree => "workbench.files.action.collapseExplorerFolders"
+        .RestartLanguage => "bloodIde.restartLanguageServer"
+        .CheckProject => "bloodIde.checkWorkspace"
+        .RunTests => "bloodIde.test"
+        .RunFile => "bloodIde.runActiveFile"
+        .StopTools => "bloodIde.stopTools"
+        .ToggleOutput => "workbench.action.output.toggleOutput"
+        .NextProblem => "editor.action.marker.nextInFiles"
+        .LastProblem => "editor.action.marker.prevInFiles"
+        .NextPart => "workbench.action.focusNextPart"
+        .LastPart => "workbench.action.focusPreviousPart"
+        .Suggest => "editor.action.triggerSuggest"
+        .Fold => "editor.fold"
+        .Unfold => "editor.unfold"
+        .FoldAll => "editor.foldAll"
+        .UnfoldAll => "editor.unfoldAll"
+        .Exit => "workbench.action.quit"
+        .Cut => "editor.action.clipboardCutAction"
+        .Copy => "editor.action.clipboardCopyAction"
+        .Paste => "editor.action.clipboardPasteAction"
+        .SelectAll => "editor.action.selectAll"
+        .ShowCommands => "workbench.action.showCommands"
+        .ShowKeys => "workbench.action.openGlobalKeybindings"
+        .AllFeatures => "bloodIde.turnOnAllFeatures"
+        .SwitchEol => "workbench.action.editor.changeEOL"
+        .TogglePanel => "workbench.action.togglePanel"
+        .NewTerminal => "workbench.action.terminal.new"
+        .KillTerminal => "workbench.action.terminal.kill"
+        .EnlargePanel => "workbench.action.toggleMaximizedPanel"
+        .Grow => "workbench.action.increaseViewSize"
+        .Shrink => "workbench.action.decreaseViewSize"
+        .Snippet { index } => "bloodIde.insertSnippet.${SNIPPETS[index].word}"
+    }
+}
+
 /// The keys that do the same, as people read them.
 fn Command.keys(c: Command) -> str {
     let mac = std.os.target() is .MacOs
@@ -180,7 +252,7 @@ fn Command.keys(c: Command) -> str {
         .TogglePanel => "Ctrl+J"
         .NewTerminal => return "Ctrl+Shift+`"
         .OpenFolder => "Ctrl+K Ctrl+O"
-        .ShowKeys | .KillTerminal | .EnlargePanel | .Grow | .Shrink | .AllFeatures | .SwitchEol | .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenSettings | .OpenProjectSettings | .ShowOutline | .ShowOpen | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
+        .SaveAll | .ShowKeys | .KillTerminal | .EnlargePanel | .Grow | .Shrink | .AllFeatures | .SwitchEol | .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenSettings | .OpenProjectSettings | .ShowOutline | .ShowOpen | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
     }
     if mac { keys.replace("Ctrl", "Cmd") } else { keys }
 }
@@ -224,6 +296,7 @@ fn Command.message(c: Command) -> Msg {
         .OpenProjectSettings => .OpenSettings { project: true }
         .Save => .Save { rename: false }
         .SaveAs => .Save { rename: true }
+        .SaveAll => .SaveAll
         .Close => .CloseTab { id: .None }
         .Undo => .EditorKey { key: .Char { ch: 'z' }, mods: ctrl }
         .Redo => .EditorKey { key: .Char { ch: 'y' }, mods: ctrl }

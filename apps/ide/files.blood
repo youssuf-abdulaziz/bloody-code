@@ -257,6 +257,27 @@ fn App.unsaved(s: App) -> Vec<u64> {
     out
 }
 
+/// Saves everything that is not saved. New files come last, each shown while its name is asked for, and
+/// giving no name to one leaves the rest as they are.
+fn App.save_all(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    let named: Vec<u64> = []
+    let new: Vec<u64> = []
+    for d in s.docs { if d.holds_unsaved() { if d.path.len() > 0u64 { named.push(d.id) } else { new.push(d.id) } } }
+    let failed = ""
+    let done = 0u64
+    for id in named {
+        let i = s.index_of(id) ?? continue
+        if s.save(i, .Plain) { done += 1u64 } else if failed.len() == 0u64 { failed = s.status.clone() }
+    }
+    for id in new {
+        let i = s.index_of(id) ?? continue
+        s.select_tab(i)
+        if !s.save(i, .Plain) { if failed.len() == 0u64 { failed = s.status.clone() }; break }
+        done += 1u64
+    }
+    s.status = if failed.len() > 0u64 { failed } else if done > 1u64 { "Saved ${done} files" } else { "" }
+}
+
 /// Closes a tab or the window, or first asks when that would lose changes.
 fn App.close(mut s: App, what: Closing) {
     s.finish_composing()
@@ -348,6 +369,7 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
             let i = s.index_of(id) ?? return
             if !s.save(i, how) && (closing || s.question is .Some(.Replace { .. })) { s.closing = .None }
         }
+        .SaveAll => s.save_all()
         .Recover { restore } => s.recover(restore)
         .Resolve { id, revert } => s.resolve_conflict(id, revert)
         .Name { id, what, folder, old, name, enter } => s.use_name(id, what, folder, old, name, enter)

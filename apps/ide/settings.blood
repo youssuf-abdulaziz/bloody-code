@@ -30,6 +30,8 @@ struct Settings {
     tab_size: u64 = 4
     spaces: bool = true
     numbers: bool = true
+    /// Kept and shown, but the editor does not do it yet.
+    wrap: bool = false
     /// How files without a line break end their lines. `.None` leaves that to the system.
     crlf: Option<bool> = .None
     /// Whether new files start with a byte order mark.
@@ -64,6 +66,7 @@ const STARTER: str = """
     // "editor.tabSize": 4,
     // "editor.insertSpaces": true,
     // "editor.lineNumbers": "on",
+    // "editor.wordWrap": "off",
     // "workbench.colorTheme": "Blood Light",
     // "files.eol": "auto",
     // "files.encoding": "utf8",
@@ -154,6 +157,13 @@ fn Settings.read(mut s: Settings, text: str) -> str fails { std.json.Bad } {
             "editor.tabSize" => { if number_in(v) is .Some(n) { s.tab_size = std.f64.clamp(n, 1.0, 16.0).to_u64() } else { want = "a number" } }
             "editor.insertSpaces" => { if flag_in(v) is .Some(on) { s.spaces = on } else { want = "true or false" } }
             "editor.lineNumbers" => { if text_in(v) is .Some(t) { s.numbers = t != "off" } else { want = "\"on\" or \"off\"" } }
+            "editor.wordWrap" => {
+                match text_in(v) ?? "" {
+                    "off" => { s.wrap = false }
+                    "on" => { s.wrap = true }
+                    _ => { want = "\"on\" or \"off\"" }
+                }
+            }
             "files.trimTrailingWhitespace" => { if flag_in(v) is .Some(on) { s.trim = on } else { want = "true or false" } }
             "files.insertFinalNewline" => { if flag_in(v) is .Some(on) { s.final_newline = on } else { want = "true or false" } }
             "files.eol" => {

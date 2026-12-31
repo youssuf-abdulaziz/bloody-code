@@ -352,7 +352,7 @@ fn draw_panel_head(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                 v.button_styled("remove", "Remove", off, .Tool { act: .RemoveProgram })
             }
         }
-        if s.panel == .Terminal && s.has_terminal { v.button_styled("kill", "Kill", off, .KillTerminal) }
+        if s.panel == .Terminal && s.has_terminal { tip_button(s, t, mut v, "kill", .Trash, .Kill, .KillTerminal) }
         tip_button(s, t, mut v, "large", if s.sizes.large { .Restore } else { .Enlarge }, .Enlarge, .EnlargePanel)
         tip_button(s, t, mut v, "close", .Close, .ClosePanel, .ClosePanel)
     }
