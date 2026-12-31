@@ -1,11 +1,12 @@
 # Phase 1 against the MVP, the roadmap and the architecture
 
-**Checked:** 2026-12-31, the code and its tests at `1aac674` (#44), and the whole acceptance script in the installed app on Windows at `8ce7578` (#43). **Result: most of what the MVP asks for works, but the phase is not finished.** The acceptance script passes with keys that a program sends. The [exit gate of the roadmap](#2-the-roadmap) still asks for things that need other people, another computer or real devices.
+**Checked:** 2026-12-31, the code and its tests at `1aac674` (#44), and the whole acceptance script in the installed app on Windows at `8ce7578` (#43). **Result: most of what the MVP asks for works, but the phase is not finished.** The acceptance script passes with keys that a program sends. The [exit gate of the roadmap](#2-the-roadmap) still asks for things that need other people, another computer or real devices, and for the release.
 
 What stands between this and the end of the phase, all of it explained below:
 
 | Missing | Who can do it |
 |---|---|
+| Release `0.1.0` | Its packages and documents are ready ([#48](https://github.com/youssuf-abdulaziz/bloody-code/pull/48)), it is not published yet |
 | Ten people use it for two weeks | Youssef |
 | Someone new builds, tests and packages it with the README alone | Youssef, or one of the ten |
 | The script and the budgets on a clean computer like the one the MVP names | Whoever has such a computer |
@@ -108,7 +109,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | No known loss of data, 20 of 20 kills | Met | [20 of 20](measurements.md), nothing older than 1.3 s was lost |
 | 10 people use it for two weeks | Open | Needs Youssef |
 | A new contributor can build, test and package with the README alone | Open | The README tells how; nobody new has tried it |
-| Release `0.1.0` | Met | [Released](https://github.com/youssuf-abdulaziz/bloody-code/releases/tag/v0.1.0) for Windows and Linux, as setup program, `.deb`, installer and portable versions ([#48](https://github.com/youssuf-abdulaziz/bloody-code/pull/48)) |
+| Release `0.1.0` | Missing | The [packages for Windows and Linux](https://github.com/youssuf-abdulaziz/bloody-code/pull/48) are ready; the release itself is not published yet |
 
 In the scope, but not in the app: a control for saving by itself on the settings page, because `"off"` is its only value. The packages are not signed.
 
