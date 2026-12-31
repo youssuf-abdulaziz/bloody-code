@@ -196,7 +196,9 @@ const MORE_KEYS: Vec<(str, str)> = [("Next Tab, Last Used First", "Ctrl+Tab"), (
 fn key_rows() -> Vec<(str, str)> {
     let rows: Vec<(str, str)> = []
     for c in COMMANDS { let k = c.keys(); if k.len() > 0u64 { rows.push((c.title(), k)) } }
-    for r in MORE_KEYS { rows.push((r.0.clone(), r.1.clone())) }
+    let mac = std.os.target() is .MacOs
+    // Control stays with Tab on macOS.
+    for r in MORE_KEYS { rows.push((r.0.clone(), if !mac || r.1 == "Ctrl+Tab" { r.1.clone() } else { r.1.replace("Ctrl+Shift", "Cmd").replace("Ctrl", "Cmd") })) }
     rows
 }
 

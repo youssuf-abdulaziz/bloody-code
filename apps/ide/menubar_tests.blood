@@ -146,6 +146,9 @@ test "the page with shortcuts scrolls with the keyboard" {
         assert b.s.keys_first == 1u64
         b.key(.End, ui.Mods {})
         assert b.s.keys_first == key_rows().len() - b.s.keys_fit()
+        // A window that grows shows more rows, not an empty part.
+        b.s.resize(800.0, 900.0)
+        assert b.s.keys_first == key_rows().len() - b.s.keys_fit()
         b.key(.PageUp, ui.Mods {})
         b.key(.Home, ui.Mods {})
         assert b.s.keys_first == 0u64 && b.text() == "one"
