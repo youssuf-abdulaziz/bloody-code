@@ -29,6 +29,7 @@ enum Msg {
     ToggleProblems
     Problems { act: ProblemAct }
     Outline { act: OutlineAct }
+    Fold { act: FoldAct }
     NextProblem { back: bool }
     ToggleOutput
     Output { act: LogAct }
@@ -218,7 +219,7 @@ struct App {
     height: f32 = 0.0
     /// Backing scale the cell sizes below were measured at; 0 before the first measurement.
     scale: f32 = 0.0
-    metrics: ide_editor.Metrics = ide_editor.Metrics { line_height: 21.0 }
+    metrics: ide_editor.Metrics = ide_editor.Metrics { line_height: 21.0, folding: true }
     cells: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
 }
 
@@ -348,15 +349,15 @@ fn App.relayout(mut s: App) {
 fn App.shows_terminal(s: App) -> bool { s.panel == .Terminal || s.panel == .Program }
 
 /// Lays out again after something above or below the editor changed, without covering the line being
-/// typed on. `end` is the line after the last one that was visible.
+/// typed on. `end` is the row after the last one that was visible.
 fn App.relayout_around_caret(mut s: App, end: u64) {
     s.relayout()
     let i = s.active
-    let line = s.docs[i].caret.line
-    if line >= s.docs[i].vp.first_line && line < end { let n = s.docs[i].buffer.line_count(); s.docs[i].vp.scroll_to_line(line, n) }
+    let row = s.docs[i].row_of(s.docs[i].caret.line)
+    if row >= s.docs[i].vp.first_line && row < end { s.docs[i].scroll_to(s.docs[i].caret.line) }
 }
 
-fn App.visible_end(s: App) -> u64 { let d = s.docs[s.active]; ide_editor.visible_range(d.buffer.line_count(), d.vp).1 }
+fn App.visible_end(s: App) -> u64 { let d = s.docs[s.active]; ide_editor.visible_range(d.rows(), d.vp).1 }
 
 fn App.reveal_caret(mut s: App) {
     let gutter = s.gutter()
@@ -371,7 +372,7 @@ fn App.reveal_caret(mut s: App) {
 /// Text position under a point in the editor pane, clamped to the document.
 fn App.position_at(s: App, x: f32, y: f32) -> ide_text.Position {
     let d = s.docs[s.active]
-    let line = std.num.min<u64>(ide_editor.line_at_y(d.vp, std.f64.max(y.to_f64(), 0.0), s.metrics), d.buffer.line_count() - 1u64)
+    let line = d.line_in(ide_editor.line_at_y(d.vp, std.f64.max(y.to_f64(), 0.0), s.metrics))
     pos(line, ide_editor.column_at_x(d.vp, s.gutter(), x.to_f64(), s.metrics, d.buffer.line(line), d.tab_size))
 }
 
@@ -381,7 +382,8 @@ fn App.drag_position(s: App, x: f32, y: f32) -> ide_text.Position {
     let first = s.docs[s.active].vp.first_line
     if y >= 0.0 || first == 0u64 { return s.position_at(x, y) }
     let d = s.docs[s.active]
-    pos(first - 1u64, ide_editor.column_at_x(d.vp, s.gutter(), x.to_f64(), s.metrics, d.buffer.line(first - 1u64), d.tab_size))
+    let line = d.line_in(first - 1u64)
+    pos(line, ide_editor.column_at_x(d.vp, s.gutter(), x.to_f64(), s.metrics, d.buffer.line(line), d.tab_size))
 }
 
 /// Whether the editor handles this key. The rest go on to window shortcuts.
@@ -416,8 +418,8 @@ fn editor_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) {
         .Space => s.docs[i].type_plain(" ")
         .Backspace => { if word { let to = s.docs[i].word_cut(true); s.docs[i].erase_word(to) } else { s.docs[i].backspace() } }
         .Delete => { if word { let to = s.docs[i].word_cut(false); s.docs[i].erase_word(to) } else { let to = s.docs[i].step_right(); s.docs[i].erase(to) } }
-        .Left => { let to = if word { s.docs[i].word_left() } else if mods.cmd { s.docs[i].line_home() } else { s.docs[i].step_left() }; s.docs[i].move_to(to, mods.shift) }
-        .Right => { let to = if word { s.docs[i].word_right() } else if mods.cmd { pos(at.line, s.docs[i].buffer.line_len(at.line)) } else { s.docs[i].step_right() }; s.docs[i].move_to(to, mods.shift) }
+        .Left => { let to = if word { s.docs[i].word_left() } else if mods.cmd { s.docs[i].line_home() } else { s.docs[i].step_left() }; to = s.docs[i].past_folds(to, mods); s.docs[i].move_to(to, mods.shift) }
+        .Right => { let to = if word { s.docs[i].word_right() } else if mods.cmd { pos(at.line, s.docs[i].buffer.line_len(at.line)) } else { s.docs[i].step_right() }; to = s.docs[i].past_folds(to, mods); if to != at || !mods.shift { s.docs[i].move_to(to, mods.shift) } }
         .Up => s.docs[i].move_lines(-1i64, mods.shift)
         .Down => s.docs[i].move_lines(1i64, mods.shift)
         .PageUp => s.docs[i].move_lines(-rows, mods.shift)
@@ -530,7 +532,7 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
     let i = s.active
     let whole = s.wheel_lines(dy, precise, s.metrics.line_height.to_f32(), s.docs[i].vp.rows)
     let rows = s.docs[i].vp.rows
-    let top = ide_editor.max_first_line(s.docs[i].buffer.line_count(), rows)
+    let top = ide_editor.max_first_line(s.docs[i].rows(), rows)
     let want = s.docs[i].vp.first_line.to_i64() + whole
     s.docs[i].vp.first_line = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), top) }
     let step = if precise { dx.to_f64() } else { (dx / wheel_points()).to_f64() * s.metrics.char_width }
@@ -567,7 +569,7 @@ fn App.settle(mut s: App) {
     let i = s.active
     // An edit makes a preview an ordinary tab.
     if s.docs[i].buffer.is_modified() { s.docs[i].preview = false; s.docs[i].blank = false }
-    let top = ide_editor.max_first_line(s.docs[i].buffer.line_count(), s.docs[i].vp.rows)
+    let top = ide_editor.max_first_line(s.docs[i].rows(), s.docs[i].vp.rows)
     // Clicks are placed from `first_line`, so it must be the line that is really drawn at the top.
     s.docs[i].vp.first_line = std.num.min<u64>(s.docs[i].vp.first_line, top)
     s.docs[i].prepare()
@@ -588,7 +590,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -629,6 +631,7 @@ fn editor_input(mut s: App, msg: Msg) {
         .Travel { back } => { s.finish_composing(); s.requests.push(.Travel { back }) }
         .Problems { act } => s.problem_act(act)
         .Outline { act } => s.outline_act(act)
+        .Fold { act } => s.fold_act(act)
         .NextProblem { back } => s.next_problem(back)
         .Output { act } => s.log_act(act)
         .Tool { act } => { s.finish_composing(); s.end_edit(false); s.want_tool(act) }
@@ -670,6 +673,10 @@ fn editor_input(mut s: App, msg: Msg) {
         .SelectTab { index } => { s.select_tab(index); s.refocus = true }
         .EditorDown { x, y, clicks, extend } => {
             s.finish_composing()
+            if s.fold_mark_at(x, y) is .Some(line) {
+                let i = s.active
+                if s.docs[i].toggle_fold(line) { s.focus = .Editor; return }
+            }
             let at = s.position_at(x, y)
             let i = s.active
             s.docs[i].move_to(at, extend)
@@ -678,9 +685,10 @@ fn editor_input(mut s: App, msg: Msg) {
                 s.docs[i].select(word.start, word.end)
             }
             if clicks >= 3u32 {
-                // The whole line, with its line break where it has one.
-                let more = at.line + 1u64 < s.docs[i].buffer.line_count()
-                let end = if more { pos(at.line + 1u64, 0u64) } else { pos(at.line, s.docs[i].buffer.line_len(at.line)) }
+                // The whole line, with its line break where it has one, and with what is folded into it.
+                let lines = s.docs[i].buffer.line_count()
+                let next = s.docs[i].decorations.folds.next_line(at.line + 1u64)
+                let end = if next < lines { pos(next, 0u64) } else { pos(lines - 1u64, s.docs[i].buffer.line_len(lines - 1u64)) }
                 s.docs[i].select(pos(at.line, 0u64), end)
             }
             s.focus = .Editor

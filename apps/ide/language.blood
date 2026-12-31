@@ -223,7 +223,7 @@ fn follow_edits(mut marks: Vec<Mark>, edits: ide_text.TouchedLines, lines: u64) 
 fn App.move_marks(mut s: App) { s.follow_document(s.active) }
 
 fn App.follow_document(mut s: App, i: u64) {
-    let .Some(edits) = s.docs[i].buffer.take_touched() else { return }
+    let .Some(edits) = s.docs[i].take_touched() else { return }
     if s.docs[i].path.len() == 0u64 { return }
     let lines = s.docs[i].buffer.line_count()
     s.docs[i].symbols.follow(edits, lines)
@@ -459,7 +459,7 @@ fn App.problems_at(s: App, at: ide_text.Position) -> Vec<str> {
 fn App.name_under(s: App, x: f32, y: f32) -> Option<ide_text.Position> {
     let d = s.docs[s.active]
     let row = ide_editor.line_at_y(d.vp, std.f64.max(y.to_f64(), 0.0), s.metrics)
-    if y < 0.0 || row >= d.buffer.line_count() || x.to_f64() < s.gutter() || s.welcome() { return .None }
+    if y < 0.0 || row >= d.rows() || x.to_f64() < s.gutter() || s.welcome() { return .None }
     let at = s.position_at(x, y)
     let text = d.buffer.line(at.line)
     // Nothing is said about the empty space after a line.
@@ -541,7 +541,7 @@ fn App.take_problems(mut s: App, uri: str, version: Option<u64>, move problems: 
     kept.sort_by(|a, b| if a.path < b.path { .Less } else if b.path < a.path { .Greater } else { .Equal })
     s.language.files = move kept
     for k in 0u64..s.logs.len() { s.forget_errors(k, .Some(path.clone())) }
-    if shown is .Some(i) { let lines = s.docs[i].buffer.line_count(); if s.docs[i].buffer.take_touched() is .Some(edits) { s.docs[i].symbols.follow(edits, lines) }; s.draw_marks(i) }
+    if shown is .Some(i) { let lines = s.docs[i].buffer.line_count(); if s.docs[i].take_touched() is .Some(edits) { s.docs[i].symbols.follow(edits, lines) }; s.draw_marks(i) }
     s.clamp_problems()
 }
 

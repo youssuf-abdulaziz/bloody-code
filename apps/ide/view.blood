@@ -340,6 +340,9 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     // Cmd+H hides the app on macOS.
     if std.os.target() is .MacOs { v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Find { act: .Open { replace: true } }) } else { v.key(.Char { ch: 'h' }, ctrl, .Find { act: .Open { replace: true } }) }
     v.key(.F { n: 12u8 }, ui.Mods {}, .GoToDefinition)
+    // Shift makes another character of the key on some systems.
+    for ch in [91u32, 123u32] { v.key(.Char { ch }, ui.Mods { cmd: true, shift: true }, .Fold { act: .Fold }) }
+    for ch in [93u32, 125u32] { v.key(.Char { ch }, ui.Mods { cmd: true, shift: true }, .Fold { act: .Unfold }) }
     v.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .ToggleProblems)
     v.key(.Char { ch: 'u' }, ui.Mods { cmd: true, shift: true }, .ToggleOutput)
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, shift: true }, .Tool { act: .Start { log: .Check } })

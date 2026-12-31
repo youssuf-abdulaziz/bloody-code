@@ -50,13 +50,18 @@ fn Document.show_text(mut d: Document, new: str) {
         let new_end = new.len() - tail
         let caret = moved(d.buffer.offset_of(d.caret.line, d.caret.col), head, old_end, new_end)
         let anchor = moved(d.buffer.offset_of(d.anchor.line, d.anchor.col), head, old_end, new_end)
-        let top = moved(d.buffer.offset_of(d.vp.first_line, 0u64), head, old_end, new_end)
+        let top = moved(d.buffer.offset_of(d.top_line(), 0u64), head, old_end, new_end)
         let at = d.buffer.position_of(head)
+        let folded = d.folded_text(at.line, d.buffer.position_of(old_end).line)
         let _ = d.buffer.replace(at.line, at.col, old_end - head, new[head..new_end])
         d.cache.sync(mut d.buffer)
+        d.sync_folds()
+        d.fold_again(folded, at.line, d.buffer.position_of(new_end).line)
         d.caret = whole_char(d.buffer, d.buffer.position_of(caret))
         d.anchor = whole_char(d.buffer, d.buffer.position_of(anchor))
-        d.vp.first_line = d.buffer.position_of(top).line
+        d.vp.first_line = d.row_of(d.buffer.position_of(top).line)
+        d.unfold_to(d.caret.line)
+        d.unfold_to(d.anchor.line)
         d.reloaded += old_end - head + new_end - head
         d.closers.clear()
         d.indent = guess_indent(d.buffer, d.plain_indent)

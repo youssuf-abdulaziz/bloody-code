@@ -169,6 +169,34 @@ priv fn paint_preedit<Msg>(mut v: ui.View<Msg>, p: Place, x: f64, y: f64, text: 
     fill(mut v, x + w, y, CARET_WIDTH, p.line_h, look.theme.text_primary)
 }
 
+/// The arrow of a line that can be folded, or is.
+priv fn paint_fold_mark<Msg>(mut v: ui.View<Msg>, b: ide_text.TextBuffer, folds: Folds, line: u64, y: f64, x: f64, look: Look) {
+    let folded = folds.has(line)
+    if !folded && !can_fold(b, line, look.tab_size) { return }
+    let _ = v.paint_text(if folded { "▸" } else { "▾" }, ui.PaintText {
+        at: ui.Rect.new(x.to_f32(), y.to_f32(), FOLD_W.to_f32(), look.metrics.line_height.to_f32()),
+        color: paint_color(if folded { look.theme.text_primary } else { look.theme.text_muted }),
+        font: ui.Font.aligned(18.0, 0u8, .Center),
+    })
+}
+
+/// Cells between the end of a folded line and the box behind it, and the width of that box.
+pub const ELLIPSIS_GAP: f64 = 1.0
+pub const ELLIPSIS_CELLS: f64 = 3.0
+
+/// The box behind a line that says there is more.
+priv fn paint_ellipsis<Msg>(mut v: ui.View<Msg>, p: Place, text: str, y: f64, look: Look) {
+    let x = p.x(text, text.len()) + ELLIPSIS_GAP * p.char_w
+    let w = ELLIPSIS_CELLS * p.char_w
+    if x >= p.width || x + w <= 0.0 { return }
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(x.to_f32(), (y + 3.0).to_f32(), w.to_f32(), (p.line_h - 6.0).to_f32()),
+        fill: paint_color(look.theme.active),
+        radius: 3.0,
+    })
+    for i in 0u64..3u64 { fill(mut v, x + w / 2.0 - 6.0 + 5.0 * i.to_f64(), y + p.line_h / 2.0 - 1.0, 2.0, 2.0, look.theme.text_secondary) }
+}
+
 /// Draws the visible part of a document: gutter, syntax colors, decorations and the caret.
 ///
 /// Everything is painted straight onto two groups, `gutter` and `text` under `key`, so the frame has
@@ -187,26 +215,32 @@ pub fn draw_document<Msg>(
 ) {
     let m = look.metrics
     let t = look.theme
-    let (first, end) = visible_range(b.line_count(), vp)
+    let (first, end) = visible_range(d.folds.rows(b.line_count()), vp)
     let gutter = gutter_width(b.line_count(), m)
     let p = Place { left: m.text_left - vp.scroll_x, char_w: m.char_width, line_h: m.line_height, tab: look.tab_size, width: look.text_width }
     let area = v.style(ui.Style { bg: .Some(paint_color(t.canvas)), clip_children: true })
     v.row(key, ui.Box { w: .Fill, h: .Fill, style: area }) { v =>
         v.col("gutter", ui.Box { w: .Fixed { pt: gutter.to_f32() }, h: .Fill, style: area }) { v =>
             let font = ui.Font { align: .Right, ..look.font }
-            for line in first..(if m.numbers { end } else { first }) {
-                let color = if line == caret.line { t.text_primary } else { t.text_muted }
-                let _ = v.paint_text(std.text.show(line + 1u64), ui.PaintText {
-                    at: ui.Rect.new(0.0, ((line - first).to_f64() * m.line_height).to_f32(), (gutter - m.gutter_pad).to_f32(), m.line_height.to_f32()),
+            let line = d.folds.line_at(first)
+            for row in first..end {
+                if m.folding { paint_fold_mark(mut v, b, d.folds, line, (row - first).to_f64() * m.line_height, gutter - FOLD_W, look) }
+                let number = line
+                line = d.folds.next_line(line + 1u64)
+                if !m.numbers { continue }
+                let color = if number == caret.line { t.text_primary } else { t.text_muted }
+                let _ = v.paint_text(std.text.show(number + 1u64), ui.PaintText {
+                    at: ui.Rect.new(0.0, ((row - first).to_f64() * m.line_height).to_f32(), (gutter - m.gutter_pad - (if m.folding { FOLD_W } else { 0.0 })).to_f32(), m.line_height.to_f32()),
                     color: paint_color(color),
                     font,
                 })
             }
         }
         v.col("text", ui.Box { w: .Fill, h: .Fill, style: area }) { v =>
-            let next_match = d.first_match_from(first)
-            for line in first..end {
-                let y = (line - first).to_f64() * m.line_height
+            let line = d.folds.line_at(first)
+            let next_match = d.first_match_from(line)
+            for row in first..end {
+                let y = (row - first).to_f64() * m.line_height
                 let text = b.line(line)
                 if line == caret.line { fill(mut v, 0.0, y, look.text_width, m.line_height, t.editor_current_line) }
                 let i = next_match
@@ -242,6 +276,8 @@ pub fn draw_document<Msg>(
                 }
                 paint_line_text(mut v, p, c, line, y, text, look)
                 if line == caret.line && composing { paint_preedit(mut v, p, p.x(text, caret.col), y, d.preedit, look) }
+                if d.folds.has(line) && !(line == caret.line && composing) { paint_ellipsis(mut v, p, text, y, look) }
+                line = d.folds.next_line(line + 1u64)
             }
         }
     }

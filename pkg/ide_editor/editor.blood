@@ -1,6 +1,7 @@
 ﻿namespace ide_editor
 
-/// Where an editor pane is scrolled. `rows` is how many full lines fit in the pane.
+/// Where an editor pane is scrolled. `rows` is how many full lines fit in the pane. With folds, `first_line`
+/// and every line below that is placed in a viewport is a row of `Folds`.
 @derive(Copy, Eq, Show)
 pub struct Viewport {
     pub first_line: u64 = 0
@@ -18,6 +19,8 @@ pub struct Metrics {
     pub text_left: f64 = 8.0
     /// Whether the gutter shows line numbers.
     pub numbers: bool = true
+    /// Whether it has room for marks that fold.
+    pub folding: bool = false
 }
 
 /// A point in viewport-local coordinates (points from the pane's top-left corner).
@@ -82,10 +85,14 @@ pub fn digits(line_count: u64) -> u64 {
     d
 }
 
-/// Width reserved for the line-number gutter.
+/// Width of the marks that fold.
+pub const FOLD_W: f64 = 16.0
+
+/// Width reserved for the line-number gutter, with the marks at its right.
 pub fn gutter_width(line_count: u64, m: Metrics) -> f64 {
-    if !m.numbers { return m.gutter_pad }
-    digits(line_count).to_f64() * m.char_width + m.gutter_pad * 2.0
+    let marks = if m.folding { FOLD_W } else { 0.0 }
+    if !m.numbers { return m.gutter_pad + marks }
+    digits(line_count).to_f64() * m.char_width + m.gutter_pad * 2.0 + marks
 }
 
 /// Row top for a buffer line, relative to the viewport top. Negative when scrolled past the line.
@@ -268,9 +275,14 @@ const LEX_CHUNK_LINES: u64 = 1_000u64
 /// a million lines. A budget keeps each frame on time, and the text is uncolored until the cache
 /// catches up. At least one chunk is lexed however small the budget, so it always gets there.
 pub fn HighlightCache.advance(mut c: HighlightCache, mut b: ide_text.TextBuffer, vp: Viewport, budget_ns: u64) -> bool {
+    let (_, end) = visible_range(b.line_count(), vp)
+    c.advance_to(mut b, end, budget_ns)
+}
+
+/// `advance` toward line `end`.
+pub fn HighlightCache.advance_to(mut c: HighlightCache, mut b: ide_text.TextBuffer, end: u64, budget_ns: u64) -> bool {
     let start = std.perf.now_ns()
     c.sync(mut b)
-    let (_, end) = visible_range(b.line_count(), vp)
     while c.valid < end {
         c.ensure(b, std.num.min<u64>(end, c.valid + LEX_CHUNK_LINES) - 1u64)
         if std.perf.now_ns() - start >= budget_ns { break }

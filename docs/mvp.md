@@ -118,7 +118,7 @@ Window chrome uses the standard OS title bar. Custom title bars, zen mode, and s
 | Hover | `blood lsp` | Markdown/plain text popup at the symbol |
 | Go to definition | `blood lsp` | Single or multiple targets; file targets open in the same group |
 | Document symbols | `blood lsp` | Outline in the sidebar's second section, filtered as you type, click to jump |
-| Folding | `blood lsp` folding ranges | Toggle fold at the gutter/chevron and with `Mod+Shift+[` / `Mod+Shift+]`; folded state survives tab switches |
+| Folding | Indentation, so it works in every language and while the text has mistakes. (`blood lsp` answers from the last text without mistakes, which would fold the wrong lines.) | Toggle fold at the gutter/chevron and with `Mod+Shift+[` / `Mod+Shift+]`, Fold All and Unfold All in the command palette; folded state survives tab switches and restarts |
 | Completion | Built-in word completion | Words from the active document, 2-character minimum prefix, fuzzy ranked, auto-trigger after 150 ms or `Ctrl+Space`; Enter/Tab accepts, Esc closes; no semantic or snippet completion |
 | Rename, references, formatting | Not available in `blood lsp` at baseline | Not in MVP; tracked for Phase 2+ |
 

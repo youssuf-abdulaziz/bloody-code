@@ -40,9 +40,13 @@ enum Command {
     ToggleOutput
     NextProblem
     LastProblem
+    Fold
+    Unfold
+    FoldAll
+    UnfoldAll
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Fold, .Unfold, .FoldAll, .UnfoldAll]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -74,6 +78,10 @@ fn Command.title(c: Command) -> str {
         .ToggleOutput => "View: Toggle Output"
         .NextProblem => "Go: Next Problem"
         .LastProblem => "Go: Previous Problem"
+        .Fold => "Fold"
+        .Unfold => "Unfold"
+        .FoldAll => "Fold All"
+        .UnfoldAll => "Unfold All"
         .ToggleProblems => "View: Toggle Problems"
         .ToggleTerminal => "View: Toggle Terminal"
         .ToggleSidebar => "View: Toggle Side Bar"
@@ -113,10 +121,12 @@ fn Command.keys(c: Command) -> str {
         .ToggleOutput => "Ctrl+Shift+U"
         .NextProblem => "F8"
         .LastProblem => "Shift+F8"
+        .Fold => "Ctrl+Shift+["
+        .Unfold => "Ctrl+Shift+]"
         .ToggleTerminal => return "Ctrl+`"
         .ToggleSidebar => "Ctrl+B"
         .ShowTree => "Ctrl+Shift+E"
-        .OpenFolder | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
+        .FoldAll | .UnfoldAll | .OpenFolder | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
     }
     if mac { keys.replace("Ctrl", "Cmd") } else { keys }
 }
@@ -161,6 +171,10 @@ fn Command.message(c: Command) -> Msg {
         .ToggleOutput => .ToggleOutput
         .NextProblem => .NextProblem { back: false }
         .LastProblem => .NextProblem { back: true }
+        .Fold => .Fold { act: .Fold }
+        .Unfold => .Fold { act: .Unfold }
+        .FoldAll => .Fold { act: .FoldAll }
+        .UnfoldAll => .Fold { act: .UnfoldAll }
         .ToggleProblems => .ToggleProblems
         .ToggleTerminal => .ToggleTerminal
         .ToggleSidebar => .ToggleSidebar

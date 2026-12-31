@@ -329,11 +329,13 @@ fn App.open_pick(mut s: App, text: str) {
 /// Shows a line in the middle unless it is in view already.
 fn App.show_line(mut s: App, line: u64, covered: u64) {
     let i = s.active
+    s.docs[i].unfold_to(line)
     let vp = s.docs[i].vp
-    if line >= vp.first_line + covered && line < vp.first_line + vp.rows { return }
+    let row = s.docs[i].row_of(line)
+    if row >= vp.first_line + covered && row < vp.first_line + vp.rows { return }
     let half = vp.rows / 2u64
-    let top = ide_editor.max_first_line(s.docs[i].buffer.line_count(), vp.rows)
-    s.docs[i].vp.first_line = std.num.min<u64>(if line > half { line - half } else { 0u64 }, top)
+    let top = ide_editor.max_first_line(s.docs[i].rows(), vp.rows)
+    s.docs[i].vp.first_line = std.num.min<u64>(if row > half { row - half } else { 0u64 }, top)
 }
 
 fn App.go_to_place(mut s: App, line: u64, column: u64) {

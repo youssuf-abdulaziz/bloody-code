@@ -254,8 +254,7 @@ fn App.restore(mut s: App, snap: Snapshot) needs { std.sys.Fs } {
         s.select_tab(i)
     } else { s.add_document(move d) }
     let shown = s.active
-    let lines = s.docs[shown].buffer.line_count()
-    s.docs[shown].vp.scroll_to_line(s.docs[shown].caret.line, lines)
+    s.docs[shown].scroll_to(s.docs[shown].caret.line)
     s.reveal_caret()
 }
 

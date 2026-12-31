@@ -243,7 +243,7 @@ fn ime_cursor(mut s: App, term: Terminals) -> ui.ImeCursor {
         let d = s.docs[s.active]
         let cell = ide_editor.cell_at(d.buffer.line(d.caret.line), d.caret.col, d.tab_size)
         let x = ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32()
-        let y = TAB_BAR_H + s.banner_height() + ide_editor.row_y(d.vp, d.caret.line, s.metrics).to_f32()
+        let y = TAB_BAR_H + s.banner_height() + ide_editor.row_y(d.vp, d.row_of(d.caret.line), s.metrics).to_f32()
         return ui.ImeCursor.at(ui.Rect.new(left + x, y, 2.0, s.metrics.line_height.to_f32()), 0u32, 0u32)
     }
     // Programs hide the cursor for a moment or for good. Switching the input method off then would throw
