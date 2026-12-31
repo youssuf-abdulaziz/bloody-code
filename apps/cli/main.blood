@@ -6,6 +6,8 @@ namespace cli
 /// How long to look whether the app ends at once, which means that it could not start.
 const LOOK_NS: u64 = 400_000_000u64
 
+const FAILED: str = "the app ended with an error. If no window opened, the graphics driver is the usual reason."
+
 fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${text}\n") ?? () }
 
 fn complain(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_err_bytes("bloody-code: ${text}\n") ?? () }
@@ -57,18 +59,23 @@ fn start(wish: Wish) -> u8 needs { std.sys.Process, std.sys.Stdio } {
         cmd.args = app_args(wish)
         let options = std.sys.SpawnOptions.piped()
         options.stdin = .Null
-        // With --wait its messages are of use, and otherwise they would come after the next prompt.
+        // With --wait what it says is of use, and otherwise it would come after the next prompt.
         options.stdout = if wish.wait { .Inherit } else { .Null }
         options.stderr = if wish.wait { .Inherit } else { .Null }
         options.own_group = false
         // Also with --wait: Ctrl+C or closing the terminal ends this command, and not a window with unsaved text.
         options.detached = true
         let child = std.sys.spawn_io(cmd, options)?
-        if wish.wait { return exit_code(child.wait()?) }
+        if wish.wait {
+            let code = exit_code(child.wait()?)
+            // On Windows the app has no console, so what it says itself does not arrive in one.
+            if code != 0u8 { complain(FAILED) }
+            return code
+        }
         if (child.wait_within(LOOK_NS) ?? .None) is .Some(end) {
             let _ = child.close()?
             let code = exit_code(end)
-            if code != 0u8 { complain("the window could not be opened. With --wait it says more.") }
+            if code != 0u8 { complain(FAILED) }
             return code
         }
         match child.detach() {

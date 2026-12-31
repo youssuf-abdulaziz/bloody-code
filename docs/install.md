@@ -75,4 +75,4 @@ sha256sum -c bloody-code_0.1.0_amd64.deb.sha256
 
 ## When it does not start
 
-In a terminal, `bloody-code --wait` prints what goes wrong. On Linux, "error while loading shared libraries" names a missing package, and "Could not open a window" usually means that there is no Vulkan driver. The log is `bloody-code.log`: in `%LOCALAPPDATA%\Bloody Code\Logs` on Windows, `~/.local/state/bloody-code/logs` on Linux, and `data/Logs` for the portable version.
+In a terminal, `bloody-code --wait` says whether the app ended with an error. When no window opens, the usual reason is the graphics driver: bring it up to date, or on Linux install a Vulkan driver. On Linux it also prints the details, and "error while loading shared libraries" names a missing package. The log, if the app came that far, is `bloody-code.log`: in `%LOCALAPPDATA%\Bloody Code\Logs` on Windows, `~/.local/state/bloody-code/logs` on Linux, and `data/Logs` for the portable version.
