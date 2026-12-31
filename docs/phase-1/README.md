@@ -23,7 +23,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Find and replace in a file | [#9](https://github.com/youssuf-abdulaziz/bloody-code/pull/9) |
 | Quick open, command palette, go to line | [#10](https://github.com/youssuf-abdulaziz/bloody-code/pull/10) |
 | Indentation, closing brackets, comments, moves by word | [#11](https://github.com/youssuf-abdulaziz/bloody-code/pull/11) |
-| Settings file, settings page, font | [#12](https://github.com/youssuf-abdulaziz/bloody-code/pull/12), [#21](https://github.com/youssuf-abdulaziz/bloody-code/pull/21), [#31](https://github.com/youssuf-abdulaziz/bloody-code/pull/31) |
+| Settings file, settings page, font | [#12](https://github.com/youssuf-abdulaziz/bloody-code/pull/12), [#21](https://github.com/youssuf-abdulaziz/bloody-code/pull/21), [#31](https://github.com/youssuf-abdulaziz/bloody-code/pull/31), [#45](https://github.com/youssuf-abdulaziz/bloody-code/pull/45) |
 | Welcome page, last session, Ctrl+Tab | [#13](https://github.com/youssuf-abdulaziz/bloody-code/pull/13) |
 | Blood: errors, help, definitions, outline, symbols | [#14](https://github.com/youssuf-abdulaziz/bloody-code/pull/14), [#15](https://github.com/youssuf-abdulaziz/bloody-code/pull/15), [#17](https://github.com/youssuf-abdulaziz/bloody-code/pull/17) |
 | Blood: check, test, run, and the log of the language server | [#16](https://github.com/youssuf-abdulaziz/bloody-code/pull/16), [#33](https://github.com/youssuf-abdulaziz/bloody-code/pull/33), [#35](https://github.com/youssuf-abdulaziz/bloody-code/pull/35), [#36](https://github.com/youssuf-abdulaziz/bloody-code/pull/36) |
