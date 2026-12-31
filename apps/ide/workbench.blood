@@ -291,6 +291,9 @@ struct App {
     /// This app's folder for copies of unsaved text; empty when there is none.
     backup_dir: str = ""
     next_backup: u64 = 0
+    /// The text at the last turn, and since when a copy waits for it to be shown. See `back_up_if_due`.
+    last_text: Option<(u64, u64)> = .None
+    put_off: Option<u64> = .None
     /// Work for the thread that writes the copies.
     jobs: Vec<Job> = []
     /// Unsaved text of apps that died, until the user says what to do with it, and the folders it is in.

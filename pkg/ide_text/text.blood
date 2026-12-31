@@ -44,6 +44,9 @@ pub struct TextBuffer {
     dirty: Option<DirtyLines> = .None
     /// The same for `take_touched`.
     touched: Option<TouchedLines> = .None
+    /// The same for `take_changed`, and the revision at its last call.
+    changed: Option<TouchedLines> = .None
+    changed_since: Option<u64> = .None
     /// Memory of the undo entries, at least. It is counted again when it seems too much.
     undo_bytes: u64 = 0
     history_caret: Position = Position { line: 0, col: 0 }
@@ -127,6 +130,15 @@ pub fn TextBuffer.take_dirty(mut b: TextBuffer) -> Option<DirtyLines> {
 pub fn TextBuffer.take_touched(mut b: TextBuffer) -> Option<TouchedLines> {
     let t = b.touched
     b.touched = .None
+    t
+}
+
+/// Where edits were since the text had this revision. `.None` when the last call was not then, so that a
+/// caller who comes back to another text does not take its edits for those of the first.
+pub fn TextBuffer.take_changed(mut b: TextBuffer, since: u64) -> Option<TouchedLines> {
+    let t = if b.changed_since == .Some(since) { b.changed } else { .None }
+    b.changed = .None
+    b.changed_since = .Some(b.revision)
     t
 }
 
@@ -359,6 +371,12 @@ priv fn insert_internal(mut b: TextBuffer, line: u64, col: u64, text: str) {
     b.lines = move grown
 }
 
+/// This edit and those before it as one.
+priv fn TouchedLines.after(t: TouchedLines, before: Option<TouchedLines>) -> TouchedLines {
+    let .Some(old) = before else { return t }
+    TouchedLines { first: std.num.min<u64>(old.first, t.first), rest: std.num.min<u64>(old.rest, t.rest), count: old.count }
+}
+
 priv fn newlines(text: str) -> u64 {
     let n: u64 = 0
     for i in 0..text.len() {
@@ -388,10 +406,9 @@ priv fn apply_replace(mut b: TextBuffer, line: u64, col: u64, removed_len: u64, 
     // Whole lines that come or go leave the line behind them as it was.
     let whole = col == 0 && (removed.len() == 0 || removed.ends_with("\n")) && (inserted.len() == 0 || inserted.ends_with("\n"))
     let rest = b.lines.len() - line - added - (if whole { 0 } else { 1 })
-    b.touched = match b.touched {
-        .Some(old) => .Some(TouchedLines { first: std.num.min<u64>(old.first, line), rest: std.num.min<u64>(old.rest, rest), count: old.count }),
-        .None => .Some(TouchedLines { first: line, rest, count }),
-    }
+    let here = TouchedLines { first: line, rest, count }
+    b.touched = .Some(here.after(b.touched))
+    b.changed = .Some(here.after(b.changed))
     removed
 }
 
