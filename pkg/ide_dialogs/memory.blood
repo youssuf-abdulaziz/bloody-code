@@ -5,6 +5,8 @@ pub service DialogScript {
     fn answer(paths: Vec<str>)
     /// How `trash` ends from now on. Otherwise the file is removed.
     fn trash_fails(why: Option<DialogError>)
+    /// What `prefers_light` says from now on.
+    fn turn_light(light: Option<bool>)
     /// What was moved to the trash or shown in the file manager.
     fn handled() -> Vec<str>
 }
@@ -13,6 +15,7 @@ pub service DialogScript {
 pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     let answers: Shared<Mutex<Vec<Vec<str>>>> = Shared.new_mutex([])
     let failure: Shared<Mutex<Option<DialogError>>> = Shared.new_mutex(.None)
+    let look: Shared<Mutex<Option<bool>>> = Shared.new_mutex(.None)
     let done: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
 
     fn answer(paths: Vec<str>) { answers.with_mutex { mut a => a.push(paths.clone()) } }
@@ -30,6 +33,8 @@ pub layer Dialogs.Memory: Dialogs, DialogScript needs { std.sys.Fs } {
     }
 
     fn trash_fails(why: Option<DialogError>) { failure.with_mutex { mut f => f = why } }
+    fn turn_light(light: Option<bool>) { look.with_mutex { mut l => l = light } }
+    fn prefers_light() -> Option<bool> { look.with_mutex { mut l => l } }
     fn handled() -> Vec<str> { done.with_mutex { mut d => d.clone() } }
     fn trash(path: str) fails { DialogError } {
         let why: Option<DialogError> = failure.with_mutex { mut f => f }

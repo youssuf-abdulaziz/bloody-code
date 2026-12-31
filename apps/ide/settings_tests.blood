@@ -11,13 +11,13 @@ fn mistake_at(text: str) -> bool { try { let _ = read_all(text)?; false } catch 
 test "settings are read with comments and commas that JSON does not allow" {
     let (s, wrong) = read_all("\u{FEFF}// mine\n{\n  \"editor.fontSize\": 18, /* big\n */ \"editor.tabSize\": 2,\n  \"editor.insertSpaces\": false, // no\n  \"http://x\": \"a // b /* c\", \"d\\\"\": [1, 2,],\n  \"files.eol\": \"\\r\\n\",\n  \"workbench.colorTheme\": \"Default Light Modern\",\n}\n")?
     assert wrong == ""
-    assert s.font_size == 18.0 && s.tab_size == 2u64 && !s.spaces && s.crlf == .Some(true) && s.light
+    assert s.font_size == 18.0 && s.tab_size == 2u64 && !s.spaces && s.crlf == .Some(true) && s.light == .Some(true)
     assert s.indent() == "\t" && s.line_points() == 27.0
     for text in ["", "  // nothing\n", "{}", "/* open"] { assert read_all(text)?.0 == Settings {} }
     // The starter changes nothing, and any of its lines can be switched on.
     assert read_all(STARTER)?.0 == Settings {}
     assert read_all(STARTER.replace("// \"", "\""))?.1 == ""
-    assert read_all(STARTER.replace("// \"", "\""))?.0.light
+    assert read_all(STARTER.replace("// \"", "\""))?.0.light == .Some(true)
     let missed: Vec<str> = []
     for text in ["{", "{\"a\" 1}", "[]", "{} x", "{\"a\": \"b\n\"}", "{\"a\": }"] { if !mistake_at(text) { missed.push(text.clone()) } }
     assert missed == []
@@ -229,5 +229,21 @@ test "a double click on Dismiss does not hide the next problem, and a project do
         std.sys.Fs.write("/p/.vscode/settings.json", std.bytes.of_str("{\"editor.tabSize\": 3, \"${shell_key()}\": \"fish\"}"))?
         b.s.open_folder("/p")
         assert b.s.settings.tab_size == 3u64 && b.s.settings.shell == ""
+    }
+}
+
+test "the colors follow the system until a theme is chosen" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = opened([])
+        assert !b.s.is_light() && !b.s.follow_system()
+        ide_dialogs.DialogScript.turn_light(.Some(true))
+        // Not asked for every frame.
+        assert !b.s.follow_system()
+        b.s.next_light_look = 0u64
+        assert b.s.follow_system() && b.s.is_light() && b.s.scale == 0.0
+        b.s.settings = read_all("{\"workbench.colorTheme\": \"Blood Dark\"}")?.0
+        assert !b.s.is_light()
+        b.s.settings = read_all("{\"workbench.colorTheme\": \"auto\"}")?.0
+        assert b.s.is_light() && b.s.settings.value_of("workbench.colorTheme") == "\"auto\""
     }
 }
