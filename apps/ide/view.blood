@@ -92,8 +92,11 @@ fn draw_sidebar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             if open {
                 v.button_styled("file", "New File", button, .TreeAct { act: .NewFile })
                 v.button_styled("folder", "New Folder", button, .TreeAct { act: .NewFolder })
-                v.button_styled("refresh", "Refresh", button, .RefreshTree)
-                v.button_styled("collapse", "Collapse", button, .CollapseTree)
+                // The list of commands has these too.
+                if s.sidebar_width() >= 260.0 {
+                    v.button_styled("refresh", "Refresh", button, .RefreshTree)
+                    v.button_styled("collapse", "Collapse", button, .CollapseTree)
+                }
             }
         }
         v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
