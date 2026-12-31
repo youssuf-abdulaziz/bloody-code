@@ -37,6 +37,12 @@ fn Document.mark_words(mut d: Document, first: u64, end: u64) {
     }
 }
 
+/// Marks the text as unsaved, whatever is undone or switched back.
+fn Document.part_from_disk(mut d: Document) {
+    d.buffer.mark_unsaved()
+    d.switched = .None
+}
+
 /// Saving writes the other kind of line ending from now on.
 fn App.switch_eol(mut s: App) {
     s.refocus = true
@@ -55,30 +61,36 @@ fn App.switch_eol(mut s: App) {
     s.docs[i].switched = if clean { .Some(revision) } else { .None }
 }
 
-/// What the status bar calls the language of a file.
-fn language_title(path: str) -> str {
-    match language_of(path).lower() {
+/// What the status bar calls the language of a file. JSON has the colors of JavaScript.
+fn Document.language_title(d: Document) -> str {
+    let name = d.language.lower()
+    if name == "js" && language_of(d.path).lower().starts_with("json") { return "JSON" }
+    match name {
         "blood" => "Blood"
-        "md" => "Markdown"
-        "json" | "jsonc" => "JSON"
+        "md" | "markdown" => "Markdown"
+        "json" | "jsonc" | "json5" => "JSON"
         "toml" => "TOML"
         "yml" | "yaml" => "YAML"
         "html" | "htm" => "HTML"
         "css" => "CSS"
         "xml" => "XML"
         "sql" => "SQL"
-        "py" => "Python"
-        "js" | "mjs" | "cjs" | "jsx" => "JavaScript"
-        "ts" | "tsx" => "TypeScript"
-        "rs" => "Rust"
+        "py" | "python" => "Python"
+        "js" | "mjs" | "cjs" | "jsx" | "javascript" => "JavaScript"
+        "ts" | "tsx" | "mts" | "cts" | "typescript" => "TypeScript"
+        "rs" | "rust" => "Rust"
         "go" => "Go"
-        "sh" | "bash" => "Shell"
+        "sh" | "bash" | "zsh" | "fish" | "shell" => "Shell"
         "ps1" => "PowerShell"
-        "rb" => "Ruby"
+        "rb" | "ruby" => "Ruby"
         "c" | "h" => "C"
-        "cpp" | "cc" | "hpp" => "C++"
+        "cpp" | "cc" | "cxx" | "hpp" | "hxx" => "C++"
         "cs" => "C#"
         "java" => "Java"
+        "kt" | "kts" => "Kotlin"
+        "swift" => "Swift"
+        "m" | "mm" => "Objective-C"
+        "diff" | "patch" => "Diff"
         _ => "Plain Text"
     }
 }

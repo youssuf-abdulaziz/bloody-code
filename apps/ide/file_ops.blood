@@ -349,7 +349,7 @@ fn App.keep_deleted(mut s: App, path: str) needs { std.sys.Fs } fails { std.sys.
     if std.sys.Fs.exists(path)? { return }
     for (id, _) in s.documents_under(path) {
         let i = s.index_of(id) ?? continue
-        if s.docs[i].stamp is .Some(_) { s.docs[i].buffer.mark_unsaved() }
+        if s.docs[i].stamp is .Some(_) { s.docs[i].part_from_disk() }
     }
 }
 
