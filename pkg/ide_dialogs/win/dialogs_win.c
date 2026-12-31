@@ -483,6 +483,105 @@ static void keep_dropped(HDROP drop) {
     }
 }
 
+/* Text dropped on the window: where, in pixels from the corner of its inside, and what, as UTF-8. */
+static RECT text_room;
+static uint8_t *text_bytes;
+static uint64_t text_used;
+static POINT text_at;
+/* What is dragged now, and the window library that Windows' drag and drop needs. */
+static BOOL drag_files;
+static BOOL drag_text;
+static BOOL drag_ready;
+/* More than anybody drags on purpose. */
+#define MAX_TEXT 67108864u
+
+static BOOL has_format(IDataObject *data, CLIPFORMAT format) {
+    FORMATETC want = {format, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    return IDataObject_QueryGetData(data, &want) == S_OK;
+}
+
+static void keep_text(HGLOBAL held, POINT at) {
+    const wchar_t *text = GlobalLock(held);
+    if (text == NULL) return;
+    /* It ends with a NUL, unless the other program got that wrong. */
+    size_t chars = wcsnlen(text, GlobalSize(held) / sizeof *text);
+    int n = chars == 0 || chars > MAX_TEXT / 3u ? 0 : WideCharToMultiByte(CP_UTF8, 0, text, (int)chars, NULL, 0, NULL, NULL);
+    uint8_t *bytes = n > 0 ? malloc((size_t)n) : NULL;
+    if (bytes != NULL && WideCharToMultiByte(CP_UTF8, 0, text, (int)chars, (char *)bytes, n, NULL, NULL) == n) {
+        free(text_bytes);
+        text_bytes = bytes;
+        text_used = (uint64_t)n;
+        text_at = at;
+    } else free(bytes);
+    GlobalUnlock(held);
+}
+
+/* The other program keeps its text: it is copied, never moved. */
+static DWORD drop_effect(POINTL screen, DWORD allowed, POINT *inside) {
+    POINT at = {screen.x, screen.y};
+    ScreenToClient(drop_window, &at);
+    *inside = at;
+    if ((allowed & DROPEFFECT_COPY) == 0) return DROPEFFECT_NONE;
+    return drag_files || (drag_text && PtInRect(&text_room, at)) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+}
+
+static HRESULT STDMETHODCALLTYPE target_query(IDropTarget *self, REFIID id, void **out) {
+    if (out == NULL) return E_POINTER;
+    *out = IsEqualIID(id, &IID_IUnknown) || IsEqualIID(id, &IID_IDropTarget) ? self : NULL;
+    return *out == NULL ? E_NOINTERFACE : S_OK;
+}
+
+/* It lives as long as the program. */
+static ULONG STDMETHODCALLTYPE target_count(IDropTarget *self) { (void)self; return 1; }
+
+static HRESULT STDMETHODCALLTYPE target_enter(IDropTarget *self, IDataObject *data, DWORD keys, POINTL at, DWORD *effect) {
+    (void)self; (void)keys;
+    POINT inside;
+    drag_files = has_format(data, CF_HDROP);
+    drag_text = !drag_files && has_format(data, CF_UNICODETEXT);
+    *effect = drop_effect(at, *effect, &inside);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE target_over(IDropTarget *self, DWORD keys, POINTL at, DWORD *effect) {
+    (void)self; (void)keys;
+    POINT inside;
+    *effect = drop_effect(at, *effect, &inside);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE target_leave(IDropTarget *self) {
+    (void)self;
+    drag_files = drag_text = FALSE;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE target_drop(IDropTarget *self, IDataObject *data, DWORD keys, POINTL at, DWORD *effect) {
+    POINT inside;
+    /* Some programs offer something else in the end than they did before. */
+    target_enter(self, data, keys, at, effect);
+    drop_effect(at, *effect, &inside);
+    if (*effect != DROPEFFECT_NONE) {
+        FORMATETC want = {drag_files ? CF_HDROP : CF_UNICODETEXT, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        STGMEDIUM got = {0};
+        if (SUCCEEDED(IDataObject_GetData(data, &want, &got))) {
+            if (got.tymed == TYMED_HGLOBAL && got.hGlobal != NULL) {
+                if (drag_files) keep_dropped((HDROP)got.hGlobal);
+                else keep_text(got.hGlobal, inside);
+            }
+            ReleaseStgMedium(&got);
+            SetForegroundWindow(drop_window);
+            /* So that the app looks at once. */
+            PostMessageW(drop_window, WM_NULL, 0, 0);
+        } else *effect = DROPEFFECT_NONE;
+    }
+    drag_files = drag_text = FALSE;
+    return S_OK;
+}
+
+static IDropTargetVtbl target_calls = {target_query, target_count, target_count, target_enter, target_over, target_leave, target_drop};
+static IDropTarget drop_target = {&target_calls};
+
 static LRESULT CALLBACK drop_proc(HWND window, UINT message, WPARAM wide, LPARAM low) {
     WNDPROC next = drop_next;
     if (message == WM_DROPFILES) {
@@ -490,6 +589,11 @@ static LRESULT CALLBACK drop_proc(HWND window, UINT message, WPARAM wide, LPARAM
         DragFinish((HDROP)wide);
         SetForegroundWindow(window);
         return 0;
+    }
+    if (message == WM_DESTROY && drag_ready) {
+        RevokeDragDrop(window);
+        OleUninitialize();
+        drag_ready = FALSE;
     }
     if (message == WM_NCDESTROY) {
         drop_window = NULL;
@@ -603,6 +707,11 @@ int64_t ide_dialog_dropped(uint8_t *out, uint64_t out_cap) {
         drop_next = (WNDPROC)GetWindowLongPtrW(window, GWLP_WNDPROC);
         if (drop_next == NULL || SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)drop_proc) == 0) return FAILED_CODE;
         drop_window = window;
+        /* Without the newer way, which also takes text, files still come as a message. */
+        if (SUCCEEDED(OleInitialize(NULL))) {
+            drag_ready = SUCCEEDED(RegisterDragDrop(window, &drop_target));
+            if (!drag_ready) OleUninitialize();
+        }
         DragAcceptFiles(window, TRUE);
     }
     uint64_t used = drop_used;
@@ -612,4 +721,25 @@ int64_t ide_dialog_dropped(uint8_t *out, uint64_t out_cap) {
     drop_paths = NULL;
     drop_used = 0;
     return (int64_t)used;
+}
+
+/* Where text may be dropped, in pixels from the corner of the window's inside. Nowhere when it is empty. */
+int64_t ide_dialog_text_room(int64_t left, int64_t top, int64_t right, int64_t bottom) {
+    text_room = (RECT){(LONG)left, (LONG)top, (LONG)right, (LONG)bottom};
+    return 0;
+}
+
+/* Text dropped since the last call: how far it is from the left and the top, four bytes each with the lowest
+ * first, and then the text. With too little room in `out` it stays, and the room that is needed comes back. */
+int64_t ide_dialog_dropped_text(uint8_t *out, uint64_t out_cap) {
+    if (text_bytes == NULL) return 0;
+    uint64_t need = text_used + 8u;
+    if (need > out_cap) return (int64_t)need;
+    int32_t at[2] = {text_at.x, text_at.y};
+    memcpy(out, at, sizeof at);
+    memcpy(out + 8, text_bytes, (size_t)text_used);
+    free(text_bytes);
+    text_bytes = NULL;
+    text_used = 0;
+    return (int64_t)need;
 }

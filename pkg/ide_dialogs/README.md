@@ -1,7 +1,7 @@
 # ide_dialogs
 
 The system's dialogs for opening and saving files and for choosing a folder, its trash, and showing a file in its file
-manager. It also tells which files were dropped on the window, and copies the access rules and the hidden flag of a file. Windows only so far; elsewhere they answer `Unsupported`.
+manager. It also tells which files and what text were dropped on the window, and copies the access rules and the hidden flag of a file. Windows only so far; elsewhere they answer `Unsupported`.
 
 `ui.desktop` from the Blood repository has the same dialogs, also for macOS, but Blood 0.0.26 refuses to
 compile its C source on Windows ("inline assembly keyword `__asm__` is not allowed on MSVC x86

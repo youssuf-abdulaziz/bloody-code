@@ -22,6 +22,10 @@ pub service Dialogs {
     fn prefers_still() -> bool
     /// Files and folders dropped on the window since the last call. Cheap enough to ask all the time.
     fn dropped() -> Vec<str>
+    /// Where on the window text may be dropped from now on: nowhere when that is empty.
+    fn take_text_in(room: Room)
+    /// Text of another program dropped there since the last call. Cheap enough to ask all the time.
+    fn dropped_text() -> Option<DroppedText>
     /// Where the window is. `.None` without a window, or when the system does not say.
     fn window_place() -> Option<Place>
     /// Puts the window there. False while there is no window yet.
@@ -63,6 +67,22 @@ pub enum DialogError {
     Failed
 }
 
+/// A part of the inside of the window, in pixels from its corner.
+@derive(Copy)
+pub struct Room {
+    pub left: i64 = 0i64
+    pub top: i64 = 0i64
+    pub right: i64 = 0i64
+    pub bottom: i64 = 0i64
+}
+
+/// Text that was dropped, and where: pixels from the left and the top of the window's inside.
+pub struct DroppedText {
+    pub x: i64
+    pub y: i64
+    pub text: str
+}
+
 /// The C side. Paths come back as UTF-8, each followed by a NUL.
 pub extern service DialogSys {
     fn open(dir: [u8], mut out: [u8]) -> i64 = "ide_dialog_open"
@@ -73,6 +93,8 @@ pub extern service DialogSys {
     fn light() -> i64 = "ide_dialog_light"
     fn still() -> i64 = "ide_dialog_still"
     fn dropped(mut out: [u8]) -> i64 = "ide_dialog_dropped"
+    fn text_room(left: i64, top: i64, right: i64, bottom: i64) -> i64 = "ide_dialog_text_room"
+    fn dropped_text(mut out: [u8]) -> i64 = "ide_dialog_dropped_text"
     fn place(mut out: [u8]) -> i64 = "ide_dialog_place"
     fn put(left: i64, top: i64, right: i64, bottom: i64, maximized: i64) -> i64 = "ide_dialog_put"
     fn own_rules(path: [u8]) -> i64 = "ide_dialog_own_rules"
@@ -141,6 +163,15 @@ pub layer Dialogs.Live: Dialogs needs { DialogSys } {
         let out: Vec<u8> = std.Vec.filled(need.to_u64(), 0u8)
         let n = DialogSys.dropped(mut out)
         try { split_paths(out, n)? } catch { DialogError.Unsupported => [], DialogError.NoTrash => [], DialogError.Failed => [] }
+    }
+    fn take_text_in(room: Room) { let _ = DialogSys.text_room(room.left, room.top, room.right, room.bottom) }
+    fn dropped_text() -> Option<DroppedText> {
+        let none: Vec<u8> = []
+        let need = DialogSys.dropped_text(mut none)
+        if need <= 8i64 { return .None }
+        let out: Vec<u8> = std.Vec.filled(need.to_u64(), 0u8)
+        if DialogSys.dropped_text(mut out) != need { return .None }
+        .Some(DroppedText { x: number_at(out, 0u64), y: number_at(out, 4u64), text: std.text.from_utf8_lossy(out[8u64..]) })
     }
     fn window_place() -> Option<Place> {
         let out: Vec<u8> = std.Vec.filled(20u64, 0u8)

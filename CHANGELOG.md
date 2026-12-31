@@ -3,6 +3,7 @@
 ## Not released yet
 
 - **Safety:** on Windows a saved file keeps its own access rules and its hidden flag. When that is not possible, the app asks before it saves.
+- **Editor:** on Windows, text dragged from another program can be dropped into a file.
 - **Safety:** a program or a language server with endless output no longer fills the memory.
 - **Accessibility:** the app follows the Windows setting that turns off animations.
 - **Look:** a new logo for the app icon, the welcome screen, the setup program and the README.

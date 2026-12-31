@@ -242,6 +242,33 @@ fn App.take_dropped(mut s: App) -> bool needs { ide_dialogs.Dialogs } {
     true
 }
 
+/// Where the text is on the window: left, top, right and bottom. Empty while something lies on top of it.
+fn App.text_room(s: App) -> (f32, f32, f32, f32) {
+    if s.question is .Some(_) || s.closing is .Some(_) || s.prefs is .Some(_) || s.pick is .Some(_) || s.bar is .Some(_) || s.keys_shown || s.tree.menu is .Some(_) { return (0.0, 0.0, 0.0, 0.0) }
+    let top = MAIN_TOP + s.banner_height()
+    (s.main_left(), top, s.width, top + s.editor_height())
+}
+
+/// Pastes text that was dragged here from another program where it was dropped. Returns whether there was any.
+fn App.take_dropped_text(mut s: App, scale: f32) -> bool needs { ide_dialogs.Dialogs } {
+    let room = s.text_room()
+    ide_dialogs.Dialogs.take_text_in(ide_dialogs.Room { left: (room.0 * scale).to_i64(), top: (room.1 * scale).to_i64(), right: (room.2 * scale).to_i64(), bottom: (room.3 * scale).to_i64() })
+    let .Some(got) = ide_dialogs.Dialogs.dropped_text() else { return false }
+    // Something came in front of it meanwhile.
+    if room.2 <= room.0 || scale <= 0.0 { return false }
+    s.finish_composing()
+    s.end_edit(false)
+    s.focus = .Editor
+    s.refocus = true
+    s.status = ""
+    let at = s.position_at(got.x.to_f32() / scale - room.0, got.y.to_f32() / scale - room.1)
+    let i = s.active
+    s.docs[i].move_to(at, false)
+    s.type_text(s.docs[i].fitted(if got.text.contains("\r\n") { got.text.replace("\r\n", "\n") } else { got.text }))
+    s.settle()
+    true
+}
+
 fn App.open_dropped(mut s: App, paths: Vec<str>) needs { std.sys.Fs } {
     s.refocus = true
     if paths.len() == 1u64 && is_folder(paths[0u64]) { s.switch_folder(paths[0u64]) } else {
