@@ -159,6 +159,9 @@ fn App.add_document(mut s: App, move d: Document) {
     if blank { s.drop_backup(0u64); s.docs.clear() }
     s.next_id += 1u64
     d.id = s.next_id
+    let kept: Vec<OpenFile> = []
+    for f in move std.mem.take(mut s.absent) { if f.path != d.path { kept.push(move f) } }
+    s.absent = move kept
     s.docs.push(move d)
     s.configure(s.docs.len() - 1u64)
     s.select_tab(s.docs.len() - 1u64)
@@ -232,7 +235,7 @@ fn App.remove_document(mut s: App, id: u64) {
     s.dragging = false
     if s.docs.len() == 0u64 {
         s.next_id += 1u64
-        s.docs.push(Document.new("", ""))
+        s.docs.push(blank_document())
         s.configure(0u64)
         s.docs[0].id = s.next_id
     }
@@ -269,6 +272,7 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
         .Open => s.open_files()
         .OpenFolder => s.choose_folder()
         .OpenSettings { project } => s.open_settings(project)
+        .SwitchFolder { path } => s.switch_folder(path)
         .OpenFromTree { path, keep } => s.open_from_tree(path, keep)
         .Save { id, how, closing } => {
             // A save that failed, or a name that was not given, calls off the rest of the closing.

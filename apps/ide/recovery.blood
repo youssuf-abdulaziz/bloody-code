@@ -19,6 +19,8 @@ enum Job {
     Remove { path: str }
     /// Removes what an app that died left, except copies that could not be read. Restored text has to be written again first.
     RemoveOld { old: OldBackup, restored: bool }
+    /// Writes down what is open.
+    Remember { path: str, space: Space }
     /// The user saved or discarded everything, so no copy is needed any more.
     Finish
 }
@@ -191,7 +193,7 @@ fn App.drop_backup(mut s: App, i: u64) {
 /// Forgets copies that were not written yet.
 fn App.drop_copies(mut s: App) {
     let rest: Vec<Job> = []
-    for job in move std.mem.take(mut s.jobs) { if job is .RemoveOld { .. } { rest.push(move job) } }
+    for job in move std.mem.take(mut s.jobs) { if job is .RemoveOld { .. } || job is .Remember { .. } { rest.push(move job) } }
     rest.push(.Finish)
     s.jobs = move rest
 }
@@ -286,6 +288,8 @@ fn Writer.run(mut w: Writer, move job: Job) -> bool needs { std.sys.Fs } {
         }
         .Remove { path } => { w.settle(path); std.sys.Fs.remove(path) ?? () }
         .RemoveOld { old, restored } => { if restored { w.waiting.push(move old) } else { remove_old(old) } }
+        // The next change tries again.
+        .Remember { path, space } => { let _ = write_space(path, move space) ?? () }
         .Finish => w.missing.clear()
     }
     if w.missing.len() == 0u64 { for old in move std.mem.take(mut w.waiting) { remove_old(old) } }

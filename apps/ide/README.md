@@ -56,6 +56,12 @@ only your own file can set. Other names are
 left alone. A bar says when a file has a mistake, and the last good version stays in use. Files that show their own
 indentation keep it.
 
+Without a file or folder on the command line, the app opens the folder it had last, with its tabs, carets, side bar and
+terminal. Every folder has its own, and changing the folder closes the tabs of the one before, except those with unsaved
+changes. A window opened for single files leaves this alone. It is kept in `session.json` beside the copies of unsaved text
+described below, written about every two seconds. With no file open a welcome screen lists the last eight folders.
+`Ctrl+Tab` goes to the tab used last and, while `Ctrl` stays down, further back; `Shift` turns round.
+
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
 Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
 common one is used throughout. A file that another program changed is only

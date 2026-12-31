@@ -1,0 +1,287 @@
+namespace ide
+
+// Remembers which files were open in every folder, and opens them again. Another thread writes this down
+// every few seconds, so it is there after a crash too.
+
+const SESSION_NAME: str = "session.json"
+const REMEMBER_EVERY_NS: u64 = 2_000_000_000u64
+/// Folders that are remembered, and how many of them the welcome screen lists.
+const MAX_SPACES: u64 = 50u64
+const MAX_LISTED: u64 = 8u64
+
+@derive(Eq, std.Json)
+struct OpenFile {
+    path: str
+    line: u64
+    col: u64
+    anchor_line: u64
+    anchor_col: u64
+    /// The first line on screen.
+    top: u64
+    preview: bool
+}
+
+/// What was open in one folder, or without one when `folder` is empty.
+@derive(Eq, std.Json)
+struct Space {
+    folder: str
+    files: Vec<OpenFile>
+    /// The file that was shown; empty when it had no name.
+    shown: str
+    sidebar: bool
+    terminal: bool
+}
+
+/// The whole file. The window that was used last comes first.
+@derive(std.Json)
+struct Spaces { spaces: Vec<Space> }
+
+fn read_spaces(path: str) -> Vec<Space> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path.len() == 0u64 || !std.sys.Fs.exists(path)? { return [] }
+    try {
+        let text = std.sys.Fs.read_text(path)?
+        let all: Spaces = std.json.decode<Spaces>(text)?
+        return move all.spaces
+    } catch {
+        std.sys.IoError { kind, path: at, .. } => fail std.sys.IoError { kind, path: at }
+        // Damaged, or from another version. The next write starts a new file, so this one is set aside.
+        std.Malformed { .. } => std.sys.Fs.rename(path, "${path}.bad")?
+        std.json.Bad { .. } => std.sys.Fs.rename(path, "${path}.bad")?
+    }
+    []
+}
+
+/// Windows does not tell capitals apart.
+fn same_folder(a: str, b: str) -> bool { a == b || (std.os.target() is .Windows && a.lower() == b.lower()) }
+
+/// Puts `space` first in the file. Other windows write to it too, so it is locked and read again.
+fn write_space(path: str, move space: Space) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder_of(path))?
+    let held = take_lock(folder_of(path), .Exclusive)
+    let done: Result<(), std.sys.IoError> = try { put_first(path, move space)? }
+    if move held is .Some(fd) { std.sys.Fs.close(move fd) ?? () }
+    if done is .Err(e) { fail e }
+}
+
+fn put_first(path: str, move space: Space) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let kept: Vec<Space> = []
+    let folder = space.folder.clone()
+    kept.push(move space)
+    for old in move read_spaces(path)? { if !same_folder(old.folder, folder) && kept.len() < MAX_SPACES { kept.push(move old) } }
+    std.sys.Fs.write(path, std.bytes.of_str(std.json.encode(Spaces { spaces: move kept })))?
+}
+
+/// The file with all of this, beside the copies of unsaved text.
+fn session_path(backups: Option<str>) -> str {
+    let .Some(root) = backups else { return "" }
+    join_path(folder_of(root), SESSION_NAME)
+}
+
+fn App.space(s: App) -> Space {
+    let files: Vec<OpenFile> = []
+    for d in s.docs {
+        if d.path.len() == 0u64 || d.gone { continue }
+        files.push(OpenFile { path: d.path.clone(), line: d.caret.line, col: d.caret.col, anchor_line: d.anchor.line, anchor_col: d.anchor.col, top: d.vp.first_line, preview: d.preview })
+    }
+    for f in s.absent {
+        let open = false
+        for o in files { if o.path == f.path { open = true } }
+        if !open { files.push(f.clone()) }
+    }
+    Space { folder: s.tree.root.clone(), files, shown: s.docs[s.active].path.clone(), sidebar: s.sidebar_open, terminal: s.terminal_open }
+}
+
+/// Has what is open now written down when it changed. With `at_once` in any case, because another window
+/// may have written about the same folder since.
+fn App.remember(mut s: App, at_once: bool) {
+    // A window for single files leaves alone what was open before.
+    if s.session_file.len() == 0u64 || (s.for_files && s.tree.root.len() == 0u64) { return }
+    if !at_once && now() < s.next_remember { return }
+    s.next_remember = now() + REMEMBER_EVERY_NS
+    let space = s.space()
+    if !at_once { if s.remembered is .Some(old) { if old == space { return } } }
+    s.remembered = .Some(s.space())
+    s.jobs.push(.Remember { path: s.session_file.clone(), space })
+}
+
+/// Opens the files of a space next to those that are open. Deleted ones are left out.
+fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
+    let first = s.docs[s.active].id
+    for f in space.files {
+        if s.tab_of(f.path) is .Some(_) { continue }
+        let d = try {
+            let now = look_up(f.path)?.1
+            if now is .None && (is_folder(folder_of(f.path)) || (space.folder.len() > 0u64 && is_under(f.path, space.folder))) { continue }
+            let .Some(stamp) = now else { fail std.sys.IoError { kind: .NotFound, path: f.path.clone() } }
+            if stamp.len > LARGE_FILE { s.status = "${file_name(f.path)} is large, so it was not opened again"; continue }
+            // A file that brings the app down must not do so at every start.
+            std.sys.Fs.write(s.opening_mark(), std.bytes.of_str(f.path)) ?? ()
+            open_document(f.path)?
+        } catch {
+            // On a drive that is away, or locked by another program.
+            std.sys.IoError { .. } => { s.absent.push(f.clone()); continue }
+            std.Malformed { .. } => continue
+        }
+        d.caret = d.clamped(pos(f.line, f.col))
+        d.anchor = d.clamped(pos(f.anchor_line, f.anchor_col))
+        d.vp.first_line = std.num.min<u64>(f.top, d.buffer.line_count() - 1u64)
+        d.preview = f.preview
+        s.add_document(move d)
+    }
+    for i in 0u64..s.docs.len() { if s.docs[i].path.len() > 0u64 && s.docs[i].path == space.shown { s.select_tab(i) } }
+    for i in 0u64..s.docs.len() { if s.docs[i].id > first && i != s.active { s.docs[i].unseen = true } }
+    // This one is drawn first, which can go wrong too.
+    if space.shown.len() > 0u64 { std.sys.Fs.write(s.opening_mark(), std.bytes.of_str(s.docs[s.active].path)) ?? () }
+    s.set_sidebar(space.sidebar)
+    s.terminal_open = space.terminal
+    s.focus = if s.welcome() && s.tree.root.len() > 0u64 && s.sidebar_open { .Tree } else { .Editor }
+    s.refocus = true
+    s.relayout()
+    if s.width > 0.0 { s.reveal_caret() }
+}
+
+/// Opens what was open before: in the folder from the command line, or in the last window when nothing was named.
+fn App.reopen_last(mut s: App) needs { std.sys.Fs } {
+    let spaces: Vec<Space> = read_spaces(s.session_file) ?? []
+    for old in spaces { if old.folder.len() > 0u64 && s.folders.len() < MAX_LISTED { s.folders.push(old.folder.clone()) } }
+    if s.for_files && s.tree.root.len() == 0u64 { return }
+    if s.tree.root.len() == 0u64 && spaces.len() > 0u64 && spaces[0].folder.len() > 0u64 {
+        if !is_folder(spaces[0].folder) {
+            s.status = "${spaces[0].folder} is gone or cannot be read"
+            // It stays the last folder until another one is opened.
+            s.for_files = true
+            return
+        }
+        s.open_folder(spaces[0].folder)
+    }
+    let named: Option<u64> = if s.for_files { .Some(s.docs[s.active].id) } else { .None }
+    let culprit = std.sys.Fs.read_text(s.opening_mark()) ?? ""
+    for old in move spaces {
+        if !same_folder(old.folder, s.tree.root) { continue }
+        let files: Vec<OpenFile> = []
+        for f in move std.mem.take(mut old.files) { if f.path != culprit { files.push(move f) } }
+        old.files = move files
+        s.reopen(old)
+        if culprit.len() > 0u64 { s.status = "${file_name(culprit)} was not opened again, because the app stopped while it opened it" }
+    }
+    if named is .Some(id) { if s.index_of(id) is .Some(i) { s.select_tab(i) } }
+}
+
+fn App.opening_mark(s: App) -> str { "${s.session_file}.opening" }
+
+/// The window is there with everything in it.
+fn App.opened_well(s: App) needs { std.sys.Fs } { if s.session_file.len() > 0u64 { std.sys.Fs.remove(s.opening_mark()) ?? () } }
+
+/// Goes to another folder: closes the files of this one, except those with unsaved changes, and opens the
+/// ones that were open there.
+fn App.switch_folder(mut s: App, path: str) needs { std.sys.Fs } {
+    if !is_folder(path) { s.status = "${path} is gone or cannot be read"; return }
+    let real = std.sys.Fs.resolve(path) ?? path.clone()
+    if s.session_file.len() == 0u64 || same_folder(real, s.tree.root) { s.open_folder(path); return }
+    s.remember(true)
+    let here = s.space()
+    let others: Vec<Space> = []
+    for l in move std.mem.take(mut s.left) { if !same_folder(l.folder, here.folder) { others.push(move l) } }
+    others.push(move here)
+    s.left = move others
+    s.absent.clear()
+    let had_folder = s.tree.root.len() > 0u64
+    s.open_folder(path)
+    if had_folder {
+        let ids: Vec<u64> = []
+        for d in s.docs { if d.path.len() > 0u64 && !d.holds_unsaved() { ids.push(d.id) } }
+        for id in ids { s.remove_document(id) }
+    }
+    let known: Vec<str> = [real.clone()]
+    for f in s.folders { if !same_folder(f, real) && known.len() < MAX_LISTED { known.push(f.clone()) } }
+    s.folders = move known
+    let terminal = s.terminal_open
+    // What this window left may not be in the file yet.
+    let before: Option<Space> = .None
+    let stored: Vec<Space> = read_spaces(s.session_file) ?? []
+    for old in move stored { if same_folder(old.folder, s.tree.root) { before = .Some(move old) } }
+    for old in s.left { if same_folder(old.folder, s.tree.root) { before = .Some(old.clone()) } }
+    if before is .Some(old) { s.reopen(old) }
+    // The terminal that is running stays.
+    s.terminal_open = terminal || s.terminal_open
+    s.sidebar_open = true
+    s.relayout()
+    s.opened_well()
+}
+
+/// Whether no file is open and the welcome screen shows.
+fn App.welcome(s: App) -> bool { s.docs.len() == 1u64 && s.docs[0].blank && s.docs[0].path.len() == 0u64 && !s.docs[0].buffer.is_modified() && s.docs[0].decorations.preedit.len() == 0u64 }
+
+/// Tabs by last use, while `Ctrl` stays down after `Ctrl+Tab`.
+struct Cycle {
+    ids: Vec<u64>
+    at: u64
+}
+
+/// Notes that the shown tab was used, unless the user is still choosing one.
+fn App.note_used(mut s: App) {
+    if s.cycle is .Some(_) { return }
+    let id = s.docs[s.active].id
+    if s.used.len() > 0u64 && s.used[0] == id && s.used.len() <= s.docs.len() { return }
+    let kept: Vec<u64> = [id]
+    for u in s.used { if u != id && s.index_of(u) is .Some(_) { kept.push(u) } }
+    s.used = move kept
+}
+
+/// Shows the tab used before this one, and with each further step the one before that.
+fn App.cycle_tab(mut s: App, back: bool) {
+    let c = std.mem.take(mut s.cycle) ?? Cycle { ids: [], at: 0u64 }
+    if c.ids.len() == 0u64 {
+        s.note_used()
+        for u in s.used { if s.index_of(u) is .Some(_) { c.ids.push(u) } }
+        // Tabs that were never shown come last.
+        for d in s.docs { if !c.ids.contains(d.id) { c.ids.push(d.id) } }
+    }
+    let n = c.ids.len()
+    c.at = if back { (c.at + n - 1u64) % n } else { (c.at + 1u64) % n }
+    let id = c.ids[c.at]
+    s.cycle = .Some(move c)
+    if s.index_of(id) is .Some(i) { s.select_tab(i) }
+    s.refocus = true
+}
+
+/// What the welcome screen says about keys.
+const HINTS: Vec<(str, str)> = [("Go to a file", "Ctrl+P"), ("All commands", "Ctrl+Shift+P"), ("Find in the file", "Ctrl+F"), ("Terminal", "Ctrl+`"), ("Files", "Ctrl+B"), ("Settings", "Ctrl+,")]
+
+fn draw_welcome(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let area = v.style(ui.Style { bg: .Some(color(t.canvas)), clip_children: true })
+    let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 6.0) })
+    let head = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 6.0) })
+    let link = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(t.accent_fg)), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.hover)), radius: 3.0, pad: ui.Insets.xy(6.0, 4.0) })
+    let text = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(6.0, 4.0) })
+    v.col("welcome", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets { left: 40.0, top: 24.0, right: 24.0, bottom: 0.0 }, style: area }) { mut v =>
+        v.text("title", "Bloody Code", title)
+        v.text("start", "Start", head)
+        v.button_styled("new", "New File", link, .NewFile)
+        v.button_styled("file", "Open File...", link, .OpenFile)
+        v.button_styled("folder", "Open Folder...", link, .OpenFolder)
+        if s.tree.root.len() == 0u64 && s.folders.len() > 0u64 {
+            v.text("recent", "Recent folders", head)
+            v.col("folders", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                for i in 0u64..s.folders.len() {
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                        let name = file_name(s.folders[i])
+                        v.button_styled("open", if name.len() > 0u64 { name } else { s.folders[i].clone() }, link, .OpenRecent { index: i })
+                        v.text("where", folder_of(s.folders[i]), text)
+                    }
+                }
+            }
+        }
+        v.text("keys", "Keys", head)
+        let mac = std.os.target() is .MacOs
+        v.col("hints", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            for i in 0u64..HINTS.len() {
+                let (what, keys) = HINTS[i]
+                v.row_ix(i, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    v.text_box("what", what, .Fixed { pt: 140.0 }, .Hug, text)
+                    v.text("key", if mac && keys != "Ctrl+`" { keys.replace("Ctrl", "Cmd") } else { keys.clone() }, text)
+                }
+            }
+        }
+    }
+}
