@@ -56,26 +56,21 @@ fn tree_reply(s: App, e: ui.InputEvent) -> ui.Reply<Msg> {
 fn draw_sidebar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let side = v.style(ui.Style { bg: .Some(color(t.surface)), clip_children: true })
     let title = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0), clip_children: true })
-    let button = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_secondary)), hover_bg: .Some(color(t.active)), bg: .Some(ui.Color.clear()), radius: 3.0, pad: ui.Insets.xy(6.0, 3.0) })
     v.col("sidebar", ui.Box { w: .Fixed { pt: s.sidebar_width() }, h: .Fill, style: side }) { mut v =>
         let open = s.tree.root.len() > 0u64
-        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TAB_BAR_H }, align: .Center, gap: 2.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TAB_BAR_H }, align: .Center, pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
             v.text_box("title", if open { s.tree.name() } else { "EXPLORER" }, .Fill, .Hug, title)
             if open {
-                v.button_styled("open", "Open", button, .OpenFolder)
-            }
-        }
-        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
-        v.row("buttons", ui.Box { w: .Fill, h: .Fixed { pt: TREE_BUTTONS_H }, align: .Center, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            if open {
-                v.button_styled("file", "New File", button, .TreeAct { act: .NewFile })
-                v.button_styled("folder", "New Folder", button, .TreeAct { act: .NewFolder })
-                // The list of commands has these too.
-                if s.sidebar_width() >= 260.0 {
-                    v.button_styled("refresh", "Refresh", button, .RefreshTree)
-                    v.button_styled("collapse", "Collapse", button, .CollapseTree)
-                    v.describe_label("Collapse All Folders")
-                }
+                let ink = color(t.text_secondary)
+                let over = color(t.active)
+                icon_button(mut v, "file", .NewFile, "New File", ICON_BUTTON, ink, over, .TreeAct { act: .NewFile })
+                tell_tip(s, .NewFile, mut v)
+                icon_button(mut v, "folder", .NewFolder, "New Folder", ICON_BUTTON, ink, over, .TreeAct { act: .NewFolder })
+                tell_tip(s, .NewFolder, mut v)
+                icon_button(mut v, "refresh", .Refresh, "Refresh", ICON_BUTTON, ink, over, .RefreshTree)
+                tell_tip(s, .Refresh, mut v)
+                icon_button(mut v, "collapse", .Collapse, "Collapse All Folders", ICON_BUTTON, ink, over, .CollapseTree)
+                tell_tip(s, .Collapse, mut v)
             }
         }
         v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
@@ -107,7 +102,8 @@ fn draw_tree_row(s: App, i: u64, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         v.describe_label(r.spoken())
         v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: mark })
         v.rect("indent", ui.Box { w: .Fixed { pt: 4.0 + 12.0 * r.depth.to_f32() }, h: .Fill })
-        quiet_text(mut v, "arrow", if !r.folder { "" } else if r.open { "▾" } else { "▸" }, .Fixed { pt: 16.0 }, .Hug, text)
+        if r.folder { draw_mark(mut v, "arrow", if r.open { .Open } else { .Shut }, color(t.text_secondary)) } else { v.rect("arrow", ui.Box { w: .Fixed { pt: MARK }, h: .Fill }) }
+        v.rect("gap", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill })
         quiet_text(mut v, "name", r.name, .Hug, .Hug, text)
     }
 }
@@ -117,10 +113,9 @@ fn edit_name(move change: ui.FieldChange) -> Msg { .EditName { change: move chan
 /// The row where a new name is typed.
 fn draw_name_field(s: App, r: TreeRow, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let .Some(e) = s.tree.edit else { return }
-    let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
     let look = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if e.field.value.len() == 0u64 { t.text_muted } else { t.text_primary })), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(if e.failed { t.error } else { t.border_strong })), radius: 2.0, pad: ui.Insets.xy(3.0, 1.0) })
     v.row("edit", ui.Box { w: .Fill, h: .Fixed { pt: TREE_ROW_H }, align: .Center, pad: ui.Insets { left: 6.0 + 12.0 * r.depth.to_f32(), top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
-        quiet_text(mut v, "arrow", if r.folder { "▸" } else { "" }, .Fixed { pt: 13.0 }, .Hug, text)
+        if r.folder { draw_mark(mut v, "arrow", .Shut, color(t.text_secondary)) } else { v.rect("arrow", ui.Box { w: .Fixed { pt: MARK }, h: .Fill }) }
         v.text_field(NAME_KEY, "Name", e.field, ui.FieldSpec { h: .Fixed { pt: 20.0 }, style: look }, edit_name)
         v.on_key(.Enter, ui.Mods {}, .EndEdit { keep: true })
         v.on_key(.Tab, ui.Mods {}, .EndEdit { keep: true })
@@ -444,7 +439,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
             draw_status(s, t, mut v)
         }
         draw_edges(s, t, mut v)
-        if s.rail_width() > 0.0 { draw_rail_hint(s, t, mut v) }
+        draw_hints(s, t, mut v)
         if s.find.open { draw_find(s, t, mut v) }
         if s.help.shown is .Some(h) { draw_help(s, h, t, mut v) }
         if s.suggest.open { draw_suggest(s, t, mut v) }

@@ -180,9 +180,7 @@ fn draw_tab(s: App, i: u64, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         v.describe_label(s.spoken_tab(i))
         quiet_text(mut v, "name", s.tabs.list[i].label, .Fixed { pt: width - TAB_REST }, .Fixed { pt: TAB_LINE }, text)
         let dirty = s.docs[i].buffer.is_modified()
-        let close = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(if dirty { t.dirty_dot } else { t.text_muted })), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), radius: 3.0, pad: ui.Insets.xy(0.0, 3.0) })
-        v.button_box("close", if dirty { "●" } else { "×" }, .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, close, .CloseTab { id: .Some(s.docs[i].id) })
-        v.describe_label("Close ${s.docs[i].name()}")
+        icon_button(mut v, "close", if dirty { .Dot } else { .Close }, "Close ${s.docs[i].name()}", ICON_BUTTON, color(if dirty { t.dirty_dot } else { t.text_muted }), color(t.active), .CloseTab { id: .Some(s.docs[i].id) })
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
         // The wheel goes to the topmost part only.

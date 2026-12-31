@@ -395,6 +395,10 @@ fn find_keys(mut v: ui.View<Msg>) {
     v.on_key(.Char { ch: 'r' }, m, .Find { act: .Regex })
 }
 
+fn find_icon(mut v: ui.View<Msg>, t: ide_theme.Theme, key: str, i: Icon, name: str, w: f32, move act: FindAct) {
+    icon_button(mut v, key, i, name, w, color(t.text_secondary), color(t.active), .Find { act: move act })
+}
+
 fn find_button(mut v: ui.View<Msg>, t: ide_theme.Theme, key: str, label: str, name: str, w: f32, move act: FindAct) {
     let look = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(t.text_secondary)), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), radius: 3.0, pad: ui.Insets.xy(0.0, 3.0) })
     v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 22.0 }, look, .Find { act: move act })
@@ -425,7 +429,7 @@ fn draw_find(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     v.col(FIND_KEY, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.f32.max(s.width - w - FIND_RIGHT, 0.0), top: MAIN_TOP + s.banner_height() + FIND_TOP, right: 0.0, bottom: 0.0 }, style: place }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: s.find_height() }, gap: FIND_GAP, style: panel }) { mut v =>
             v.row("find", ui.Box { w: .Fill, h: .Fixed { pt: FIND_ROW_H }, align: .Center, gap: 2.0 }) { mut v =>
-                find_button(mut v, t, "more", if f.replace { "▾" } else { "▸" }, "Toggle Replace", 20.0, .ShowReplace)
+                find_icon(mut v, t, "more", if f.replace { .Open } else { .Shut }, "Toggle Replace", 20.0, .ShowReplace)
                 v.text_field("term", "Find", f.term, ui.FieldSpec { h: .Fixed { pt: 26.0 }, style: field }, send_term)
                 v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { field_reply(e, false) })
                 v.on_key(.Enter, ui.Mods {}, .Find { act: .Next })
@@ -441,10 +445,10 @@ fn draw_find(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                     find_toggle(mut v, t, "regex", ".*", "Use Regular Expression", f.regex, .Regex)
                 }
                 if w >= 270.0 {
-                    find_button(mut v, t, "previous", "↑", "Previous Match", 22.0, .Previous)
-                    find_button(mut v, t, "next", "↓", "Next Match", 22.0, .Next)
+                    find_icon(mut v, t, "previous", .Up, "Previous Match", 22.0, .Previous)
+                    find_icon(mut v, t, "next", .Down, "Next Match", 22.0, .Next)
                 }
-                find_button(mut v, t, "close", "×", "Close", 22.0, .Close)
+                find_icon(mut v, t, "close", .Close, "Close", 22.0, .Close)
             }
             if f.replace {
                 v.row("replace", ui.Box { w: .Fill, h: .Fixed { pt: FIND_ROW_H }, align: .Center, gap: 2.0 }) { mut v =>

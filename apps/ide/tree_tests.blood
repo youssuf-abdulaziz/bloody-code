@@ -307,7 +307,7 @@ test "the buttons above the tree give the keyboard back" {
         b.read_tree()
         for name in ["refresh", "collapse"] {
             b.w.input_with(mut b.s, .Focus { id: pane_id(.Editor) }, no_terminal, on)
-            let id = ui.key("window").child("root").child("middle").child("sidebar").child("head").child(name)
+            let id = ui.key("window").child("root").child("middle").child("sidebar").child("head").child(name).child("button")
             b.w.input_with(mut b.s, .Focus { id }, no_terminal, on)
             b.key(.Enter, ui.Mods {})
             b.serve_all()

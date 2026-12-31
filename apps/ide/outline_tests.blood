@@ -193,7 +193,7 @@ test "the outline follows the caret, filters, and goes to a symbol" {
         b.s.set_sidebar(true)
         let before = b.s.tree_rows()
         b.frame()
-        b.click_id(outline_part("head"))
+        b.click_id(outline_part("title").child("head"))
         assert b.s.outline.open && b.s.focus == .Editor && b.s.tree_rows() < before
         assert b.outlined() == "*one two "
         b.click(5.0, 3.0, false)
@@ -212,7 +212,7 @@ test "the outline follows the caret, filters, and goes to a symbol" {
         assert b.s.focus == .Editor && b.caret() == (2u64, 3u64)
         b.click_id(outline_part("rows").index(0u64))
         assert b.s.focus == .Editor && b.caret() == (0u64, 3u64)
-        b.click_id(outline_part("head"))
+        b.click_id(outline_part("title").child("head"))
         assert !b.s.outline.open && b.s.tree_rows() == before
         // Another file has its own, and one that is not Blood has none.
         b.s.set_outline(true)

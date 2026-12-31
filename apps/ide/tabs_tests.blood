@@ -68,7 +68,7 @@ test "closing tabs with the mouse leaves the strip where it is" {
     b.s.tabs.first = 0u64
     b.frame()
     let want = b.s.docs[2].id
-    b.click_id(strip().index(1u64).child("close"))
+    b.click_id(strip().index(1u64).child("close").child("button"))
     assert b.s.docs.len() == 12u64 && b.s.tabs.first == 0u64 && b.s.docs[1].id == want
     // The names that moved up are not measured again.
     for t in b.s.tabs.list { assert t.measured }

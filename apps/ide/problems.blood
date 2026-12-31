@@ -170,10 +170,9 @@ fn draw_problems(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             let .Some((path, m)) = s.problem_in(row) else { break }
             let on = row == s.problems.at
             let look = v.style(ui.Style { bg: .Some(if on { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(color(if on { t.active } else { t.hover })), clip_children: true })
-            let dot = v.style(ui.Style { bg: .Some(color(severity_color(t, m.severity))), radius: 4.0 })
             v.row_ix(row, ui.Box { w: .Fill, h: .Fixed { pt: PROBLEM_ROW_H }, align: .Center, gap: 10.0, pad: ui.Insets.xy(16.0, 0.0), style: look }) { mut v =>
-                v.rect("mark", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
                 v.describe_label(s.spoken_problem(row))
+                draw_mark(mut v, "mark", severity_icon(m.severity), color(severity_color(t, m.severity)))
                 quiet_text(mut v, "message", first_line(m.message), .Fill, .Fixed { pt: 18.0 }, text)
                 quiet_text(mut v, "place", "${s.short_path(path)}  ${m.range.start.line + 1u64}:${m.range.start.col + 1u64}", .Hug, .Hug, dim)
             }
