@@ -28,7 +28,7 @@ This is a check of the code and its tests against the documents, not yet the ful
 | 7. Terminal | Partly | Pasting into PowerShell is open. After a clean `exit` the panel closes, as in VS Code, instead of keeping the last screen as the MVP says |
 | 8. Command palette, quick open | Met | |
 | 9. Settings, themes, keys | Partly | Five settings, among them the font, can only be changed in the file, not on the settings page. `files.autoSave` is not on the page, and only `"off"` is accepted, as the MVP says |
-| 10. Saved state, recovery, changes on disk | Partly | The window's size and position are not kept. Saving does not keep hard links or, on Windows, the hidden flag and the file's own access rules |
+| 10. Saved state, recovery, changes on disk | Partly | Saving does not keep hard links or, on Windows, the hidden flag and the file's own access rules |
 | 11. Nothing blocks the window | Partly | Opening and saving files run on the window's thread, see [the architecture](#3-the-architecture). With 10 MB that takes 26 ms at most on a fast laptop, within the 50 ms |
 | 12. Keyboard, screen readers, platform | Partly | Names and roles are tested without a window. A real screen reader and less motion are open |
 | [Shortcuts](../mvp.md#commands-and-default-shortcuts-mvp) | Partly | All are bound as listed on Windows. `commands_tests` compares every shortcut that is shown with what it does. Three differ on macOS (Replace, Back, Forward) |
@@ -92,10 +92,10 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Budgets pass on every change | Partly | See above |
 | No known loss of data, 20 of 20 kills | Met | [20 of 20](measurements.md), nothing older than 1.3 s was lost |
 | 10 people use it for two weeks | Open | Needs Youssef |
-| A new contributor can build, test and package with the README alone | Missing | The README describes Phase 0 |
+| A new contributor can build, test and package with the README alone | Open | The README tells how; nobody new has tried it |
 | Release `0.1.0` | Missing | |
 
-In the scope, but not in the app: settings for the font and for saving by itself on the settings page, a package to install, "Open with" in Windows (a file on the command line works). The window's size is listed above.
+In the scope, but not in the app: settings for the font and for saving by itself on the settings page. The package to install is not signed.
 
 Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel, preview tabs, the guard for binary files and the mode for large files are in the MVP, although the roadmap also names them in Phase 2.
 

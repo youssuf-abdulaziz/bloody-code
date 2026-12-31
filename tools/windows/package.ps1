@@ -1,0 +1,26 @@
+# Builds Bloody Code for Windows x64 and packs it with its installer: dist\bloody-code-<version>-windows-x64.zip
+# and a file with its SHA-256. Needs Blood and LLVM, see the README. Works in Windows PowerShell 5.1 and PowerShell 7.
+param([string]$Out = '')
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+if (-not $Out) { $Out = Join-Path $root 'dist' }
+$line = Select-String -Path (Join-Path $root 'apps\ide\diary.blood') -Pattern 'const APP_VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"'
+if (-not $line) { throw 'APP_VERSION was not found in apps\ide\diary.blood.' }
+$version = $line.Matches[0].Groups[1].Value
+$name = "bloody-code-$version-windows-x64"
+$stage = Join-Path $Out $name
+$zip = "$stage.zip"
+foreach ($old in $stage, $zip, "$zip.sha256") { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force } }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+Push-Location $root
+try {
+    & blood build --release apps/ide -o (Join-Path $stage 'bloody-code.exe')
+    if ($LASTEXITCODE -ne 0) { throw "blood build ended with $LASTEXITCODE." }
+} finally { Pop-Location }
+foreach ($file in 'install.ps1', 'uninstall.ps1', 'Install.cmd', 'README.txt') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $stage }
+Set-Content -LiteralPath (Join-Path $stage 'version.txt') -Value $version -Encoding Ascii
+Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
+$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
+Set-Content -LiteralPath "$zip.sha256" -Value "$hash  $name.zip" -Encoding Ascii
+Write-Output "$zip"
+Write-Output "SHA-256 $hash"

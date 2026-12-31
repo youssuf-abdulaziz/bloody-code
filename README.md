@@ -1,5 +1,5 @@
 # Bloody Code
-**Status:** Phase 0 feasibility gates complete — **conditional pass** for Windows 11 x64 as the MVP target; Phase 1, the MVP, is [in progress](docs/phase-1/README.md).  
+**Status:** Phase 0 feasibility gates complete — **conditional pass** for Windows 11 x64 as the MVP target; Phase 1, the MVP, is [in progress](docs/phase-1/README.md): the editor works, and what is left is listed there.  
 **Working name:** Bloody Code (`bloody-code`, with a drop-in CLI shim named `code`).  
 **Baselines recorded on the development machine:** Blood `0.0.26`, VS Code `1.136.2`, Node `26.15.1`, Git `2.50.1`.  
 **Gate 0 report:** [docs/phase-0/report.md](docs/phase-0/report.md)
@@ -27,6 +27,45 @@ A second honesty constraint: **100% VS Code parity is not achievable or claimabl
 ## Strategy in one paragraph
 
 Build a small, fast, Blood-focused editor first (Phase 1). Make the editor engine itself strong enough for daily use (Phase 2). Match the VS Code workspace and CLI surfaces people depend on (Phase 3). Add declarative extensions such as themes, snippets, and grammars without running code (Phase 4). Only then add the procedural extension host, followed by debugging, source control, and the long compatibility burn-down to 1.0 (Phases 5–7).
+
+## Build, test, run and package
+
+For Windows 11 x64. Linux and macOS build the same way, but without file dialogs, the trash and a package.
+
+1. **Get the tools.** Git, LLVM (`clang.exe` and `lld-link.exe` on the `PATH`, for example with `winget install LLVM.LLVM`), and Blood `0.0.26`, the version that `workspace.blood` asks for:
+
+   ```powershell
+   Invoke-WebRequest -Uri 'https://blood-lang.org/install.ps1' -OutFile install-blood.ps1
+   powershell -ExecutionPolicy Bypass -File install-blood.ps1 -Version 0.0.26
+   ```
+
+   Open a new terminal, and `blood --version` says `0.0.26`.
+2. **Get the code and test it.** The first run also fetches Blood's own packages, and takes some minutes.
+
+   ```powershell
+   git clone https://github.com/youssuf-abdulaziz/bloody-code
+   cd bloody-code
+   blood check
+   blood test
+   blood lint
+   ```
+
+   One test by its name: `blood test apps/ide -k "part of the name"`. Tests that compare pictures of the window keep them in `fixtures/pictures`; when a change of the looks is meant, set `BLESS_PICTURES=1` for one run and look at what `git diff` says.
+3. **Run it.**
+
+   ```powershell
+   blood build --release apps/ide -o dist\bloody-code.exe
+   dist\bloody-code.exe fixtures\mvp-workspace
+   ```
+
+   What it can do, its settings and how to measure its speed are in [apps/ide/README.md](apps/ide/README.md).
+4. **Package it.** This makes `dist\bloody-code-<version>-windows-x64.zip` and its SHA-256. Unpacked, `Install.cmd` installs it for one user, with "Open with" in the Explorer and an entry in Settings > Apps for removing it.
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File tools\windows\package.ps1
+   ```
+
+Changes go in small pull requests with [Conventional Commits](https://www.conventionalcommits.org) and branches named after them, such as `feat/tab-colors`. [AGENTS.md](AGENTS.md) has the rules for the code, and [docs/phase-1](docs/phase-1/README.md) changes together with it.
 
 ## Phase 0 at a glance
 
@@ -104,4 +143,4 @@ Timelines assume **4–6 engineers** plus part-time design; they are indicative,
 
 ## Next action
 
-Review and sign off the [Gate 0 report](docs/phase-0/report.md) and the three ADRs, then finish the last gating task of Phase 1: live IME, clipboard and resize checks on Windows. The live typing test ([passed on Windows](docs/phase-0/evidence/s2_live_typing.txt)), the decoration benchmark, git/CI bring-up, `ui.terminal` lock and theme tokens are done. Do not start feature-complete or dogfood work until the live performance gates pass; see the [Phase 1 entry checklist](docs/phase-0/report.md#6-phase-1-entry-checklist).
+Finish [what is left of Phase 1](docs/phase-1/README.md#what-is-left). Three things need the owner: a license, agreement to the three ADRs, and people who use the app for two weeks.
