@@ -250,8 +250,8 @@ fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
 
 fn draw_suggested(word: str, i: u64, on: bool, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let row = v.style(ui.Style { bg: .Some(if on { color(t.accent_bg) } else { ui.Color.clear() }), hover_bg: .Some(color(if on { t.accent_bg } else { t.active })), radius: 3.0, clip_children: true })
-    let text = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(color(if on { t.text_on_accent } else { t.text_primary })) })
-    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: SUGGEST_ROW_H }, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v => v.text("word", word, text) }
+    let text = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(color(if on { t.text_on_accent } else { t.text_primary })), pad: ui.Insets.xy(0.0, 3.0) })
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: SUGGEST_ROW_H }, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v => v.text_box("word", word, .Fill, .Fill, text) }
     // On the press, because the editor loses the keyboard before the release.
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { if e.kind is .Down { button, .. } && button is .Left { .Send(.Suggest { act: .Take { index: i } }) } else { .Pass } })
 }
