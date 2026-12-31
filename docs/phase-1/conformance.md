@@ -34,7 +34,7 @@ The rows still have to be checked again on the released version 0.1.0. No later 
 | Layout of the window | Met | |
 | 1. Start, folder, files | Partly | Everything works on Windows. A clean Windows is open |
 | 2. Tabs and editor model | Met | |
-| 3. Editing | Partly | Text dragged in from another program is not taken. An input method is tested with made-up input only |
+| 3. Editing | Partly | Text dragged in from another program was not tried with a real mouse. An input method is tested with made-up input only |
 | 4. Find and replace | Met | |
 | 5. Go to line, back and forward | Met | |
 | 6. Blood | Met | A stopped server is started again or reported in a message with a button to restart it |
