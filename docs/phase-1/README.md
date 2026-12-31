@@ -40,6 +40,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Fields on the settings page for fonts, lists and paths | [#44](https://github.com/youssuf-abdulaziz/bloody-code/pull/44) |
 | Access rules and the hidden flag of a file on saving | [#47](https://github.com/youssuf-abdulaziz/bloody-code/pull/47) |
 | Limits for the queues, less motion | [#54](https://github.com/youssuf-abdulaziz/bloody-code/pull/54) |
+| Text dropped from other programs | [#55](https://github.com/youssuf-abdulaziz/bloody-code/pull/55) |
 | Setup program, portable version, packages for Linux, command `bloody-code`, icon | [#48](https://github.com/youssuf-abdulaziz/bloody-code/pull/48) |
 | New logo: icon, welcome screen, setup program | [#53](https://github.com/youssuf-abdulaziz/bloody-code/pull/53) |
 | Names for screen readers | [#34](https://github.com/youssuf-abdulaziz/bloody-code/pull/34) |
