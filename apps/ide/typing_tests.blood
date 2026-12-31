@@ -335,3 +335,36 @@ test "strings over several lines know where they end" {
     assert typing_in("a.rs", "fn f<|>", "'a").seen() == "fn f<'a|>"
     assert typing_in("a.sql", "-----|", "\n").seen() == "-----\n|"
 }
+
+test "several pasted lines start at the indentation that is there already" {
+    let b = typing("{\n    |\n}", "")
+    b.s.paste_text("    one\n    two")
+    assert b.seen() == "{\n    one\n    two|\n}"
+    // Undone in one step.
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "{\n    |\n}"
+    for (before, text, after) in [
+        ("|", "  one\n  two", "  one\n  two|"),
+        ("a |", "  one\n  two", "a   one\n  two|"),
+        ("  |", "  one", "    one|"),
+        // A block that is further in keeps its shape.
+        ("  |", "    one\n    two", "    one\n    two|"),
+        ("  |", "    one\n  two", "    one\n  two|"),
+        ("\t|", "    one\n    two", "\tone\n    two|"),
+        ("    |", "\t\tone\n\t\ttwo", "    \tone\n\t\ttwo|"),
+        ("  |", " \n", "  \n|"),
+    ] {
+        let b = typing(before, "")
+        b.s.paste_text(text)
+        assert b.seen() == after
+    }
+}
+
+test "a pause ends what one undo takes back" {
+    let b = typing("|", "")
+    b.keys("ab")
+    b.s.docs[0].typed_at = 0u64
+    b.keys("c")
+    b.key(.Char { ch: 'z' }, CTRL)
+    assert b.seen() == "ab|"
+}

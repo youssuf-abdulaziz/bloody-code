@@ -237,3 +237,26 @@ test "edits tell which lines they left alone" {
     assert b.take_touched() == .Some(TouchedLines { first: 0, rest: 2, count: 7 })
     assert b.take_touched() is .None
 }
+
+test "the history forgets its oldest edits, and which text was saved with them" {
+    let b = TextBuffer.from_text("")
+    for i in 0u64..MAX_EDITS { let _ = b.insert(0, i, "a") }
+    let kept = b.revision()
+    assert b.is_modified()
+    b.mark_saved()
+    let _ = b.insert(0, 0, "b")
+    let n = 0u64
+    while b.is_modified() && b.undo() { n += 1 }
+    assert n == 1 && b.text().len() == MAX_EDITS && b.revision() > kept
+    while b.undo() { n += 1 }
+    assert n == MAX_EDITS / 10 * 9 && b.is_modified()
+    while b.redo() {}
+    assert b.text().len() == MAX_EDITS + 1
+    // Large edits count by their size, but the last few can always be undone.
+    let large = "x".repeat(MAX_UNDO_BYTES / 6)
+    let c = TextBuffer.from_text("")
+    for _ in 0u64..12u64 { let _ = c.insert(0, 0, large) }
+    let steps = 0u64
+    while c.undo() { steps += 1 }
+    assert steps == 8 && c.text().len() == large.len() * 4
+}

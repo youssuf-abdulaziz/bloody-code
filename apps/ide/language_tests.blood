@@ -16,7 +16,7 @@ fn blood_project() -> Bench needs { std.sys.Fs } fails { std.sys.IoError } {
     b.s.language.run = 1u64
     b.s.language.program = "blood"
     b.s.language.root = "/w"
-    b.hear(.Ready { utf8: true })
+    b.hear(.Ready { utf8: true, version: "0.0.26" })
     b
 }
 
@@ -338,7 +338,7 @@ test "restarting ends the server that runs" {
         // Its last words come too late.
         b.s.hear_server(ide_lsp.Answer { run: 1, event: .Stopped { why: "gone" } })
         assert b.s.language.phase == .Off
-        b.s.hear_server(ide_lsp.Answer { run: 1, event: .Ready { utf8: true } })
+        b.s.hear_server(ide_lsp.Answer { run: 1, event: .Ready { utf8: true, version: "0.0.26" } })
         assert b.s.language.phase == .Off
     }
 }
@@ -494,5 +494,49 @@ test "asking for another definition cancels the question before it" {
         assert !b.sent().contains("cancelRequest")
         b.key(.F { n: 12u8 }, ui.Mods {})
         assert b.sent().contains("{\"jsonrpc\":\"2.0\",\"method\":\"$$/cancelRequest\",\"params\":{\"id\":${first}}}")
+    }
+}
+
+test "the version of Blood is told once, and a project that asks for another one is told about" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory, std.sys.Env.Empty } {
+        let b = blood_project()?
+        put("/w/workspace.blood", "Workspace {\n    // toolchain: \"9\"\n    toolchain: \"0.0.26\"\n}\n")
+        b.s.compare_version()
+        let log = b.s.logs[Log.Server.index()].lines.clone()
+        assert log.len() == 1u64 && log[0u64] == "The language server is from Blood 0.0.26" && b.s.status == ""
+        b.s.compare_version()
+        assert b.s.logs[Log.Server.index()].lines.len() == 1u64
+        put("/w/workspace.blood", "Workspace { }\n")
+        assert wanted_version("/w") == ""
+        put("/w/workspace.blood", "Workspace { members: [\"a\"], toolchain: \"0.0.9\" }")
+        assert wanted_version("/w") == "0.0.9"
+        put("/w/workspace.blood", "Workspace {\n    toolchain: \"0.0.27\"\n}\n")
+        b.hear(.Ready { utf8: true, version: "0.0.26" })
+        b.s.status = "Saved 2 files"
+        b.s.compare_version()
+        b.s.tell_note()
+        assert b.s.status == "Saved 2 files"
+        b.s.status = ""
+        b.s.tell_note()
+        assert b.s.status == "This project asks for Blood 0.0.27, but the one in use is 0.0.26"
+    }
+}
+
+test "a server that is gone or cannot check has a button to start it again" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory, std.sys.Env.Empty } {
+        let b = blood_project()?
+        b.s.show_panel(.Problems)
+        assert !b.spoken().contains("\nRestart Language Server, button")
+        b.s.language.trouble = "no package"
+        assert b.spoken().contains("\nRestart Language Server, button")
+        b.s.language.trouble = ""
+        // One that ran for long is started again by itself.
+        b.s.language.started = now()
+        b.hear(.Stopped { why: "it ended" })
+        assert b.spoken().contains("\nRestart Language Server, button")
+        b.s.show_log(.Check)
+        assert !b.spoken().contains("\nRestart Language Server, button")
+        b.s.show_log(.Server)
+        assert b.spoken().contains("\nRestart Language Server, button")
     }
 }

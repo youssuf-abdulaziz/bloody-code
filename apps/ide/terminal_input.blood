@@ -82,6 +82,9 @@ fn wants_paste(e: ui.InputEvent) -> bool {
     false
 }
 
+/// The right mouse button pastes, except on macOS.
+fn pastes_by_click(e: ui.InputEvent) -> bool { e.kind is .Down { button, .. } && button is .Right && !(std.os.target() is .MacOs) }
+
 /// A window event as the terminal's own kind of input, or `.None` when it has no use for it.
 /// `wheel_lines` is how far a wheel event scrolls, down the page when positive.
 fn terminal_input(e: ui.InputEvent, cells: ui.terminal.CellMetrics, size: vt.GridSize, wheel_lines: i64) -> Option<ui.terminal.PaneInput> {

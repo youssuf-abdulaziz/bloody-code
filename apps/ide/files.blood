@@ -380,7 +380,11 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
             // One that could not be written ends Save All, so that the reason stays to be read.
             let on = how == .Replace && s.saving_all == .Some(id)
             s.saving_all = .None
-            if !s.save(i, how) { if closing || s.question is .Some(.Replace { .. }) { s.closing = .None } } else if on { s.save_all() }
+            if !s.save(i, how) { if closing || s.question is .Some(.Replace { .. }) { s.closing = .None } } else if on {
+                let name = s.docs[i].name()
+                s.save_all()
+                if s.status.len() == 0u64 && s.question is .None { s.status = "Saved ${name}" }
+            }
         }
         .SaveAll => s.save_all()
         .Recover { restore } => s.recover(restore)

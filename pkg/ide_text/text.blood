@@ -44,6 +44,8 @@ pub struct TextBuffer {
     dirty: Option<DirtyLines> = .None
     /// The same for `take_touched`.
     touched: Option<TouchedLines> = .None
+    /// Memory of the undo entries, at least. It is counted again when it seems too much.
+    undo_bytes: u64 = 0
     history_caret: Position = Position { line: 0, col: 0 }
     history_anchor: Position = Position { line: 0, col: 0 }
     /// Where the last `undo` or `redo` changed the text, and how many bytes it took out and put in.
@@ -417,8 +419,40 @@ priv fn record(mut b: TextBuffer, move edit: Edit) {
     b.typing = false
     // The saved text was among the entries that `redo.clear` is about to drop.
     if b.saved is .Some(n) && n > b.undo.len() { b.saved = .None }
+    b.undo_bytes += edit.weight()
     b.undo.push(move edit)
     b.redo.clear()
+    if b.undo.len() > MAX_EDITS || b.undo_bytes > MAX_UNDO_BYTES { forget_oldest(mut b) }
+}
+
+/// How far undoing goes back: this many edits, and this much memory for their text.
+pub const MAX_EDITS: u64 = 10_000
+pub const MAX_UNDO_BYTES: u64 = 64_000_000
+
+fn Edit.weight(e: Edit) -> u64 { e.removed.len() + e.inserted.len() + 128u64 }
+
+/// So many of the last edits stay however large they are, so that a slip in a huge file can be undone.
+priv const ALWAYS_KEPT: u64 = 8
+
+/// Drops the oldest undo entries until some room is left.
+priv fn forget_oldest(mut b: TextBuffer) {
+    let n = b.undo.len()
+    let from = n
+    let bytes: u64 = 0
+    while from > 0 && n - from < MAX_EDITS / 10 * 9 && (n - from < ALWAYS_KEPT || bytes + b.undo[from - 1].weight() <= MAX_UNDO_BYTES / 4 * 3) {
+        from -= 1
+        bytes += b.undo[from].weight()
+    }
+    b.undo_bytes = bytes
+    if from == 0 { return }
+    let kept: Vec<Edit> = []
+    let i: u64 = 0
+    for e in move std.mem.take(mut b.undo) {
+        if i >= from { kept.push(move e) }
+        i += 1
+    }
+    b.undo = move kept
+    b.saved = match b.saved { .Some(at) => if at >= from { .Some(at - from) } else { .None }, .None => .None }
 }
 
 /// Replaces `count` bytes starting at `(line, col)` with `text` as one undo entry. Returns false when
@@ -486,6 +520,7 @@ pub fn TextBuffer.forget_history(mut b: TextBuffer) {
     b.saved = if b.is_modified() { .None } else { .Some(0) }
     b.undo.clear()
     b.redo.clear()
+    b.undo_bytes = 0
 }
 
 /// Whether the text differs from what was last loaded or saved. Undoing back to that text clears it.

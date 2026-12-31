@@ -42,8 +42,8 @@ pub struct Symbol {
 /// What a server said.
 @derive(Show)
 pub enum Event {
-    /// The answer to `initialize`. With `utf8` characters are bytes.
-    Ready { utf8: bool }
+    /// The answer to `initialize`. With `utf8` characters are bytes. `version` is the server's, or empty.
+    Ready { utf8: bool, version: str }
     /// Help about a place in the text, in Markdown.
     Hover { id: u64, text: str }
     /// Where something is defined.
@@ -183,7 +183,10 @@ priv fn read_result(id: u64, c: std.json.Cursor) -> Event fails { std.json.Bad }
         return .Places { id, places }
     }
     if !(kind is .Object) { return .Nothing { id } }
-    if c.opt_field("capabilities")? is .Some(can) { return .Ready { utf8: can.str_or("positionEncoding", "utf-16")? == "utf-8" } }
+    if c.opt_field("capabilities")? is .Some(can) {
+        let version = if c.opt_field("serverInfo")? is .Some(info) { info.str_or("version", "")? } else { "" }
+        return .Ready { utf8: can.str_or("positionEncoding", "utf-16")? == "utf-8", version }
+    }
     if c.opt_field("contents")? is .Some(contents) {
         let text = ""
         read_marked(contents, mut text)?

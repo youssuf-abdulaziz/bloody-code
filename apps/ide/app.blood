@@ -134,18 +134,20 @@ fn run_terminal(mut s: App, mut term: Terminals) -> bool needs { ui.WindowHost, 
     if s.has_terminal != (term.shell.len() > 0u64) { s.has_terminal = term.shell.len() > 0u64; changed = true }
     let ended = false
     let asks = false
+    let mouse = false
     let runs = false
     let out: Vec<ui.terminal.PaneAction> = []
     for t in mut term.shell {
         if pump_pane(mut s, mut t, mut out) { changed = true }
-        if s.panel == .Terminal { asks = t.pane.overlay is .SafePaste(_) }
+        if s.panel == .Terminal { asks = t.pane.overlay is .SafePaste(_); mouse = !(t.pane.term.modes().mouse_tracking is .None) }
         ended = !t.is_running() && (t.status == .Exited { code: 0u32 } || s.panel != .Terminal)
     }
     for t in mut term.program {
         if pump_pane(mut s, mut t, mut out) { changed = true }
-        if s.panel == .Program { asks = t.pane.overlay is .SafePaste(_) }
+        if s.panel == .Program { asks = t.pane.overlay is .SafePaste(_); mouse = !(t.pane.term.modes().mouse_tracking is .None) }
         runs = t.is_running()
     }
+    s.terminal_mouse = mouse
     serve_pane(mut s, move out)
     if asks != s.terminal_asks { s.terminal_asks = asks; s.refocus = true; changed = true }
     if runs != s.program_runs { s.program_runs = runs; changed = true }

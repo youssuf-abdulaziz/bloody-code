@@ -29,7 +29,7 @@ level deeper after a bracket and goes on with a comment that fills its line. The
 whatever the file mostly uses; the status bar shows it. `Ctrl+Left` and `Ctrl+Right` move by word, and `Ctrl+Backspace`
 and `Ctrl+Delete` delete one (`Option` on macOS). `Ctrl+/` turns lines into comments and back, `Ctrl+C` and `Ctrl+X`
 without a selection take the whole line, a triple click selects it, and `Ctrl+PageUp` and `Ctrl+PageDown` change the
-tab. Undo takes back one typed word at a time.
+tab. Undo takes back one typed word at a time, or what was typed after a pause, and goes back at most 10,000 steps or 64 MB of text (the last few steps always).
 Selected text can be dragged to another place with the mouse. With `Ctrl` or `Alt` held at the end it is copied, and
 `Escape` calls it off.
 
@@ -55,7 +55,7 @@ Cut, Copy, Paste, Undo and the like in the menus work on the text, and Copy and 
 terminal too; in the boxes to type in, use their keys. Help > Keyboard Shortcuts lists the shortcuts. `Ctrl+K` and then `Ctrl+O` opens a folder.
 
 `Ctrl+J` hides the panel at the bottom and shows it again. ``Ctrl+Shift+` `` starts a new terminal in place of one that has
-ended, and the basket in the head of the panel ends the one that runs.
+ended, and the basket in the head of the panel ends the one that runs. On Windows and Linux the right mouse button pastes into it, except while a program uses the mouse; then `Shift` helps.
 
 The icons at the left show and hide the explorer, open a menu with what Blood can check, test and run, and open the
 settings. In a window narrower than 400 points they are left out.
@@ -96,7 +96,8 @@ and its field filters by name. "View: Show Outline" moves the keyboard there, an
 by the server. While something in the project has a mistake they come from the text itself, and show only what starts at the left edge.
 The server gives no help inside a function that has an error, and does not
 say where names of the standard library are defined. A file is sent to it when its tab is first shown. It is started again when it stops after running for a while, and
-"Blood: Restart Language Server" in the list of commands does it at any time.
+"Blood: Restart Language Server" in the list of commands does it at any time, and "Restart" in the head of Problems when something is wrong.
+The output of the server says which Blood it is, and the status bar tells when the project asks for another version.
 
 The arrows beside the line numbers fold what is indented below a line, in every language. `Ctrl+Shift+[` does it around the
 caret, further out each time, and `Ctrl+Shift+]` opens it again; "Fold All" and "Unfold All" are in the list of commands. The
