@@ -55,22 +55,16 @@ fn tree_reply(s: App, e: ui.InputEvent) -> ui.Reply<Msg> {
 
 fn draw_sidebar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let side = v.style(ui.Style { bg: .Some(color(t.surface)), clip_children: true })
-    let title = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0), clip_children: true })
+    let title = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_secondary)), clip_children: true })
     v.col("sidebar", ui.Box { w: .Fixed { pt: s.sidebar_width() }, h: .Fill, style: side }) { mut v =>
         let open = s.tree.root.len() > 0u64
         v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TAB_BAR_H }, align: .Center, pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
-            v.text_box("title", if open { s.tree.name() } else { "EXPLORER" }, .Fill, .Hug, title)
+            v.text_box("title", if open { s.tree.name() } else { "EXPLORER" }, .Fill, .Fixed { pt: TAB_LINE }, title)
             if open {
-                let ink = color(t.text_secondary)
-                let over = color(t.active)
-                icon_button(mut v, "file", .NewFile, "New File", ICON_BUTTON, ink, over, .TreeAct { act: .NewFile })
-                tell_tip(s, .NewFile, mut v)
-                icon_button(mut v, "folder", .NewFolder, "New Folder", ICON_BUTTON, ink, over, .TreeAct { act: .NewFolder })
-                tell_tip(s, .NewFolder, mut v)
-                icon_button(mut v, "refresh", .Refresh, "Refresh", ICON_BUTTON, ink, over, .RefreshTree)
-                tell_tip(s, .Refresh, mut v)
-                icon_button(mut v, "collapse", .Collapse, "Collapse All Folders", ICON_BUTTON, ink, over, .CollapseTree)
-                tell_tip(s, .Collapse, mut v)
+                tip_button(s, t, mut v, "file", .NewFile, .NewFile, .TreeAct { act: .NewFile })
+                tip_button(s, t, mut v, "folder", .NewFolder, .NewFolder, .TreeAct { act: .NewFolder })
+                tip_button(s, t, mut v, "refresh", .Refresh, .Refresh, .RefreshTree)
+                tip_button(s, t, mut v, "collapse", .Collapse, .Collapse, .CollapseTree)
             }
         }
         v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })

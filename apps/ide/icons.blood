@@ -26,20 +26,29 @@ fn draw_mark(mut v: ui.View<Msg>, key: str, i: Icon, ink: ui.Color) {
 }
 
 /// A button with an icon in place of a word.
-fn icon_button(mut v: ui.View<Msg>, key: str, i: Icon, name: str, w: f32, ink: ui.Color, over: ui.Color, move msg: Msg) {
+fn icon_button(mut v: ui.View<Msg>, key: str, i: Icon, name: str, w: f32, ink: ui.Color, over: ui.Color, move msg: Msg) { mark_button(mut v, key, i, name, .None, false, w, ink, over, move msg) }
+
+/// One that also shows its name while the mouse is over it or the keyboard is on it.
+fn tip_button(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>, key: str, i: Icon, tip: Tip, move msg: Msg) {
+    mark_button(mut v, key, i, s.tip_text(tip), .Some(tip), s.tip == .Some(tip), ICON_BUTTON, color(t.text_secondary), color(t.active), move msg)
+}
+
+fn mark_button(mut v: ui.View<Msg>, key: str, i: Icon, name: str, tip: Option<Tip>, tipped: bool, w: f32, ink: ui.Color, over: ui.Color, move msg: Msg) {
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: ICON_BUTTON } }) { mut v =>
         let look = v.style(ui.Style { font: ui.Font.sized(1.0, 0u8), bg: .Some(ui.Color.clear()), hover_bg: .Some(over), radius: 3.0, focus_for: v.scope_id().child("button") })
         v.button_box("button", "", .Fill, .Fill, look, move msg)
         v.describe_label(name)
+        if tip is .Some(which) { tell_tip(which, tipped, mut v) }
         v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => draw_mark(mut v, "icon", i, ink) }
     }
 }
 
-/// Shows what the button drawn just before does, while the mouse is over it.
-fn tell_tip(s: App, tip: Tip, mut v: ui.View<Msg>) {
-    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), |move e: ui.InputEvent| -> ui.Reply<Msg> {
+/// Tells when the mouse or the keyboard comes to the button drawn just before, or leaves it.
+fn tell_tip(tip: Tip, tipped: bool, mut v: ui.View<Msg>) {
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave).with(.Focus).with(.Blur), |move e: ui.InputEvent| -> ui.Reply<Msg> {
+        if e.kind is .Focus || e.kind is .Blur { return .Send(.TipKey { tip, on: e.kind is .Focus }) }
         let over = e.kind is .Move
-        if over == (s.tip == .Some(tip)) { .Pass } else { .Send(.Tip { tip, over }) }
+        if over == tipped { .Pass } else { .Send(.Tip { tip, over }) }
     })
 }
 

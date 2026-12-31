@@ -125,5 +125,17 @@ test "a button with an icon says what it does while the mouse is on it" {
         assert b.s.panel == .Closed && !b.s.hint
         b.point(600.0, 300.0, false)
         assert b.s.tip is .None
+        // The keyboard shows it too, and the shell can end while the mouse is on the cross.
+        let folder = ui.key("window").child("root").child("middle").child("sidebar").child("head").child("folder").child("button")
+        b.w.input_with(mut b.s, .Focus { id: folder }, no_terminal, on)
+        assert b.s.tip_key == .Some(.NewFolder) && b.s.hint
+        b.w.input_with(mut b.s, .Focus { id: pane_id(.Editor) }, no_terminal, on)
+        assert b.s.tip_key is .None
+        b.s.toggle_panel(.Problems)
+        b.frame()
+        b.point(1000.0 - 10.0 - ICON_BUTTON / 2.0, MAIN_TOP + b.s.editor_height() + PANEL_HEAD_H / 2.0, false)
+        assert b.s.tip == .Some(.ClosePanel)
+        b.s.show_panel(.Closed)
+        assert b.s.tip is .None
     }
 }

@@ -84,6 +84,8 @@ enum Msg {
     /// The mouse came over an icon at the left, or left it.
     Rail { over: Option<RailItem> }
     Tip { tip: Tip, over: bool }
+    /// The same for the keyboard.
+    TipKey { tip: Tip, on: bool }
     EnlargePanel
     Grow { larger: bool }
     NewTerminal
@@ -217,6 +219,8 @@ struct App {
     /// The icon under the mouse, and whether its name shows.
     rail_over: Option<RailItem> = .None
     tip: Option<Tip> = .None
+    /// The button that has the keyboard.
+    tip_key: Option<Tip> = .None
     /// Whether to show the name of what the mouse is over, until something is done.
     hint: bool = false
     /// The part of the panel that was open last.
@@ -651,6 +655,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg is .Rail { over } { s.rail_over = over; s.hint = true; return }
     // The next button can hear of the mouse before the last one hears that it left.
     if msg is .Tip { tip, over } { if over { s.tip = .Some(tip); s.hint = true } else if s.tip == .Some(tip) { s.tip = .None }; return }
+    if msg is .TipKey { tip, on } { if on { s.tip_key = .Some(tip); s.hint = true } else if s.tip_key == .Some(tip) { s.tip_key = .None }; return }
     let first = msg is .Chord
     let waits = msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .EditorUp
     // Help goes away with anything but more of the same.
@@ -673,8 +678,6 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if first { s.chord = true; s.chord_at = now(); s.status = FIRST_KEY } else if !waits { s.end_chord() }
     // Read by now, and in the way of what was opened.
     if !waits { s.hint = false }
-    // Nothing says that the mouse left a button that went away.
-    if s.tip is .Some(tip) { if (if tip.is_side() { s.sidebar_width() == 0.0 } else { s.panel == .Closed }) { s.tip = .None } }
     s.ime_refresh = 2u8
     s.settle()
 }
@@ -914,7 +917,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleOutput => { s.end_edit(false); s.toggle_panel(.Output); cmds.focus(s.focus_id()) }
         .TogglePanel => { s.end_edit(false); s.flip_panel(); cmds.focus(s.focus_id()) }
         .Edge { edge, act } => s.edge_act(edge, act)
-        .Rail { .. } | .Tip { .. } => {}
+        .Rail { .. } | .Tip { .. } | .TipKey { .. } => {}
         .EnlargePanel => { if s.panel_open() { s.enlarge_panel(!s.sizes.large) } else { s.end_edit(false); s.flip_panel(); s.enlarge_panel(true) }; cmds.focus(s.focus_id()) }
         .Grow { larger } => s.grow(larger)
         .NewTerminal => { s.end_edit(false); s.new_terminal = true; s.show_panel(.Terminal); cmds.focus(s.focus_id()) }

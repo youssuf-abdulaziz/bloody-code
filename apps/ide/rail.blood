@@ -100,5 +100,5 @@ fn draw_hints(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     if !s.hint || s.bar is .Some(_) || s.prefs is .Some(_) || s.pick is .Some(_) || s.question is .Some(_) || s.tree.menu is .Some(_) || s.keys_shown { return }
     if s.rail_over is .Some(i) {
         if s.rail_width() > 0.0 { draw_hint(i.hint(), .Start, ui.Insets { left: RAIL_W + 4.0, top: s.rail_top(i) + 7.0, right: 0.0, bottom: 0.0 }, t, mut v) }
-    } else if s.tip is .Some(tip) { draw_tip(s, tip, t, mut v) }
+    } else if s.tip is .Some(tip) { draw_tip(s, tip, t, mut v) } else if s.tip_key is .Some(tip) { draw_tip(s, tip, t, mut v) }
 }

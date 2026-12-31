@@ -61,7 +61,7 @@ The icons at the left show and hide the explorer, open a menu with what Blood ca
 settings. In a window narrower than 400 points they are left out.
 
 The edge between the side bar and the text, and the top of the panel, can be dragged; a double click gives them their first
-size again, and dragging one shut closes it. "Maximize" in the head of the panel makes it as high as it can be. "View:
+size again, and dragging one shut closes it. The arrows in the head of the panel ("Maximize Panel") make it as high as it can be. "View:
 Increase Current View Size" and "Decrease" do the same from the keyboard. Each folder keeps its sizes.
 
 `Ctrl+,` opens the settings page. It has a search box and a control for each setting, and every change counts at once: `Up` and `Down` choose a row, and `Enter` and `Shift+Enter` change it. The
