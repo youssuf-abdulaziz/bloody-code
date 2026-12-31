@@ -63,7 +63,8 @@ fn Terminals.is_live(t: Terminals) -> bool {
 
 /// Starts the shell when its panel is open.
 fn start_shell(mut s: App, mut term: Terminals) -> bool needs { std.sys.Fs, pty.PtySys, std.os.Libc, std.sys.Env } {
-    if s.panel != .Terminal || term.shell.len() > 0u64 { return false }
+    // Before the window has its size a shell would start one column wide, and break its first lines there.
+    if s.panel != .Terminal || term.shell.len() > 0u64 || s.width == 0.0 { return false }
     let shells = ide_terminal.shell_candidates(ide_terminal.Platform.current(), s.settings.shell, std.sys.Env.var("SHELL"))
     let folder = if is_folder(s.tree.root) { s.tree.root.clone() } else { "" }
     let started: Result<ide_terminal.Session, std.sys.IoError> = try { ide_terminal.Session.start(shells.view_of(), folder, s.terminal_size(), s.theme())? }

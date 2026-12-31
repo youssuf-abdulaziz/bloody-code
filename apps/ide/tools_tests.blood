@@ -378,3 +378,14 @@ test "a command waits for the answer about a file that another program changed" 
         assert std.sys.Fs.read_text("/w/app/m.blood")?.starts_with("// mine")
     }
 }
+
+test "the shell of a reopened window waits for the size of the window" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, pty.PtySys, std.os.Libc } {
+        let s = App.new([])
+        s.panel = .Terminal
+        let term = Terminals {}
+        let started = start_shell(mut s, mut term)
+        close_terminals(move term)
+        assert !started && s.panel == .Terminal
+    }
+}
