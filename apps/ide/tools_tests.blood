@@ -197,7 +197,7 @@ fn run_once(asks: std.sync.Channel<ToolAsk>, says: std.sync.Channel<ToolSays>, r
     loop {
         let said = try { says.recv_timeout(120_000_000_000u64)? } catch { std.sync.RecvTimeoutError.Timeout | std.sync.RecvTimeoutError.Closed => return (move lines, .Failed { why: "nothing came" }) }
         if said.run != run { continue }
-        match move said.news { .Lines { lines: more } => { for l in more { lines.push(l.clone()) } }, .Ended { how } => return (move lines, move how) }
+        match move said.news { .Lines { lines: more } => { for l in more { lines.push(l.clone()) } }, .Places { .. } => {}, .Ended { how } => return (move lines, move how) }
     }
 }
 
@@ -410,4 +410,83 @@ test "a line taller than the panel stays where it is clicked" {
         b.s.log_act(.Down)
         assert b.s.logs[k].at == .Some(1u64) && b.s.logs[k].first == 1u64
     }
+}
+
+const LOST: str = "query-v2 test scope=workspace\nsample.leaves \"early\" (depth 0, Direct) native\nhi\n  fail cases=1: exit 3\n  rerun: blood test 'sample.leaves \"early\"' --engine native\nsample.returns an error (depth 0, Direct) native\n  fail cases=1: blood failure: test sample.returns an error returned error std.sys.IoError (tag 1), propagated by '?' or 'fail'\n\n  rerun: blood test 'sample.returns an error' --engine native\nsample.too slow (depth 0, Direct) native\n  timeout cases=1: case timed out after 300 ms\n  rerun: blood test 'sample.too slow' --engine native\nsample.dies (depth 0, Direct) native\n  crash cases=1: signal 9: \n  rerun: blood test sample.dies --engine native\nsample.known (depth 0, Direct) native\n  fail cases=1: blood failure: assert failed in sample:sample.known (src/a_tests.blood:5)\n\n  rerun: blood test sample.known --engine native\nlisted=0 picked=5 executed=5 passed=0 failed=5 skipped=0 refused=0\n"
+
+/// Ends a run of the tests in `/w` that printed `text`, and gives the list of problems.
+fn Bench.lost(mut b: Bench, text: str) -> Vec<str> needs { std.sys.Fs } {
+    let asks: std.sync.Channel<ToolAsk> = std.sync.Channel.new(0u64)
+    let found = find_tests(asks, "/w", lost_tests(lines_of(text)))
+    std.sync.Channel.release(move asks)
+    let run = b.s.logs[1].run + 1u64
+    b.s.logs[1] = LogView { run, folder: "/w" }
+    if found is .Found { places } { b.s.hear_tool(ToolSays { log: .Tests, run, news: .Places { places } }) }
+    b.s.hear_tool(ToolSays { log: .Tests, run, news: .Lines { lines: lines_of(text) } })
+    b.s.hear_tool(ToolSays { log: .Tests, run, news: .Ended { how: .Code { code: 1u8 } } })
+    messages(b.s.logs[1].found)
+}
+
+test "failed tests that do not say where are looked for in the project" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        for folder in ["/w/src/deep", "/w/src/copy", "/w/old", "/w/src/.git"] { std.sys.Fs.make_dir_all(folder) ?? () }
+        let source = "// Tests.\nnamespace sample\n\ntest \"leaves \\\"early\\\"\" {}\ntest \"known\" {}\ntest \"returns an error\" {}\n\ntest \"dies\" {}\n@timeout(ms: 300)\ntest \"too slow\" {}\n"
+        put("/w/workspace.blood", "Workspace {\n    members: [\n        // \"old\",\n        \"src\",\n    ]\n    grants: [\"old\"]\n}\n")
+        put("/w/src/package.blood", "")
+        put("/w/src/deep/a_tests.blood", source)
+        // Tests that Blood did not run.
+        put("/w/src/copy/package.blood", "")
+        for f in ["/w/old/a.blood", "/w/src/copy/a.blood", "/w/src/.git/a.blood"] { put(f, source) }
+        put("/w/src/b_tests.blood", source.replace("namespace sample", "namespace other"))
+        let b = opened(["/w/src/deep/a_tests.blood"])
+        let want: Vec<str> = [
+            "a_tests.blood:5:1 Test \"sample.known\" failed: assert failed",
+            "a_tests.blood:4:1 Test \"sample.leaves \"early\"\" failed: exit 3",
+            "a_tests.blood:6:1 Test \"sample.returns an error\" failed: returned error std.sys.IoError (tag 1)",
+            "a_tests.blood:10:1 Test \"sample.too slow\" failed: timed out after 300 ms",
+            "a_tests.blood:8:1 Test \"sample.dies\" failed: signal 9",
+        ]
+        assert b.lost(LOST) == want
+        // Members can be patterns.
+        for (members, found) in [("./src", 5u64), ("*", 5u64), ("**", 5u64), ("src/*", 5u64), ("src/**", 5u64), ("old", 1u64), ("old/**", 1u64), ("src/deep/*", 1u64)] {
+            put("/w/workspace.blood", "Workspace { members: [\"${members}\"] }")
+            assert b.lost(LOST).len() == found
+        }
+        put("/w/workspace.blood", "Workspace { members: [\"src\"] }")
+        // Another program changes it while another tab is shown. Its line is not moved twice.
+        b.s.add_document(Document.new("/x", ""))
+        put("/w/src/deep/a_tests.blood", "\n\n${source}")
+        b.wait()
+        assert b.s.docs[0].buffer.text().starts_with("\n\n//")
+        let two_down = "a_tests.blood:10:1 Test \"sample.dies\" failed: signal 9"
+        assert b.lost("sample.dies (depth 0, Direct) native\n  crash cases=1: signal 9: \n") == [two_down.clone()]
+        b.s.select_tab(0u64)
+        b.s.settle()
+        assert messages(b.s.logs[1].found) == [two_down]
+        put("/w/src/deep/a_tests.blood", source)
+        b.wait()
+        // The text has a new line since, saved or not.
+        b.s.docs[0].move_to(pos(0u64, 0u64), false)
+        b.w.input_with(mut b.s, .Commit { text: "\n" }, no_terminal, on)
+        assert b.text().starts_with("\n//")
+        assert b.lost("sample.dies (depth 0, Direct) native\n  crash cases=1: signal 9: \n") == ["a_tests.blood:9:1 Test \"sample.dies\" failed: signal 9"]
+    }
+}
+
+fn why(text: str) -> str { read_reason("a.t", lines_of(text), 0u64) }
+
+test "the reason of a failed test is not what it printed or what comes after" {
+    assert why("  fail cases=1: mine\nblood failure: test a.t returned error E (tag 1), propagated by '?' or 'fail'\n  original: x\n") == "returned error E (tag 1)"
+    assert why("  fail cases=1: exit 4\n  original: x\n  rerun: y\n") == "exit 4"
+    assert why("  fail cases=1: blood crash: SIGSEGV (signal 11)\nbacktrace:\n  #0 a\n  [... 9 frames repeated ...]\n") == "SIGSEGV (signal 11)"
+    assert why("  crash cases=1: signal 9: \nprinted\n") == "signal 9"
+    // A line that only looks like the name of a test.
+    let tree = lines_of("a.t (depth 0, Direct) native\n  fail cases=1: root (depth 0)\nleaf (depth 1)\nblood failure: assert failed in a:a.t (a.blood:20)\n1 != 2\n\n  rerun: x\n")
+    assert lost_tests(tree).len() == 0u64 && messages(read_findings(tree, "/w")) == ["a.blood:20:1 Test \"a.t\" failed: assert failed (1 != 2)"]
+}
+
+test "the title of a test is read as Blood prints it" {
+    assert test_title("test \"one\" {") == .Some("one") && test_title("@timeout(ms: 5) test  \"a \\\"b\\\"\" {") == .Some("a \"b\"")
+    assert test_title("test \"\\t\\u{e9}\\u{1F600} $$$$x\"") == .Some("    é😀 $$x")
+    assert test_title("testing \"x\"") is .None && test_title("@tag(\"x\")") is .None && test_title("test \"open") is .None && test_title("test \"a \\u{\" {") is .None && test_title("test \"\\u{ e9}\"") is .None && test_title("test") is .None
 }
