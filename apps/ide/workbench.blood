@@ -678,7 +678,7 @@ fn App.settle(mut s: App) {
 /// Whether a paste is on its way, or a file that the user clicked before typing on.
 fn App.pasting(s: App) -> bool {
     for q in s.requests {
-        if q is .OpenFromTree { .. } || q is .GoTo { .. } || q is .GoToColumn { .. } || q is .Travel { .. } { return true }
+        if q is .OpenFromTree { .. } || q is .OpenAnyway { .. } || q is .GoTo { .. } || q is .GoToColumn { .. } || q is .Travel { .. } { return true }
         if q is .Paste { pane } { if pane == .Editor { return true } }
     }
     false

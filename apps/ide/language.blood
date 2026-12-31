@@ -280,7 +280,7 @@ fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
         if is_within(path, s.language.root) { return }
         // A file from elsewhere, such as Blood's own library, does not take the server from the project.
         let mine = s.tree.root.len() > 0u64 && is_within(path, s.tree.root)
-        if !mine { for d in s.docs { if d.is_blood() && is_within(d.path, s.language.root) { return } } }
+        if !mine { for d in s.docs { if d.is_served() && is_within(d.path, s.language.root) { return } } }
     }
     // Not looked for every time, because the folders above can be on a slow drive.
     if s.docs[i].rooted != path || (s.docs[i].root.len() == 0u64 && now() - s.docs[i].rooted_at > LOOK_AGAIN_NS) {
@@ -666,7 +666,7 @@ fn App.waits_for_language(s: App) -> bool {
 
 /// Opens a file at a place the server named.
 fn App.go_to(mut s: App, path: str, line: u64, character: u64) needs { std.sys.Fs } {
-    if !s.reach(path) { return }
+    if !s.reach(path) { let _ = s.go_once_open(path, .GoTo { path: path.clone(), line, character }); return }
     let at = s.language.place_in(s.docs[s.active], ide_lsp.Spot { line, character })
     s.go_to_place(at.line + 1u64, 1u64)
     let i = s.active
@@ -693,7 +693,7 @@ fn Document.landing(d: Document, line: u64, column: u64, chars: bool) -> ide_tex
 }
 
 fn App.go_to_column(mut s: App, path: str, line: u64, column: u64, chars: bool) needs { std.sys.Fs } {
-    if !s.reach(path) { return }
+    if !s.reach(path) { let _ = s.go_once_open(path, .GoToColumn { path: path.clone(), line, column, chars }); return }
     let i = s.active
     let at = s.docs[i].landing(line, column, chars)
     s.show_line(at.line, 0u64)

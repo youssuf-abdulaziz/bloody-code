@@ -228,7 +228,7 @@ fn App.restore(mut s: App, snap: Snapshot) needs { std.sys.Fs } {
         // The user has already changed that tab, so this text gets its own.
         s.status = "The restored text of ${file_name(snap.path)} is in an untitled tab, because the file is already open with other changes"
     } else if snap.path.len() > 0u64 {
-        d = try { open_document(snap.path, false)? } catch { std.sys.IoError { .. } => Document.new(snap.path, ""), std.Malformed { .. } => Document.new(snap.path, "") }
+        d = try { try { open_document(snap.path, false)? } catch { std.Malformed { .. } => open_document(snap.path, true)?, _ => ? } } catch { std.sys.IoError { .. } => Document.new(snap.path, ""), std.Malformed { .. } => Document.new(snap.path, "") }
         // Unreadable right now, or gone.
         if d.stamp is .None { d.disk = snap.base }
         if d.stamp is .Some(stamp) && d.disk != snap.base {

@@ -19,6 +19,8 @@ struct Waiting {
     /// As in `Request.OpenFromTree`. `.None` when it was opened in another way.
     keep: Option<bool> = .None
     accept: Accept = Accept {}
+    /// The place to go to in it, at most one.
+    then: Vec<Request> = []
     /// Size in bytes.
     len: u64 = 0
 }
@@ -36,6 +38,8 @@ fn App.load(mut s: App, move w: Waiting) -> Option<Document> needs { std.sys.Fs 
         }
         if st.len > LARGE_FILE && !w.accept.large { s.ask_to_open(move w, false); return .None }
     }
+    // Deleted while the user was being asked.
+    if stamp is .None && (w.accept.large || w.accept.lossy) { fail std.sys.IoError { kind: .NotFound, path: w.path.clone() } }
     try { .Some(open_document(w.path, w.accept.lossy)?) } catch {
         std.Malformed { .. } => { s.ask_to_open(move w, true); .None }
         _ => ?
@@ -53,6 +57,19 @@ fn App.ask_to_open(mut s: App, move w: Waiting, lossy: bool) {
     if lossy { w.accept.lossy = true } else { w.accept.large = true }
     s.waiting.push(move w)
     s.ask_next()
+}
+
+/// Keeps a place to go to for a file that the user is asked about. False when it does not wait.
+fn App.go_once_open(mut s: App, path: str, move q: Request) -> bool {
+    for i in 0u64..s.waiting.len() { if s.waiting[i].path == path { s.waiting[i].then = [move q]; return true } }
+    false
+}
+
+/// Opens a file that the user agreed to.
+fn App.open_anyway(mut s: App, w: Waiting) needs { std.sys.Fs, ide_dialogs.Dialogs } {
+    if w.keep is .Some(keep) { s.open_from_tree(w.path, keep, w.accept) } else { s.open_accepted(w.path, w.accept) }
+    // It can be large and not UTF-8 as well, and then there is another question.
+    for q in w.then { if !s.go_once_open(w.path, q.clone()) && s.tab_of(w.path) is .Some(_) { serve_file(mut s, q) } }
 }
 
 /// Shows the question about the next file that waits, unless something else is being asked.

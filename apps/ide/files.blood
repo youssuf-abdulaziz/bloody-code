@@ -305,7 +305,7 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
         .OpenSettings { project } => s.open_settings(project)
         .SwitchFolder { path } => s.switch_folder(path)
         .OpenFromTree { path, keep } => s.open_from_tree(path, keep, Accept {})
-        .OpenAnyway { file } => { if file.keep is .Some(keep) { s.open_from_tree(file.path, keep, file.accept) } else { s.open_accepted(file.path, file.accept) } }
+        .OpenAnyway { file } => s.open_anyway(file)
         .Save { id, how, closing } => {
             // A save that failed, or a name that was not given, calls off the rest of the closing.
             if closing && s.closing is .None { return }

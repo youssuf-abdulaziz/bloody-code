@@ -99,3 +99,71 @@ test "a large file opens after asking, without word completion, Replace All and 
         assert b.s.suggest.open
     }
 }
+
+test "going back asks again for a file that changed, and goes to the place once it is open" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        std.sys.Fs.write("/l.txt", std.bytes.of_str("a\nb\nc\n"))?
+        let b = opened(["/l.txt"])
+        b.s.docs[0].move_to(pos(2, 1), false)
+        b.s.settle()
+        b.s.open_path("/a")
+        b.s.settle()
+        b.s.remove_document(b.s.docs[0].id)
+        std.sys.Fs.write("/l.txt", [0x61u8, 0x0Au8, 0xE9u8, 0x0Au8, 0x63u8, 0x0Au8])?
+        b.s.requests.push(.Travel { back: true })
+        b.serve()
+        assert b.s.question == .Some(.Open { lossy: true })
+        b.s.answer(.Save)
+        assert b.s.pasting()
+        b.serve()
+        assert b.s.docs[b.s.active].path == "/l.txt" && b.s.docs[b.s.active].caret == pos(2, 1)
+        // Agreed to now, so going back does not ask again.
+        let id = b.s.docs[b.s.active].id
+        b.s.open_path("/a")
+        b.s.settle()
+        b.s.remove_document(id)
+        b.s.requests.push(.Travel { back: true })
+        b.serve()
+        assert b.s.question is .None && b.s.docs[b.s.active].path == "/l.txt"
+    }
+}
+
+test "a file that is gone by the time of the answer does not open as an empty one" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        std.sys.Fs.write("/l.txt", [0xE9u8])?
+        let b = opened(["/a"])
+        b.s.open_path("/l.txt")
+        std.sys.Fs.remove("/l.txt")?
+        b.s.answer(.Save)
+        b.serve()
+        assert b.s.docs.len() == 1u64 && b.s.status.contains("Could not open /l.txt")
+    }
+}
+
+test "a file from the command line that has to be asked about does not open the last folder" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.Fs.make_dir_all("/state")?
+        std.sys.Fs.write("/p/a", std.bytes.of_str("one"))?
+        std.sys.Fs.write("/l.txt", [0xE9u8])?
+        let before = started(["/p", "/p/a"])
+        let b = reopened(mut before, ["/l.txt"])
+        assert b.s.tree.root == "" && b.s.question is .Some(.Open { .. })
+    }
+}
+
+test "restored text of a file that is not UTF-8 still belongs to it" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/a", std.bytes.of_str("one"))?
+        std.sys.Fs.write("/l.txt", [0xE9u8])?
+        let b = opened(["/a"])
+        b.s.restore(Snapshot { path: "/l.txt", base: Digest.of("\u{FFFD}"), format: Format {}, caret: pos(0, 0), anchor: pos(0, 0), text: "x\u{FFFD}" })
+        b.wait()
+        let i = b.s.active
+        assert b.s.docs[i].lossy && !b.s.docs[i].unreadable && b.s.docs[i].conflict is .None && b.s.docs[i].stamp is .Some(_)
+        b.press('s')
+        assert b.s.question is .None && on_disk("/l.txt") == "x\u{FFFD}"
+    }
+}
