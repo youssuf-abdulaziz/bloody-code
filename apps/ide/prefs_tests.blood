@@ -164,6 +164,8 @@ test "the settings page works with the keyboard alone" {
         b.s.resize(b.s.width, 5000.0)
         assert b.s.prefs is .Some(q) && q.first == 0u64
         b.s.resize(b.s.width, h)
+        // The last one without a control.
+        b.key(.Up, ui.Mods {})
         b.key(.Enter, ui.Mods {})
         b.serve()
         assert b.s.prefs is .None && b.s.docs[0].path == "/set.json"

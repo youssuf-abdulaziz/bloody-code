@@ -454,3 +454,33 @@ test "the file that waited longest is sent first, and once" {
         assert b.sent() == ""
     }
 }
+
+test "the talk with the server is logged as far as the settings say" {
+    provide { std.sys.MemFs } {
+        let b = blood_project()?
+        let k = Log.Server.index()
+        let asks: std.sync.Channel<ide_lsp.Ask> = std.sync.Channel.new(0u64)
+        let answers: std.sync.Channel<ide_lsp.Answer> = std.sync.Channel.new(0u64)
+        let _ = b.s.swap_language(asks, answers)
+        assert b.s.logs[k].lines.len() == 0u64
+        let _ = b.s.settings.read("{\"blood.trace.server\": \"messages\"}") ?? "bad"
+        b.s.language.say(ide_lsp.did_open("file:///a", "blood", 1u64, "secret"))
+        let _ = answers.try_send(ide_lsp.Answer { run: 1, event: .Nothing { id: 7 }, body: "{\"id\":7,\"result\":null}" })
+        let _ = answers.try_send(ide_lsp.Answer { run: 0, event: .Other, body: "{\"id\":8}" })
+        assert b.s.swap_language(asks, answers)
+        assert b.s.logs[k].lines.len() == 2u64 && !b.s.logs[k].unread
+        assert b.s.logs[k].lines[0].ends_with(" ms: Received answer (7)")
+        assert b.s.logs[k].lines[1].ends_with(" ms: Sent notification textDocument/didOpen")
+        let _ = b.s.settings.read("{\"blood.trace.server\": \"verbose\"}") ?? "bad"
+        b.s.language.say(ide_lsp.did_open("file:///a", "blood", 1u64, "secret"))
+        assert b.s.swap_language(asks, answers) && b.s.logs[k].lines[3].contains("secret")
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+    }
+}
+
+test "a long message is cut between letters" {
+    assert shortened("a\nb") == "a b"
+    let long = shortened("x${"é".repeat(2_000u64)}")
+    assert long.starts_with("xé") && long.ends_with("é… (4001 bytes)")
+}

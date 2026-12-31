@@ -232,3 +232,14 @@ pub fn Event.read(body: str) -> Event fails { std.json.Bad } {
     }
     read_result(n, result)?
 }
+
+/// What a message is, in a few words for a log. It has nothing of what stands in files.
+pub fn summary(body: str) -> str { try { summed_up(body)? } catch { std.json.Bad { .. } => "something that is not a message" } }
+
+priv fn summed_up(body: str) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(std.bytes.of_str(body))
+    let id = if c.opt_field("id")? is .Some(k) { std.text.from_utf8_lossy(k.raw()?) } else { "" }
+    if c.opt_str("method")? is .Some(method) { return if id.len() > 0u64 { "request ${method} (${id})" } else { "notification ${method}" } }
+    if id.len() == 0u64 { return "something that is not a message" }
+    if c.opt_field("error")? is .Some(_) { "error (${id})" } else { "answer (${id})" }
+}

@@ -3,6 +3,8 @@ namespace ide
 // What the Blood language server knows: problems, help about a name, and where it is defined. The server
 // runs on its own thread. It is told about the open files a moment after they change.
 
+/// Bytes of a message that the log shows.
+const MAX_TRACED: u64 = 2_000u64
 /// Text goes to the server once nothing was typed for this long.
 const TELL_AFTER_NS: u64 = 300_000_000u64
 /// While the server checks one version it does not get the next, unless it takes longer than this.
@@ -569,6 +571,7 @@ fn App.answers(s: App, asked: Option<Asked>, id: u64) -> bool {
 /// Takes in what the server says.
 fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
     if answer.run != s.language.run { return }
+    if answer.body.len() > 0u64 { s.trace("Received", answer.body) }
     match move answer.event {
         .Ready { utf8 } => {
             s.language.utf8 = utf8
@@ -649,11 +652,38 @@ fn App.tend_language(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
     s.want_help() || status != s.status
 }
 
+/// Logs a message to or from the server, as far as the settings ask for it.
+fn App.trace(mut s: App, way: str, body: str) {
+    if s.settings.trace == .Off { return }
+    let ms = (now() - s.language.started) / 1_000_000u64
+    let lines: Vec<str> = ["${ms} ms: ${way} ${ide_lsp.summary(body)}"]
+    if s.settings.trace == .Verbose { lines.push(shortened(body)) }
+    // Nobody has to look at these.
+    let unread = s.logs[Log.Server.index()].unread
+    s.log(.Server, move lines)
+    s.logs[Log.Server.index()].unread = unread
+}
+
+/// The start of a message, on one line.
+fn shortened(body: str) -> str {
+    let bytes = std.bytes.of_str(body)
+    let end = if bytes.len() < MAX_TRACED { bytes.len() } else { MAX_TRACED }
+    // Not within a letter.
+    while end < bytes.len() && end > 0u64 && bytes[end] & 192u8 == 128u8 { end -= 1u64 }
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..end { out.push_byte(if bytes[i] < 32u8 || bytes[i] == 127u8 { 32u8 } else { bytes[i] }) }
+    let text = std.text.from_utf8_lossy(out.view_of())
+    if end < bytes.len() { "${text}… (${bytes.len()} bytes)" } else { text }
+}
+
 /// Swaps messages with the thread of the server. Returns true when something came.
 fn App.swap_language(mut s: App, asks: std.sync.Channel<ide_lsp.Ask>, answers: std.sync.Channel<ide_lsp.Answer>) -> bool {
     let changed = false
     while answers.try_recv() is .Ok(answer) { s.hear_server(move answer); changed = true }
-    for ask in move std.mem.take(mut s.language.out) { let _ = asks.try_send(move ask) }
+    for ask in move std.mem.take(mut s.language.out) {
+        if s.settings.trace != .Off && ask is .Say { run, body } && run == s.language.run { s.trace("Sent", body); changed = true }
+        let _ = asks.try_send(move ask)
+    }
     if changed { s.settle() }
     changed
 }
