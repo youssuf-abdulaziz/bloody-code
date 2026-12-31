@@ -19,6 +19,11 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "Bloody Code Setup"
 VIAddVersionKey "LegalCopyright" "MIT License"
 !define MUI_ICON "${ICON}"
+; Made by tools/logo.sh. They are twice as large as they show, for screens with scaling.
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${ART}\installer-side.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "${ART}\installer-header.bmp"
 !define MUI_WELCOMEPAGE_TEXT "This installs Bloody Code ${VERSION} for you alone. It needs no administrator rights.$\r$\n$\r$\nIt adds an entry to the Start menu, the command bloody-code for terminals, and $\"Open with$\" in the Explorer. It does not change which program opens your files.$\r$\n$\r$\nTo remove it later, use Settings > Apps."
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 !define MUI_FINISHPAGE_RUN "$LOCALAPPDATA\Programs\Bloody Code\bloody-code.exe"

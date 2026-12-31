@@ -101,7 +101,7 @@ fn Picture.paint(mut p: Picture, fb: ui.engine.FrameBuffers, bytes: Vec<u8>, ove
 fn Picture.mark(mut p: Picture, fb: ui.engine.FrameBuffers, over: bool) {
     for l in fb.strokes {
         let meta = std.simd.u32x4.to_array(l.meta)
-        if ((meta[1u64] & ui.engine.QUAD_OVERLAY) != 0u32) != over { continue }
+        if ui.canvas.stroke_is_overlay(l) != over { continue }
         let at = std.simd.f32x4.to_array(l.ctrl)
         let clip = if meta[0u64] == ui.engine.NO_CLIP { [0.0f32, 0.0, 0.0, 0.0] } else { std.simd.f32x4.to_array(fb.clips[meta[0u64].to_u64()].rect) }
         let (c0, c1, r0, r1) = dots([at[0u64] - DOT_W / 2.0, at[1u64] - DOT_H / 2.0, DOT_W, DOT_H], clip)

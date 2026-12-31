@@ -47,7 +47,7 @@ Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($portable, "$portable.zip", 'Optimal', $true)
 $made = @("$portable.zip")
 if (-not $NoSetup) {
-    & $nsis /V2 "/DVERSION=$version" "/DSTAGE=$setup" "/DICON=$(Join-Path $root 'assets\bloody-code.ico')" "/DOUT=$setup.exe" (Join-Path $PSScriptRoot 'setup.nsi')
+    & $nsis /V2 "/DVERSION=$version" "/DSTAGE=$setup" "/DICON=$(Join-Path $root 'assets\bloody-code.ico')" "/DART=$(Join-Path $root 'assets')" "/DOUT=$setup.exe" (Join-Path $PSScriptRoot 'setup.nsi')
     if ($LASTEXITCODE -ne 0) { throw "makensis ended with $LASTEXITCODE." }
     $made += "$setup.exe"
 }

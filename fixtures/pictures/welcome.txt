@@ -6,10 +6,11 @@
  1 |  **
  1 |
  1 |  *
- 1 |   *
- 1 |  *
- 1 |           Bloody Code
- 2 |
+ 1 |   *         * *
+ 1 |  *        *     *
+ 1 |           *     *  Bloody Code
+ 1 |           ***  **
+ 1 |             *  *
  1 |           Start
  2 |
  1 |            New File
@@ -17,15 +18,15 @@
  1 |            Open File...
  2 |
  1 |            Open Folder...
- 1 |
- 1 |           Keys
  2 |
+ 1 |           Keys
+ 1 |
  1 |            Go to a file     Ctrl+P
  1 |
  1 |            All commands     Ctrl+Shift+P
- 1 |
- 1 |            Find in the file Ctrl+F
  2 |
+ 1 |            Find in the file Ctrl+F
+ 1 |
  1 |            Terminal         Ctrl+`
  1 |
  1 |            Files            Ctrl+B
