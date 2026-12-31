@@ -52,6 +52,7 @@ enum Msg {
     Save { rename: bool }
     /// The shown tab when there is no id.
     CloseTab { id: Option<u64> }
+    TabsWheel { by: f32, precise: bool }
     CloseWindow
     Answer { answer: Answer }
     /// The banner about unsaved text from an app that died was answered.
@@ -283,6 +284,7 @@ struct App {
     /// Where the terminal's cursor was last seen.
     terminal_col: u64 = 0
     terminal_row: u64 = 0
+    tabs: Tabs = Tabs {}
     width: f32 = 0.0
     height: f32 = 0.0
     /// Backing scale the cell sizes below were measured at; 0 before the first measurement.
@@ -686,6 +688,7 @@ fn App.settle(mut s: App) {
     // Clicks are placed from `first_line`, so it must be the line that is really drawn at the top.
     s.docs[i].vp.first_line = std.num.min<u64>(s.docs[i].vp.first_line, top)
     s.docs[i].prepare()
+    s.lay_tabs()
 }
 
 /// Whether a paste is on its way, or a file that the user clicked before typing on.
@@ -854,6 +857,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.select_tab(index)
             cmds.focus(pane_id(.Editor))
         }
+        .TabsWheel { by, precise } => s.wheel_tabs(by, precise)
         .EditorWheel { dx, dy, precise } => scroll_editor(mut s, dx, dy, precise)
         .TerminalEvent { event } => {
             if event.kind is .Focus { s.focus = .Terminal; s.end_edit(false) }

@@ -1,0 +1,165 @@
+namespace ide
+
+// The strip with tabs. When they don't all fit, it starts at a later one: the mouse wheel moves it, and
+// the tab that is shown comes into view by itself. A button at the end then lists every open file.
+
+const TAB_TEXT: f32 = 12.0
+/// What a tab has around its name: the space at both sides, and the button that closes it.
+const TAB_REST: f32 = 48.0
+const TAB_MOST: f32 = 300.0
+const TABS_BUTTON: f32 = 34.0
+/// What a quick open text about the open files starts with, as in VS Code.
+const OPEN_FILES: str = "edt "
+
+struct Tab {
+    label: str
+    width: f32
+    /// The width is from the font, and not a guess.
+    measured: bool = false
+}
+
+/// The tab that was brought into view last. Nothing moves until this changes.
+@derive(Copy, Eq)
+struct TabSeen { id: u64, at: u64, width: f32, room: f32 }
+
+struct Tabs {
+    list: Vec<Tab> = []
+    /// The first tab in view.
+    first: u64 = 0
+    seen: Option<TabSeen> = .None
+    /// They don't all fit.
+    crowded: bool = false
+}
+
+fn App.tab_label(s: App, i: u64) -> str {
+    let name = s.docs[i].name()
+    if s.welcome() { "Welcome" } else if s.docs[i].gone { "${name} (deleted)" } else if s.docs[i].preview { "${name} (preview)" } else { name }
+}
+
+fn tab_width(text: f32) -> f32 { std.f32.min(std.f32.ceil(text), TAB_MOST) + TAB_REST }
+
+/// The room for tabs.
+fn App.tabs_room(s: App) -> f32 { std.f32.max(s.main_width() - (if s.tabs.crowded { TABS_BUTTON } else { 0.0 }), 0.0) }
+
+/// How wide the tabs from `from` up to and without `to` are together.
+fn Tabs.span(t: Tabs, from: u64, to: u64) -> f32 {
+    let sum: f32 = 0.0
+    for i in from..to { sum += t.list[i].width }
+    sum
+}
+
+/// Follows the open files, and decides which tab is the first in view.
+fn App.lay_tabs(mut s: App) {
+    let n = s.docs.len()
+    s.tabs.list.truncate(n)
+    for i in 0u64..n {
+        let label = s.tab_label(i)
+        if i < s.tabs.list.len() && s.tabs.list[i].label == label { continue }
+        let tab = Tab { width: tab_width(label.len().to_f32() * 7.0), label: move label }
+        if i < s.tabs.list.len() { s.tabs.list[i] = move tab } else { s.tabs.list.push(move tab) }
+    }
+    s.tabs.crowded = s.tabs.span(0u64, n) > s.main_width()
+    let room = s.tabs_room()
+    // Closing tabs or a wider window leaves no empty end.
+    let last = n - 1u64
+    while last > 0u64 && s.tabs.span(last - 1u64, n) <= room { last -= 1u64 }
+    s.tabs.first = std.num.min<u64>(s.tabs.first, last)
+    let at = s.active
+    let seen = TabSeen { id: s.docs[at].id, at, width: s.tabs.list[at].width, room }
+    if s.tabs.seen == .Some(seen) { return }
+    s.tabs.seen = .Some(seen)
+    if at < s.tabs.first { s.tabs.first = at }
+    while s.tabs.first < at && s.tabs.span(s.tabs.first, at + 1u64) > room { s.tabs.first += 1u64 }
+}
+
+/// Takes the width of new names from the font.
+fn measure_tabs(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App) needs { ui.WindowHost } {
+    let changed = false
+    for i in 0u64..s.tabs.list.len() {
+        if s.tabs.list[i].measured { continue }
+        let label = s.tabs.list[i].label.clone()
+        let width: f32 = 0.0
+        let _ = r.with_window(ui.app.MAIN) { mut sh => width = sh.measure_text(label, TAB_TEXT, 0u8, "") }
+        // A host without fonts, as in tests, keeps the guess.
+        if !std.f32.is_finite(width) || width < 1.0 { return }
+        s.tabs.list[i].width = tab_width(width)
+        s.tabs.list[i].measured = true
+        changed = true
+    }
+    if changed { s.tabs.seen = .None; s.lay_tabs() }
+}
+
+fn App.wheel_tabs(mut s: App, by: f32, precise: bool) {
+    let to = s.tabs.first.to_i64() + s.wheel_lines(by, precise, 100.0, 1u64)
+    s.tabs.first = if to < 0i64 { 0u64 } else { std.num.min<u64>(to.to_u64(), s.docs.len() - 1u64) }
+}
+
+/// The open files that fit what is typed, or all of them in the order of the tabs.
+fn App.found_open(s: App, text: str) -> Vec<PickRow> {
+    let out: Vec<PickRow> = []
+    let words = pick_words(text.replace("\\", "/"))
+    let names: Vec<str> = []
+    for d in s.docs { names.push(if d.path.len() > 0u64 { s.short_path(d.path).replace("\\", "/") } else { d.name() }) }
+    if words.len() == 0u64 { for i in 0u64..names.len() { out.push(s.open_row(i, names[i])) }; return out }
+    for hit in rank(words, names, true) { out.push(s.open_row(hit.index, names[hit.index])) }
+    out
+}
+
+fn App.open_row(s: App, i: u64, shown: str) -> PickRow {
+    let name = file_name(shown)
+    let folder = if shown.len() > name.len() { shown[..shown.len() - name.len() - 1u64].clone() } else { "" }
+    PickRow { label: s.tab_label(i), detail: folder, keys: if s.docs[i].buffer.is_modified() { "not saved" } else { "" }, target: .Tab { id: s.docs[i].id } }
+}
+
+fn tabs_wheel(e: ui.InputEvent) -> Option<Msg> {
+    if e.kind is .Wheel { dx, dy, precise } { .Some(.TabsWheel { by: if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }, precise }) } else { .None }
+}
+
+fn draw_tabs(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style { bg: .Some(color(t.surface)), clip_children: true })
+    v.row("tabs", ui.Box { w: .Fill, h: .Fixed { pt: TAB_BAR_H }, style: bar }) { mut v =>
+        v.row("strip", ui.Box { w: .Fixed { pt: s.tabs_room() }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let x: f32 = 0.0
+            for i in s.tabs.first..std.num.min<u64>(s.tabs.list.len(), s.docs.len()) {
+                if x >= s.tabs_room() { break }
+                x += s.tabs.list[i].width
+                draw_tab(s, i, t, mut v)
+            }
+        }
+        if s.tabs.crowded {
+            let look = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.hover)) })
+            let ink = color(t.text_secondary)
+            v.stack("all", ui.Box { w: .Fixed { pt: TABS_BUTTON }, h: .Fill }) { mut v =>
+                v.button_box("button", "", .Fill, .Fill, look, .Pick { act: .Open { text: OPEN_FILES } })
+                v.describe_label("Show All Open Files")
+                v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.canvas_static("icon", ui.Size { w: ICON, h: ICON }, |mut c| { trace(mut c, [(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)], ui.canvas.StrokeStyle { width: 1.5, ink }) })
+                }
+            }
+        }
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+        if tabs_wheel(e) is .Some(msg) { return .Send(move msg) }
+        bar_reply(s, e)
+    })
+}
+
+fn draw_tab(s: App, i: u64, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let on = i == s.active
+    let tab = v.style(ui.Style { bg: .Some(color(if on { t.canvas } else { t.surface })), hover_bg: .Some(color(if on { t.canvas } else { t.hover })), clip_children: true })
+    let text = v.style(ui.Style { font: ui.Font.sized(TAB_TEXT, 0u8), color: .Some(color(if on { t.text_primary } else { t.text_muted })), clip_children: true })
+    let width = s.tabs.list[i].width
+    v.row_ix(i, ui.Box { w: .Fixed { pt: width }, h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: tab }) { mut v =>
+        v.on_click(.SelectTab { index: i })
+        v.text_box("name", s.tabs.list[i].label, .Fixed { pt: width - TAB_REST }, .Hug, text)
+        let dirty = s.docs[i].buffer.is_modified()
+        let close = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(if dirty { t.dirty_dot } else { t.text_muted })), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), radius: 3.0, pad: ui.Insets.xy(0.0, 3.0) })
+        v.button_box("close", if dirty { "●" } else { "×" }, .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, close, .CloseTab { id: .Some(s.docs[i].id) })
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+        // The wheel goes to the topmost part only.
+        if tabs_wheel(e) is .Some(msg) { return .Send(move msg) }
+        if e.kind is .Down { button, .. } { if button is .Middle { return .Send(.CloseTab { id: .Some(s.docs[i].id) }) } }
+        .Pass
+    })
+}
