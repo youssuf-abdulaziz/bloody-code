@@ -5,6 +5,8 @@ To start it:  ./bloody-code, or in a terminal ./bin/bloody-code FOLDER,
 What it keeps: settings, open files, logs and copies of unsaved text, all in
               the folder data here. Take the whole folder along to take them
               with you. Without the folder data it uses your home folder.
+Its icon:     under Wayland, the window shows it only with an installed version,
+              because it comes from the entry in the menu.
 To update:    unpack the new version, delete its folder data, and move the
               folder data from here into it.
 To remove it: delete this folder.

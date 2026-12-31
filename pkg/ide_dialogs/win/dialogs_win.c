@@ -266,6 +266,9 @@ int64_t ide_dialog_caret_beat(void) {
     return ms == 0 ? -1 : (int64_t)ms;
 }
 
+/* Windows takes the icon from the program. */
+int64_t ide_dialog_show_icon(void) { return -1; }
+
 #define HIDDEN_BITS (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)
 
 /* A full path, with what Windows wants in front of a long one. */

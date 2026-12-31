@@ -365,10 +365,12 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     // The window stays hidden until its first picture is there, so it never shows in another place.
     let size = s.first_size ?? start_size(s.place)
     let put = s.first_size is .Some(_)
+    // Wayland takes the name of the app, and with it the icon, from the first title.
+    let named = r.is_open(ui.app.MAIN)
     let open = r.next(
         mut s,
         |s, mut sh| {
-            sh.window_with(ui.app.MAIN, window_title(s), ui.app.WindowSpec { theme: s.ui_theme(), motion: if s.still { .Reduced } else { .Full }, ..ui.app.WindowSpec.standard(size.0, size.1) })
+            sh.window_with(ui.app.MAIN, if named { window_title(s) } else { "Bloody Code" }, ui.app.WindowSpec { theme: s.ui_theme(), motion: if s.still { .Reduced } else { .Full }, ..ui.app.WindowSpec.standard(size.0, size.1) })
             sh.on_close(.CloseWindow)
             sh.on_quit(.CloseWindow)
         },
@@ -402,5 +404,6 @@ fn open_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Ter
 {
     let _ = turn(mut r, mut s, mut term, 0u64)
     if !r.is_open(ui.app.MAIN) { return false }
+    ide_dialogs.Dialogs.show_icon()
     r.send(mut s, ui.app.MAIN, .FocusPane { pane: .Editor }, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
 }
