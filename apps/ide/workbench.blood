@@ -616,12 +616,12 @@ fn App.type_keys(mut s: App, text: str) {
     s.reveal_caret()
 }
 
-/// Several lines to paste, the first without its own indentation when the caret is behind some already.
+/// Several lines to paste, the first without the part of its indentation that is before the caret already.
 fn Document.fitted(d: Document, text: str) -> str {
     let at = (d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }).start
     if at.col == 0u64 || !text.contains("\n") || d.buffer.line(at.line)[..at.col].trim().len() > 0u64 { return text.clone() }
     let n = 0u64
-    while text.byte(n) == ' ' || text.byte(n) == '\t' { n += 1u64 }
+    while n < at.col && (text.byte(n) == ' ' || text.byte(n) == '\t') { n += 1u64 }
     text[n..].clone()
 }
 

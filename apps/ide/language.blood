@@ -103,6 +103,8 @@ struct Language {
     /// The version it says it has, and whether that was compared with the one the project asks for.
     version: str = ""
     compared: bool = true
+    /// What the status bar tells about that as soon as it has nothing else to say.
+    note: str = ""
     started: u64 = 0
     /// When something was sent that the server still looks at, and the question after it; 0 when it is done.
     sent_at: u64 = 0
@@ -579,6 +581,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
         .Ready { utf8, version } => {
             s.language.version = version.clone()
             s.language.compared = false
+            s.language.note = ""
             s.language.utf8 = utf8
             s.language.phase = .Ready
             s.language.say(ide_lsp.initialized())
@@ -653,7 +656,7 @@ fn App.show_help(mut s: App, at: ide_text.Position, text: str) {
 fn App.tend_language(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
     let status = s.status.clone()
     s.choose_language()
-    if s.language.phase == .Ready { s.compare_version(); s.tell_files(); s.want_symbols() }
+    if s.language.phase == .Ready { s.compare_version(); s.tell_note(); s.tell_files(); s.want_symbols() }
     s.want_help() || status != s.status
 }
 
@@ -662,10 +665,11 @@ fn wanted_version(root: str) -> str needs { std.sys.Fs } {
     for name in ["workspace.blood", "package.blood"] {
         let text = std.sys.Fs.read_text(join_path(root, name)) ?? continue
         for raw in text.split("\n") {
-            let line = raw.trim()
-            if !line.starts_with("toolchain:") { continue }
-            let parts = line.split("\"")
-            if parts.len() > 2u64 { return parts[1u64].clone() }
+            let line = raw[..raw.find("//") ?? raw.len()].clone()
+            let .Some(rest) = after_first(line, "toolchain:") else { continue }
+            let .Some(version) = after_first(rest, "\"") else { continue }
+            let end = version.find("\"") ?? continue
+            return version[..end].clone()
         }
     }
     ""
@@ -680,10 +684,11 @@ fn App.compare_version(mut s: App) needs { std.sys.Fs } {
     s.logs[Log.Server.index()].unread = unread
     let wants = wanted_version(s.language.root)
     if wants.len() == 0u64 || wants == has { return }
-    let note = "This project asks for Blood ${wants}, but the one in use is ${has}"
-    s.log(.Server, [note.clone()])
-    if s.status.len() == 0u64 { s.status = note }
+    s.language.note = "This project asks for Blood ${wants}, but the one in use is ${has}"
+    s.log(.Server, [s.language.note.clone()])
 }
+
+fn App.tell_note(mut s: App) { if s.language.note.len() > 0u64 && s.status_text().len() == 0u64 { s.status = std.mem.take(mut s.language.note) } }
 
 /// Logs a message to or from the server, as far as the settings ask for it.
 fn App.trace(mut s: App, way: str, body: str) {

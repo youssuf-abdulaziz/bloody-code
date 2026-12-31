@@ -29,7 +29,7 @@ level deeper after a bracket and goes on with a comment that fills its line. The
 whatever the file mostly uses; the status bar shows it. `Ctrl+Left` and `Ctrl+Right` move by word, and `Ctrl+Backspace`
 and `Ctrl+Delete` delete one (`Option` on macOS). `Ctrl+/` turns lines into comments and back, `Ctrl+C` and `Ctrl+X`
 without a selection take the whole line, a triple click selects it, and `Ctrl+PageUp` and `Ctrl+PageDown` change the
-tab. Undo takes back one typed word at a time, or what was typed after a pause, and goes back at most 10,000 steps or 64 MB of text.
+tab. Undo takes back one typed word at a time, or what was typed after a pause, and goes back at most 10,000 steps or 64 MB of text (the last eight steps always).
 Selected text can be dragged to another place with the mouse. With `Ctrl` or `Alt` held at the end it is copied, and
 `Escape` calls it off.
 

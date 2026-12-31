@@ -347,7 +347,10 @@ test "several pasted lines start at the indentation that is there already" {
         ("|", "  one\n  two", "  one\n  two|"),
         ("a |", "  one\n  two", "a   one\n  two|"),
         ("  |", "  one", "    one|"),
-        ("  |", "\t\n", "  \n|"),
+        // A block that is further in keeps its shape.
+        ("  |", "    one\n    two", "    one\n    two|"),
+        ("  |", "    one\n  two", "    one\n  two|"),
+        ("  |", " \n", "  \n|"),
     ] {
         let b = typing(before, "")
         b.s.paste_text(text)

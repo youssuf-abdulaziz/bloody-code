@@ -431,12 +431,15 @@ pub const MAX_UNDO_BYTES: u64 = 64_000_000
 
 fn Edit.weight(e: Edit) -> u64 { e.removed.len() + e.inserted.len() + 128u64 }
 
-/// Drops the oldest undo entries until some room is left. The last one always stays.
+/// So many of the last edits stay however large they are, so that a slip in a huge file can be undone.
+priv const ALWAYS_KEPT: u64 = 8
+
+/// Drops the oldest undo entries until some room is left.
 priv fn forget_oldest(mut b: TextBuffer) {
     let n = b.undo.len()
-    let from = n - 1
-    let bytes = b.undo[from].weight()
-    while from > 0 && n - from < MAX_EDITS / 10 * 9 && bytes + b.undo[from - 1].weight() <= MAX_UNDO_BYTES / 4 * 3 {
+    let from = n
+    let bytes: u64 = 0
+    while from > 0 && n - from < MAX_EDITS / 10 * 9 && (n - from < ALWAYS_KEPT || bytes + b.undo[from - 1].weight() <= MAX_UNDO_BYTES / 4 * 3) {
         from -= 1
         bytes += b.undo[from].weight()
     }

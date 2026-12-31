@@ -508,9 +508,16 @@ test "the version of Blood is told once, and a project that asks for another one
         assert b.s.logs[Log.Server.index()].lines.len() == 1u64
         put("/w/workspace.blood", "Workspace { }\n")
         assert wanted_version("/w") == ""
+        put("/w/workspace.blood", "Workspace { members: [\"a\"], toolchain: \"0.0.9\" }")
+        assert wanted_version("/w") == "0.0.9"
         put("/w/workspace.blood", "Workspace {\n    toolchain: \"0.0.27\"\n}\n")
         b.hear(.Ready { utf8: true, version: "0.0.26" })
+        b.s.status = "Saved 2 files"
         b.s.compare_version()
+        b.s.tell_note()
+        assert b.s.status == "Saved 2 files"
+        b.s.status = ""
+        b.s.tell_note()
         assert b.s.status == "This project asks for Blood 0.0.27, but the one in use is 0.0.26"
     }
 }
