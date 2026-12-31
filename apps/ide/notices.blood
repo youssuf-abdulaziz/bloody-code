@@ -5,6 +5,7 @@ namespace ide
 const MAX_NOTICES: u64 = 3u64
 const NOTICE_STAYS_NS: u64 = 12_000_000_000u64
 const NOTICE_W: f32 = 380.0
+const NOTICE_RIGHT: f32 = 12.0
 /// Longer texts are cut.
 const MAX_NOTICE: u64 = 300u64
 const NOTICES_KEY: str = "notices"
@@ -122,7 +123,7 @@ fn draw_notices(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let look = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(t.text_primary)) })
     let button = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), bg: .Some(color(t.active)), radius: 4.0, pad: ui.Insets.xy(10.0, 4.0) })
     let w = std.f32.min(NOTICE_W, std.f32.max(s.width - 24.0, 0.0))
-    v.col(NOTICES_KEY, ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .End, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 12.0, bottom: STATUS_H + 12.0 }, style: place }) { mut v =>
+    v.col(NOTICES_KEY, ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .End, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: NOTICE_RIGHT, bottom: STATUS_H + 12.0 }, style: place }) { mut v =>
         for n in s.notices {
             v.col_ix(n.id, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, style: panel }) { mut v =>
                 v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>

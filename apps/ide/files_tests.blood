@@ -539,5 +539,41 @@ test "text dropped from another program goes where it was dropped" {
         ide_dialogs.DialogScript.drop_text(at.0, at.1, "no")
         b.s.pick = .None
         assert !b.s.take_dropped_text(2.0) && b.s.docs[0].buffer.text() == "one\ntwo\n"
+        // Neither is the bar for finding, nor a message in the corner.
+        b.press('f')
+        let _ = b.s.take_dropped_text(1.0)
+        ide_dialogs.DialogScript.drop_text(b.s.width.to_i64() - 60i64, (MAIN_TOP + FIND_TOP).to_i64() + 5i64, "no")
+        assert b.s.find.open && !b.s.take_dropped_text(1.0)
+        b.s.find.open = false
+        b.s.warn("something")
+        let _ = b.s.take_dropped_text(1.0)
+        ide_dialogs.DialogScript.drop_text(b.s.width.to_i64() - 60i64, y.to_i64(), "no")
+        assert b.s.notices.len() == 1u64 && !b.s.take_dropped_text(1.0)
+        b.s.notices = []
+        // A paste that is on its way comes first.
+        let _ = b.s.take_dropped_text(1.0)
+        b.s.requests.push(.Paste { pane: .Editor })
+        ide_dialogs.DialogScript.drop_text(x.to_i64(), y.to_i64(), "late")
+        assert !b.s.take_dropped_text(1.0)
+        b.s.requests = []
+        assert b.s.take_dropped_text(1.0) && b.s.docs[0].buffer.text() == "one\ntlatewo\n"
+    }
+}
+
+test "text dropped on the welcome page starts a file, and while composing goes to what was seen" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = opened([])
+        let (x, y) = b.at_cell(0.0, 0.0)
+        assert b.s.welcome() && !b.s.take_dropped_text(1.0)
+        ide_dialogs.DialogScript.drop_text(x.to_i64(), y.to_i64(), "new")
+        assert b.s.take_dropped_text(1.0) && !b.s.welcome() && b.s.docs[0].buffer.text() == "new"
+        std.sys.Fs.write("/long.txt", std.bytes.of_str("line\n".repeat(300u64)))?
+        let c = opened(["/long.txt"])
+        c.s.docs[0].decorations.preedit = "ab"
+        c.s.docs[0].vp.first_line = 100u64
+        let _ = c.s.take_dropped_text(1.0)
+        ide_dialogs.DialogScript.drop_text(x.to_i64(), y.to_i64(), "X")
+        assert c.s.take_dropped_text(1.0)
+        assert c.s.docs[0].buffer.line(0u64) == "abline" && c.s.docs[0].buffer.line(100u64).contains("X")
     }
 }

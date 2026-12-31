@@ -500,9 +500,10 @@ static BOOL has_format(IDataObject *data, CLIPFORMAT format) {
     return IDataObject_QueryGetData(data, &want) == S_OK;
 }
 
-static void keep_text(HGLOBAL held, POINT at) {
+static BOOL keep_text(HGLOBAL held, POINT at) {
     const wchar_t *text = GlobalLock(held);
-    if (text == NULL) return;
+    BOOL kept = FALSE;
+    if (text == NULL) return FALSE;
     /* It ends with a NUL, unless the other program got that wrong. */
     size_t chars = wcsnlen(text, GlobalSize(held) / sizeof *text);
     int n = chars == 0 || chars > MAX_TEXT / 3u ? 0 : WideCharToMultiByte(CP_UTF8, 0, text, (int)chars, NULL, 0, NULL, NULL);
@@ -512,8 +513,10 @@ static void keep_text(HGLOBAL held, POINT at) {
         text_bytes = bytes;
         text_used = (uint64_t)n;
         text_at = at;
+        kept = TRUE;
     } else free(bytes);
     GlobalUnlock(held);
+    return kept;
 }
 
 /* The other program keeps its text: it is copied, never moved. */
@@ -521,8 +524,10 @@ static DWORD drop_effect(POINTL screen, DWORD allowed, POINT *inside) {
     POINT at = {screen.x, screen.y};
     ScreenToClient(drop_window, &at);
     *inside = at;
-    if ((allowed & DROPEFFECT_COPY) == 0) return DROPEFFECT_NONE;
-    return drag_files || (drag_text && PtInRect(&text_room, at)) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+    /* A dialog of ours is open, and what is dropped now would come after it. */
+    if (!IsWindowEnabled(drop_window)) return DROPEFFECT_NONE;
+    if (drag_files) return (allowed & DROPEFFECT_COPY) != 0 ? DROPEFFECT_COPY : allowed & DROPEFFECT_LINK;
+    return drag_text && (allowed & DROPEFFECT_COPY) != 0 && PtInRect(&text_room, at) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
 }
 
 static HRESULT STDMETHODCALLTYPE target_query(IDropTarget *self, REFIID id, void **out) {
@@ -565,10 +570,9 @@ static HRESULT STDMETHODCALLTYPE target_drop(IDropTarget *self, IDataObject *dat
         FORMATETC want = {drag_files ? CF_HDROP : CF_UNICODETEXT, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
         STGMEDIUM got = {0};
         if (SUCCEEDED(IDataObject_GetData(data, &want, &got))) {
-            if (got.tymed == TYMED_HGLOBAL && got.hGlobal != NULL) {
-                if (drag_files) keep_dropped((HDROP)got.hGlobal);
-                else keep_text(got.hGlobal, inside);
-            }
+            BOOL there = got.tymed == TYMED_HGLOBAL && got.hGlobal != NULL;
+            if (there && drag_files) keep_dropped((HDROP)got.hGlobal);
+            else if (!there || !keep_text(got.hGlobal, inside)) *effect = DROPEFFECT_NONE;
             ReleaseStgMedium(&got);
             SetForegroundWindow(drop_window);
             /* So that the app looks at once. */
