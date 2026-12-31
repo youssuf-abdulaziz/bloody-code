@@ -6,6 +6,7 @@ enum Command {
     NewFile
     OpenFile
     OpenFolder
+    OpenPrefs
     OpenSettings
     OpenProjectSettings
     Save
@@ -48,13 +49,14 @@ enum Command {
     Snippet { index: u64 }
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
 
 fn Command.title(c: Command) -> str {
     match c {
         .NewFile => "File: New File"
         .OpenFile => "File: Open File"
         .OpenFolder => "File: Open Folder"
+        .OpenPrefs => "Preferences: Open Settings (UI)"
         .OpenSettings => "Preferences: Open User Settings (JSON)"
         .OpenProjectSettings => "Preferences: Open Workspace Settings (JSON)"
         .Save => "File: Save"
@@ -104,7 +106,7 @@ fn Command.keys(c: Command) -> str {
     let keys = match c {
         .NewFile => "Ctrl+N"
         .OpenFile => "Ctrl+O"
-        .OpenSettings => "Ctrl+,"
+        .OpenPrefs => "Ctrl+,"
         .Save => "Ctrl+S"
         .SaveAs => "Ctrl+Shift+S"
         .Close => "Ctrl+W"
@@ -131,7 +133,7 @@ fn Command.keys(c: Command) -> str {
         .ToggleTerminal => return "Ctrl+`"
         .ToggleSidebar => "Ctrl+B"
         .ShowTree => "Ctrl+Shift+E"
-        .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenFolder | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
+        .Snippet { .. } | .FoldAll | .UnfoldAll | .OpenFolder | .OpenSettings | .OpenProjectSettings | .ShowOutline | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage | .RunTests | .StopTools => ""
     }
     if mac { keys.replace("Ctrl", "Cmd") } else { keys }
 }
@@ -152,6 +154,7 @@ fn Command.message(c: Command) -> Msg {
         .NewFile => .NewFile
         .OpenFile => .OpenFile
         .OpenFolder => .OpenFolder
+        .OpenPrefs => .Prefs { act: .Open }
         .OpenSettings => .OpenSettings { project: false }
         .OpenProjectSettings => .OpenSettings { project: true }
         .Save => .Save { rename: false }
