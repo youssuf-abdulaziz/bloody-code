@@ -37,6 +37,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Measuring all budgets, faster typing in huge files | [#41](https://github.com/youssuf-abdulaziz/bloody-code/pull/41) |
 | Log file, messages in the corner, pictures to compare with | [#42](https://github.com/youssuf-abdulaziz/bloody-code/pull/42) |
 | Window size and position, package to install | [#43](https://github.com/youssuf-abdulaziz/bloody-code/pull/43) |
+| Fields on the settings page for fonts, lists and paths | [#44](https://github.com/youssuf-abdulaziz/bloody-code/pull/44) |
 | Names for screen readers | [#34](https://github.com/youssuf-abdulaziz/bloody-code/pull/34) |
 
 ## What is left
@@ -47,7 +48,7 @@ In the order in which it is planned. Every single gap is in [conformance.md](con
 2. **The whole acceptance script** by hand on Windows, steps 1 to 9 with the keyboard alone, with an input method for Japanese or Chinese, a screen reader, and pasting into PowerShell.
 3. **The check** in [conformance.md](conformance.md) once more, on the version that is to be released.
 
-Not planned yet, to be decided before the release: text dropped from other programs, controls for the five settings that only the file has, hard links and access rules on saving, limits for the queues, less motion, clipboard and resizing at several scalings, and the 2 seconds for an error to show.
+Not planned yet, to be decided before the release: text dropped from other programs, hard links and access rules on saving, limits for the queues, less motion, clipboard and resizing at several scalings, and the 2 seconds for an error to show.
 
 The package is not signed and the program has no icon of its own yet. Three things need Youssef, not code: a license for the repository, agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
 

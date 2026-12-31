@@ -63,7 +63,7 @@ fn Pref.spoken(p: Pref, own: Settings) -> str {
         .Switch => if value == "true" { "on" } else { "off" }
         .Choice { options } => { let name = ""; for o in options { if o.1 == value { name = o.0.clone() } }; name }
         .Number { .. } => plain_number(p.number(own))
-        .InFile => ""
+        .Typed { .. } => own.words(p.key)
     }
     spoken_parts(["${p.group}: ${p.name}", said, p.about.clone()])
 }

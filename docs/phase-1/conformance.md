@@ -27,7 +27,7 @@ This is a check of the code and its tests against the documents, not yet the ful
 | 6. Blood | Met | A stopped server is started again or reported in a message with a button to restart it |
 | 7. Terminal | Partly | Pasting into PowerShell is open. After a clean `exit` the panel closes, as in VS Code, instead of keeping the last screen as the MVP says |
 | 8. Command palette, quick open | Met | |
-| 9. Settings, themes, keys | Partly | Five settings, among them the font, can only be changed in the file, not on the settings page. `files.autoSave` is not on the page, and only `"off"` is accepted, as the MVP says |
+| 9. Settings, themes, keys | Partly | Every setting has a control on the settings page (`prefs_tests`). Lists with a comment or a condition in them are only changed in the file. `files.autoSave` is not on the page, and only `"off"` is accepted, as the MVP says |
 | 10. Saved state, recovery, changes on disk | Partly | Saving does not keep hard links or, on Windows, the hidden flag and the file's own access rules |
 | 11. Nothing blocks the window | Partly | Opening and saving files run on the window's thread, see [the architecture](#3-the-architecture). With 10 MB that takes 26 ms at most on a fast laptop, within the 50 ms |
 | 12. Keyboard, screen readers, platform | Partly | Names and roles are tested without a window. A real screen reader and less motion are open |

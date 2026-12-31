@@ -1,0 +1,195 @@
+namespace ide
+
+// Settings that are typed on the settings page: a text, a list of globs, or globs with a language each.
+
+const WORDS_W: f32 = 300.0
+/// Longer values are cut on the page. All of it is in the field.
+const WORDS_SHOWN: u64 = 44u64
+const WORDS_KEY: str = "words"
+
+/// What a typed setting is in the file.
+@derive(Copy, Eq, Show)
+enum Words {
+    Text
+    /// An object with globs, each on or off.
+    Globs
+    /// An object with globs, and a language for each.
+    Languages
+}
+
+/// The setting that is being typed.
+struct WordsEdit {
+    key: str
+    field: ui.TextField
+}
+
+/// The parts between commas. A comma in braces belongs to its glob, as in `*.{js,ts}`.
+fn comma_parts(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from = 0u64
+    let depth = 0u64
+    for i in 0u64..text.len() + 1u64 {
+        let b = if i < text.len() { text.byte(i) } else { ',' }
+        if b == '{' { depth += 1u64 }
+        if b == '}' && depth > 0u64 { depth -= 1u64 }
+        if i < text.len() && (b != ',' || depth > 0u64) { continue }
+        let part: str = text[from..i].trim().clone()
+        if part.len() > 0u64 && !out.contains(part) { out.push(part) }
+        from = i + 1u64
+    }
+    out
+}
+
+fn with_commas(parts: Vec<str>) -> str {
+    let out = ""
+    for p in parts { if out.len() > 0u64 { out.push(", ") }; out.push(p) }
+    out
+}
+
+/// The members of an object as they stand in the file.
+fn as_object(members: Vec<(str, str)>) -> str {
+    let parts: Vec<str> = []
+    for (name, value) in members { parts.push("${std.json.encode(name)}: ${value}") }
+    if parts.len() == 0u64 { "{}" } else { "{ ${with_commas(parts)} }" }
+}
+
+/// Globs without those that count from the start.
+fn globs_value(list: Vec<Pattern>, first: Vec<Pattern>) -> str {
+    let out: Vec<(str, str)> = []
+    for p in list { if !first.contains(p) { out.push((p.glob.clone(), "${p.on}")) } }
+    as_object(out)
+}
+
+fn languages_value(list: Vec<(str, str)>) -> str {
+    let out: Vec<(str, str)> = []
+    for (glob, lang) in list { out.push((glob.clone(), std.json.encode(lang))) }
+    as_object(out)
+}
+
+/// The globs of a setting, and those it has without any file.
+fn Settings.globs(s: Settings, key: str) -> (Vec<Pattern>, Vec<Pattern>) {
+    let new = Settings {}
+    if key == "files.exclude" { (s.hidden.clone(), new.hidden.clone()) } else { (s.skipped.clone(), new.skipped.clone()) }
+}
+
+/// What stands in the field on the page.
+fn Settings.words(s: Settings, key: str) -> str {
+    match key {
+        "editor.fontFamily" => s.font_family.clone()
+        "blood.lsp.path" => s.server.clone()
+        "files.associations" => {
+            let parts: Vec<str> = []
+            for (glob, lang) in s.languages { parts.push("${glob}: ${lang}") }
+            with_commas(parts)
+        }
+        _ => with_commas(globs_on(s.globs(key).0))
+    }
+}
+
+/// The value for the file from what was typed, or what is wrong with it.
+fn Settings.value_from(s: Settings, key: str, kind: Words, typed: str) -> Result<str, str> {
+    match kind {
+        .Text => .Ok(std.json.encode(typed.trim().clone()))
+        .Globs => {
+            let (list, first) = s.globs(key)
+            let names = comma_parts(typed)
+            let out: Vec<Pattern> = []
+            for p in list {
+                let on = names.contains(p.glob)
+                // One that was only added in the file goes, but one that is there from the start is switched off.
+                let mine = !first.any(|f| f.glob == p.glob)
+                if on || !mine || !p.on { out.push(Pattern { glob: p.glob.clone(), on }) }
+            }
+            for n in names { if !list.any(|p| p.glob == n) { out.push(Pattern { glob: n.clone(), on: true }) } }
+            .Ok(globs_value(out, first))
+        }
+        .Languages => {
+            let out: Vec<(str, str)> = []
+            for part in comma_parts(typed) {
+                let at = part.len()
+                for i in 0u64..part.len() { if part.byte(i) == ':' { at = i } }
+                if at == part.len() { return .Err("\"${part}\" has no language. Write it like this: *.inc: cpp") }
+                let glob: str = part[..at].trim().clone()
+                let lang: str = part[at + 1u64..].trim().clone()
+                if glob.len() == 0u64 || lang.len() == 0u64 { return .Err("\"${part}\" is not complete. Write it like this: *.inc: cpp") }
+                if out.any(|o| o.0 == glob) { return .Err("${glob} is there twice.") }
+                out.push((glob, lang))
+            }
+            .Ok(languages_value(out))
+        }
+    }
+}
+
+/// Whether the page can show all that the file says about a setting. A comment in it, a condition, or a comma
+/// where the page puts one would be lost.
+fn App.can_type(s: App, key: str, kind: Words) -> bool {
+    let own = s.own_settings()
+    match own.value_from(key, kind, own.words(key)) { .Ok(v) => { if v != own.value_of(key) { return false } }, .Err(_) => return false }
+    let plain = plain_json(s.yours.good)
+    let .Some((.Some((from, to)), _, _)) = find_member(plain, key) else { return true }
+    let text = s.yours.good[from..to]
+    for i in from..to { if plain[i] != s.yours.good.byte(i) { return false } }
+    if kind == .Text { return true }
+    let c = std.json.Cursor.new(std.bytes.of_str(text).view_of())
+    try {
+        while c.next_field()? is .Some(f) { if kind == .Globs { if flag_in(f.value) is .None { return false } } else if text_in(f.value) is .None { return false } }
+        true
+    } catch { std.json.Bad { .. } => false }
+}
+
+fn send_words(move change: ui.FieldChange) -> Msg { .Prefs { act: .TypeWords { change: move change } } }
+
+fn words_id(key: str) -> ui.Id { ui.key("window").child(PREFS_KEY).child("panel").child("list").child(key).child(WORDS_KEY) }
+
+/// Puts the keyboard into the field of a setting, or opens the file when the page can't show all of it.
+fn App.edit_words(mut s: App, key: str, kind: Words) {
+    if !s.can_type(key, kind) { s.requests.push(.OpenSettings { project: false }); s.prefs = .None; return }
+    let .Some(p) = std.mem.take(mut s.prefs) else { return }
+    let field = ui.TextField {}
+    let old = p.own.words(key)
+    field.set(old)
+    field.select(0u64, old.len())
+    p.edit = .Some(WordsEdit { key: key.clone(), field: move field })
+    p.error = ""
+    s.prefs = .Some(move p)
+    s.refocus = true
+}
+
+/// Ends typing. With `keep` what was typed goes into the file, and the field stays until that worked.
+fn App.end_words(mut s: App, keep: bool) {
+    let .Some(p) = std.mem.take(mut s.prefs) else { return }
+    if p.edit is .Some(e) {
+        s.refocus = true
+        let kind = Words.Text
+        for row in all_prefs() { if row.key == e.key && row.control is .Typed { words } { kind = words } }
+        let same = !keep || e.field.value == p.own.words(e.key)
+        p.error = ""
+        if !same {
+            match p.own.value_from(e.key, kind, e.field.value) {
+                .Ok(value) => s.requests.push(.WriteSetting { key: e.key.clone(), to: .To { value } })
+                .Err(why) => { p.error = why }
+            }
+        }
+        if same { p.edit = .None }
+    }
+    s.prefs = .Some(move p)
+}
+
+/// The field of a typed setting, or a button with its value that opens the field.
+fn draw_words(s: App, p: Prefs, row: Pref, kind: Words, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let w = std.f32.min(WORDS_W, std.f32.max(s.width * 0.4, 80.0))
+    if p.edit is .Some(e) {
+        if e.key == row.key {
+            let look = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(if p.error.len() > 0u64 { t.error } else { t.accent_bg })), radius: 4.0, pad: ui.Insets.xy(8.0, 4.0) })
+            v.text_field(WORDS_KEY, "${row.group}: ${row.name}", e.field, ui.FieldSpec { w: .Fixed { pt: w }, h: .Fixed { pt: 28.0 }, style: look }, send_words)
+            v.on_key(.Enter, ui.Mods {}, .Prefs { act: .EndWords { keep: true } })
+            v.on_key(.Tab, ui.Mods {}, .Prefs { act: .EndWords { keep: true } })
+            v.on_key(.Escape, ui.Mods {}, .Prefs { act: .EndWords { keep: false } })
+            return
+        }
+    }
+    let words = p.own.words(row.key)
+    let label = if !s.can_type(row.key, kind) { "Edit in ${SETTINGS_NAME}" } else if words.len() == 0u64 { "Automatic" } else if words.len() > WORDS_SHOWN { "${words[..char_start(words, WORDS_SHOWN)]}…" } else { words.clone() }
+    pref_button(mut v, t, "edit", if kind != .Text && words.len() == 0u64 { "None" } else { label }, false, .Prefs { act: .EditWords { key: row.key.clone() } })
+    v.describe_label("${row.name}: ${if words.len() > 0u64 { words } else { label }}")
+}
