@@ -15,8 +15,15 @@ $exe = Join-Path $Target 'bloody-code.exe'
 
 # A program that runs cannot be replaced, but it can be renamed. Open windows go on with the old one.
 Get-ChildItem -LiteralPath $Target -Filter 'bloody-code.exe.old*' | Remove-Item -Force -ErrorAction SilentlyContinue
-if (Test-Path -LiteralPath $exe) { Rename-Item -LiteralPath $exe -NewName ('bloody-code.exe.old' + [DateTime]::Now.Ticks) }
-Copy-Item -LiteralPath $from -Destination $exe
+# The copy is made first, so a full disk leaves the installed one as it is.
+$new = "$exe.new"
+Copy-Item -LiteralPath $from -Destination $new -Force
+$old = "$exe.old" + [DateTime]::Now.Ticks
+if (Test-Path -LiteralPath $exe) { Move-Item -LiteralPath $exe -Destination $old }
+try { Move-Item -LiteralPath $new -Destination $exe } catch {
+    if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination $exe }
+    throw
+}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') -Destination $Target -Force
 Get-ChildItem -LiteralPath $Target -Filter 'bloody-code.exe.old*' | Remove-Item -Force -ErrorAction SilentlyContinue
 
@@ -44,7 +51,7 @@ $link.Description = 'Bloody Code'
 $link.Save()
 
 $entry = "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\BloodyCode"
-$remove = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Target 'uninstall.ps1')`""
+$remove = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Target 'uninstall.ps1')`" -Wait"
 Set-Key $entry 'DisplayName' 'Bloody Code'
 Set-Key $entry 'DisplayVersion' $version
 Set-Key $entry 'DisplayIcon' $exe
