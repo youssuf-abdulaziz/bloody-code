@@ -10,6 +10,8 @@ Name "Bloody Code"
 OutFile "${OUT}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+; Sharp on screens with scaling. Without this Windows draws the window small and stretches it.
+ManifestDPIAware true
 ShowInstDetails show
 BrandingText "Bloody Code ${VERSION}"
 VIProductVersion "${VERSION}.0"

@@ -4,7 +4,7 @@ Package {
     caps: []
     ffi: Ffi {
         symbols: ["ide_dialog_*"]
-        linux: Link { c_sources: ["dialogs_stub.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
+        linux: Link { c_sources: ["dialogs_stub.c", "linux_icon.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
         macos: Link { c_sources: ["dialogs_stub.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
         windows: Link {
             c_sources: ["win/dialogs_win.c"]
