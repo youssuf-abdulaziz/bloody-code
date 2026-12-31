@@ -59,12 +59,12 @@ fn word_step(text: str, i: u64) -> u64 {
     let mark = match a {
         // Up to U+00BF, but not the letters among them.
         0xC2u8 => b != 0xAAu8 && b != 0xB5u8 && b != 0xBAu8
-        // U+2000 to U+207F.
-        0xE2u8 => b == 0x80u8 || b == 0x81u8
+        // U+2000 to U+207F, but not what joins letters or keeps them apart inside a word.
+        0xE2u8 => (b == 0x80u8 && c != 0x8Cu8 && c != 0x8Du8) || b == 0x81u8
         // U+3000 to U+303F, but not the marks that repeat a letter.
         0xE3u8 => b == 0x80u8 && !(c >= 0x85u8 && c <= 0x87u8)
         // Wide punctuation from U+FF01.
-        0xEFu8 => (b == 0xBCu8 && (c <= 0x8Fu8 || (c >= 0x9Au8 && c <= 0xA0u8))) || (b == 0xBDu8 && c >= 0x9Bu8 && c <= 0xA5u8)
+        0xEFu8 => (b == 0xBCu8 && (c <= 0x8Fu8 || (c >= 0x9Au8 && c <= 0xA0u8) || c == 0xBBu8 || c == 0xBDu8)) || (b == 0xBDu8 && c >= 0x9Bu8 && c <= 0xA5u8)
         _ => false
     }
     if mark { 0u64 } else { n }
@@ -208,7 +208,12 @@ fn App.suggest_act(mut s: App, act: SuggestAct) {
             if !s.suggest.open { s.status = NO_WORDS } else if s.status == NO_WORDS { s.status = "" }
         }
         .Close => s.close_suggest()
-        .Take { index } => { s.take_suggested(index); s.word_clicked = now(); s.refocus = true }
+        .Take { index } => {
+            if index >= s.suggest.first { s.word_y = s.suggest_place().0 - TAB_BAR_H - s.banner_height() + 4.0 + (index - s.suggest.first).to_f32() * SUGGEST_ROW_H }
+            s.word_clicked = now()
+            s.take_suggested(index)
+            s.refocus = true
+        }
         .Wheel { dy, precise } => {
             let by = s.wheel_lines(dy, precise, SUGGEST_ROW_H, s.suggest_place().1)
             let top = s.suggest.list.len() - std.num.min<u64>(s.suggest.list.len(), s.suggest_place().1)
@@ -284,9 +289,11 @@ fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let row = d.row_of(s.suggest.start.line)
     if s.suggest_is_old() || row < d.vp.first_line { return }
     let (top, rows) = s.suggest_place()
-    let end = std.num.min<u64>(s.suggest.first + rows, s.suggest.list.len())
+    // The window can have grown since the last key.
+    let first = std.num.min<u64>(s.suggest.first, s.suggest.list.len() - std.num.min<u64>(rows, s.suggest.list.len()))
+    let end = std.num.min<u64>(first + rows, s.suggest.list.len())
     let widest = 0u64
-    for i in s.suggest.first..end { widest = std.num.max<u64>(widest, ide_editor.cell_at(s.suggest.list[i], s.suggest.list[i].len(), 4u64)) }
+    for i in first..end { widest = std.num.max<u64>(widest, ide_editor.cell_at(s.suggest.list[i], s.suggest.list[i].len(), 4u64)) }
     let w = std.f32.min(std.f32.max(widest.to_f32() * 7.8 + 28.0, 180.0), std.f32.min(480.0, s.width))
     let cell = ide_editor.cell_at(d.buffer.line(s.suggest.start.line), s.suggest.start.col, d.tab_size)
     let x = s.sidebar_width() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32() - 13.0, 0.0)
@@ -296,7 +303,7 @@ fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let panel = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.all(4.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
     v.col(SUGGEST_KEY, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top, right: 0.0, bottom: 0.0 }, style: place }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: suggest_height(rows) }, style: panel }) { mut v =>
-            for i in s.suggest.first..end { draw_suggested(s.suggest.list[i], i, i == s.suggest.at, t, mut v) }
+            for i in first..end { draw_suggested(s.suggest.list[i], i, i == s.suggest.at, t, mut v) }
         }
         v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
             suggest_reply(e, .None)

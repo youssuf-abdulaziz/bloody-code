@@ -150,6 +150,8 @@ struct App {
     suggest: Suggest = Suggest {}
     /// When a word of that list was clicked.
     word_clicked: u64 = 0
+    /// The top of that word, from the top of the editor.
+    word_y: f32 = 0.0
     trail: Trail = Trail {}
     sidebar_open: bool = false
     tree: Tree = Tree {}
@@ -547,7 +549,7 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
 fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     // Help goes away with anything but more of the same.
     if !(msg is .EditorHover { .. } || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorUp || msg is .EditorBlur || is_blur(msg)) { s.drop_help() }
-    if !keeps_suggest(msg) { s.close_suggest() }
+    if !keeps_suggest(msg) { s.close_suggest(); if s.status == NO_WORDS && !is_blur(msg) { s.status = "" } }
     // Whatever else the user does settles on the tab that is shown.
     if s.cycle is .Some(_) && !(msg is .CycleTab { .. } || msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorBlur || is_blur(msg)) { s.cycle = .None }
     if s.behind_question(msg) {
@@ -688,7 +690,7 @@ fn editor_input(mut s: App, msg: Msg) {
         .EditorBlur => s.finish_composing()
         .SelectTab { index } => { s.select_tab(index); s.refocus = true }
         // The second click of a double click on a word of the list, which is gone by then.
-        .EditorDown { .. } if now() - s.word_clicked < DOUBLE_CLICK_NS => { s.focus = .Editor }
+        .EditorDown { y, .. } if now() - s.word_clicked < DOUBLE_CLICK_NS && y >= s.word_y && y < s.word_y + SUGGEST_ROW_H => { s.focus = .Editor }
         .EditorDown { x, y, clicks, extend } => {
             s.finish_composing()
             if s.fold_mark_at(x, y) is .Some(line) {
