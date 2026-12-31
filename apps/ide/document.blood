@@ -203,6 +203,10 @@ fn Document.selection(d: Document) -> Option<ide_editor.Range> {
 
 fn Document.selected_text(d: Document) -> str {
     let .Some(r) = d.selection() else { return "" }
+    d.text_in(r)
+}
+
+fn Document.text_in(d: Document, r: ide_editor.Range) -> str {
     let out = ""
     for line in r.start.line..r.end.line + 1u64 {
         let text = d.buffer.line(line)

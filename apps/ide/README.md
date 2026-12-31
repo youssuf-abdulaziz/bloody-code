@@ -30,6 +30,8 @@ whatever the file mostly uses; the status bar shows it. `Ctrl+Left` and `Ctrl+Ri
 and `Ctrl+Delete` delete one (`Option` on macOS). `Ctrl+/` turns lines into comments and back, `Ctrl+C` and `Ctrl+X`
 without a selection take the whole line, a triple click selects it, and `Ctrl+PageUp` and `Ctrl+PageDown` change the
 tab. Undo takes back one typed word at a time.
+Selected text can be dragged to another place with the mouse. With `Ctrl` or `Alt` held at the end it is copied, and
+`Escape` calls it off.
 
 `Ctrl+F` finds in the open file while you type, and `Ctrl+H` also replaces. On macOS that is `Cmd+F` and `Cmd+Option+F`.
 `Enter` or `F3` goes to the next match and `Shift` with either to the one before; `Up` and `Down` bring back the last ten

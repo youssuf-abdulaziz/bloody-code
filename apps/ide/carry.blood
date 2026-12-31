@@ -1,0 +1,88 @@
+namespace ide
+
+// Dragging the selected text to another place in the file. It is moved there, or copied while Ctrl or
+// Alt is held.
+
+/// How far the mouse goes before a press on the selection is more than a click.
+const CARRY_FROM: f32 = 4.0
+
+/// The selected text, held with the mouse.
+@derive(Copy)
+struct Carry {
+    /// It only counts for the text it was taken from.
+    doc: u64
+    revision: u64
+    x: f32
+    y: f32
+    /// Where it would be dropped. `.None` until the mouse has moved.
+    to: Option<ide_text.Position> = .None
+}
+
+/// Whether a place is in the selected text.
+fn Document.is_selected(d: Document, at: ide_text.Position) -> bool {
+    let .Some(r) = d.selection() else { return false }
+    !before(at, r.start) && before(at, r.end)
+}
+
+fn App.carried(s: App) -> Option<Carry> {
+    let .Some(c) = s.carry else { return .None }
+    let d = s.docs[s.active]
+    if d.id == c.doc && d.buffer.revision() == c.revision && d.selection() is .Some(_) { .Some(c) } else { .None }
+}
+
+/// Where the caret is drawn: the place to drop at while something is dragged.
+fn App.drawn_caret(s: App) -> ide_text.Position {
+    if s.carried() is .Some(c) { if c.to is .Some(to) { return to } }
+    s.docs[s.active].caret
+}
+
+fn App.carry_to(mut s: App, x: f32, y: f32) {
+    let .Some(c) = s.carried() else { s.carry = .None; return }
+    if c.to is .None && std.f32.abs(x - c.x) < CARRY_FROM && std.f32.abs(y - c.y) < CARRY_FROM { return }
+    let at = s.drag_position(x, y)
+    c.to = .Some(at)
+    s.carry = .Some(c)
+    let i = s.active
+    s.docs[i].scroll_to(at.line)
+}
+
+/// The mouse was let go. Without a move it was a click, which puts the caret there.
+fn App.drop_carried(mut s: App, copy: bool) {
+    let held = s.carried()
+    s.carry = .None
+    s.dragging = false
+    let .Some(c) = held else { return }
+    let i = s.active
+    let .Some(to) = c.to else { let at = s.position_at(c.x, c.y); s.docs[i].move_to(at, false); return }
+    if s.docs[i].drop_selection(to, copy) {
+        s.find.jump = .None
+        s.docs[i].colored = false
+        s.reveal_caret()
+    }
+}
+
+/// Moves or copies the selected text to a place, as one undo entry, and leaves it selected.
+fn Document.drop_selection(mut d: Document, to: ide_text.Position, copy: bool) -> bool {
+    let .Some(r) = d.selection() else { return false }
+    // Its own ends are no other place, but a copy can go there.
+    if d.is_selected(to) && !(copy && to == r.start) || (to == r.end && !copy) { return false }
+    let text = d.selected_text()
+    let was = (d.caret, d.anchor)
+    let start = to
+    let done = false
+    if copy { done = d.buffer.replace(to.line, to.col, 0u64, text) } else if before(to, r.start) {
+        let between = d.text_in(ide_editor.Range { start: to, end: r.start })
+        done = d.buffer.replace(to.line, to.col, between.len() + text.len(), "${text}${between}")
+    } else {
+        let between = d.text_in(ide_editor.Range { start: r.end, end: to })
+        start = end_of(r.start, between)
+        done = d.buffer.replace(r.start.line, r.start.col, text.len() + between.len(), "${between}${text}")
+    }
+    if !done { return false }
+    let end = end_of(start, text)
+    d.buffer.set_selected(was.0, was.1)
+    d.edited(end)
+    d.anchor = start
+    d.buffer.set_selects(end, start)
+    true
+}

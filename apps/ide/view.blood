@@ -359,7 +359,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     }
     v.key(.F { n: 3u8 }, ui.Mods {}, .Find { act: .Next })
     v.key(.F { n: 3u8 }, ui.Mods { shift: true }, .Find { act: .Previous })
-    if s.prefs is .Some(_) || s.keys_shown || s.bar is .Some(_) {} else if s.chord { v.key(.Escape, ui.Mods {}, .EndChord) } else if s.suggest.open || (s.suggest.since is .Some(_) && !s.find.open && s.help.shown is .None) { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.focus == .Editor && s.docs[s.active].filling is .Some(_) { v.key(.Escape, ui.Mods {}, .EndSnippet) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
+    if s.prefs is .Some(_) || s.keys_shown || s.bar is .Some(_) {} else if s.carry is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorUp) } else if s.chord { v.key(.Escape, ui.Mods {}, .EndChord) } else if s.suggest.open || (s.suggest.since is .Some(_) && !s.find.open && s.help.shown is .None) { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.focus == .Editor && s.docs[s.active].filling is .Some(_) { v.key(.Escape, ui.Mods {}, .EndSnippet) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
     let root = v.style(ui.Style { bg: .Some(color(t.canvas)) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
@@ -373,7 +373,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
                     draw_banners(s, t, mut v)
                     v.col(EDITOR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.editor_height() } }) { mut v =>
                         let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(s.font_points(), ui.FACE_MONO), tab_size: d.tab_size, text_width: s.text_width() }
-                        if s.welcome() { draw_welcome(s, t, mut v) } else { ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, d.caret, d.decorations, look) }
+                        if s.welcome() { draw_welcome(s, t, mut v) } else { ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, s.drawn_caret(), d.decorations, look) }
                     }
                     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
                         // The keyboard is always here while tabs are chosen, and only its owner hears this.
@@ -384,6 +384,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
                             return if s.name_under(e.x, e.y) != s.help.over { .Send(.EditorHover { x: e.x, y: e.y }) } else { .Pass }
                         }
                         if e.kind is .Leave && s.help.over is .None { return .Pass }
+                        if e.kind is .Up { .. } && s.carry is .Some(_) { return .Send(.EditorDrop { copy: e.mods.opt || e.mods.ctrl || (e.mods.cmd && !(std.os.target() is .MacOs)) }) }
                         if e.kind is .Move && s.dragging { .Send(.EditorDrag { x: e.x, y: e.y }) } else { editor_reply(move e) }
                     })
                     if s.panel_open() {
