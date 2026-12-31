@@ -447,6 +447,24 @@ test "failed tests that do not say where are looked for in the project" {
             "a_tests.blood:8:1 Test \"sample.dies\" failed: signal 9",
         ]
         assert b.lost(LOST) == want
+        // Members can be patterns.
+        for (members, found) in [("./src", 5u64), ("*", 5u64), ("**", 5u64), ("src/*", 5u64), ("src/**", 5u64), ("old", 1u64), ("old/**", 1u64), ("src/deep/*", 1u64)] {
+            put("/w/workspace.blood", "Workspace { members: [\"${members}\"] }")
+            assert b.lost(LOST).len() == found
+        }
+        put("/w/workspace.blood", "Workspace { members: [\"src\"] }")
+        // Another program changes it while another tab is shown. Its line is not moved twice.
+        b.s.add_document(Document.new("/x", ""))
+        put("/w/src/deep/a_tests.blood", "\n\n${source}")
+        b.wait()
+        assert b.s.docs[0].buffer.text().starts_with("\n\n//")
+        let two_down = "a_tests.blood:10:1 Test \"sample.dies\" failed: signal 9"
+        assert b.lost("sample.dies (depth 0, Direct) native\n  crash cases=1: signal 9: \n") == [two_down.clone()]
+        b.s.select_tab(0u64)
+        b.s.settle()
+        assert messages(b.s.logs[1].found) == [two_down]
+        put("/w/src/deep/a_tests.blood", source)
+        b.wait()
         // The text has a new line since, saved or not.
         b.s.docs[0].move_to(pos(0u64, 0u64), false)
         b.w.input_with(mut b.s, .Commit { text: "\n" }, no_terminal, on)
@@ -470,5 +488,5 @@ test "the reason of a failed test is not what it printed or what comes after" {
 test "the title of a test is read as Blood prints it" {
     assert test_title("test \"one\" {") == .Some("one") && test_title("@timeout(ms: 5) test  \"a \\\"b\\\"\" {") == .Some("a \"b\"")
     assert test_title("test \"\\t\\u{e9}\\u{1F600} $$$$x\"") == .Some("    é😀 $$x")
-    assert test_title("testing \"x\"") is .None && test_title("@tag(\"x\")") is .None && test_title("test \"open") is .None && test_title("test") is .None
+    assert test_title("testing \"x\"") is .None && test_title("@tag(\"x\")") is .None && test_title("test \"open") is .None && test_title("test \"a \\u{\" {") is .None && test_title("test \"\\u{ e9}\"") is .None && test_title("test") is .None
 }

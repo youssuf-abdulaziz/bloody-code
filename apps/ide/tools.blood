@@ -173,10 +173,27 @@ enum Search {
     Closed
 }
 
+/// What a folder is for the search: part of a package that was tested, the top of one, a folder that packages are
+/// in, one that they are in at any depth, or part of one of those.
+@derive(Copy, Eq, Show)
+enum Reach { Part, Package, Packages, Deep, DeepPart }
+
+/// A folder as `members` in a workspace names it: `app`, `./app`, `pkg/*` or `pkg/**`.
+fn member_folder(top: str, member: str) -> (str, Reach) {
+    let path = top.clone()
+    let reach = Reach.Package
+    for part in member.split("/") {
+        if part == "." || part.len() == 0u64 { continue }
+        if part.contains("*") { reach = if part == "**" { .Deep } else { .Packages }; break }
+        path = join_path(path, part)
+    }
+    (path, reach)
+}
+
 /// The folders whose tests `blood test` runs in `top`: those of the workspace's packages, or `top` itself.
-fn tested_folders(top: str) -> Vec<str> needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(join_path(top, "workspace.blood")) ?? return [top.clone()]
-    let out: Vec<str> = []
+fn tested_folders(top: str) -> Vec<(str, Reach)> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(join_path(top, "workspace.blood")) ?? return [(top.clone(), .Package)]
+    let out: Vec<(str, Reach)> = []
     let inside = false
     for raw in text.split("\n") {
         let line = if after_first(raw, "//") is .Some(rest) { raw[..raw.len() - rest.len() - 2u64].clone() } else { raw.clone() }
@@ -185,7 +202,7 @@ fn tested_folders(top: str) -> Vec<str> needs { std.sys.Fs } {
         let parts: Vec<str> = []
         for p in line.split("\"") { parts.push(p.clone()) }
         let i = 1u64
-        while i < parts.len() { out.push(join_path(top, if std.os.target() is .Windows { parts[i].replace("/", "\\") } else { parts[i].clone() })); i += 2u64 }
+        while i < parts.len() { out.push(member_folder(top, parts[i])); i += 2u64 }
         if parts[parts.len() - 1u64].contains("]") { break }
     }
     out
@@ -196,17 +213,22 @@ fn find_tests(asks: std.sync.Channel<ToolAsk>, top: str, names: Vec<str>) -> Sea
     let wanted: Map<str, bool> = Map.new()
     for name in names { wanted.insert(name.clone(), true) }
     let places: Vec<(str, Place)> = []
-    // With whether it is the folder of a package that was tested.
-    let folders: Vec<(str, bool)> = []
-    for folder in tested_folders(top) { folders.push((folder.clone(), true)) }
+    let folders = tested_folders(top)
     let seen = 0u64
     while folders.len() > 0u64 && seen < MAX_SEARCHED && places.len() < names.len() {
-        let (folder, own) = folders.pop() ?? break
+        let (folder, reach) = folders.pop() ?? break
         let entries = std.sys.Fs.list(folder) ?? []
-        // Another package in it was not tested, or has its own turn.
-        let other = false
-        for e in entries { if e.name == "package.blood" || e.name == "workspace.blood" { other = true } }
-        if other && !own { continue }
+        let is_package = false
+        for e in entries { if e.name == "package.blood" { is_package = true } }
+        // Whether its files count, and what the folders in it are.
+        let (counts, inner): (bool, Reach) = match reach {
+            // Another package in it was not tested, or has its own turn.
+            .Part => { if is_package { continue }; (true, .Part) }
+            .Package => { if !is_package { continue }; (true, .Part) }
+            .Packages => (false, .Package)
+            .Deep => (is_package, if is_package { .DeepPart } else { .Deep })
+            .DeepPart => (true, .DeepPart)
+        }
         for e in entries {
             let is_code = e.kind == .File && e.name.ends_with(".blood")
             if e.name.starts_with(".") || !(e.kind == .Dir || is_code) { continue }
@@ -216,7 +238,8 @@ fn find_tests(asks: std.sync.Channel<ToolAsk>, top: str, names: Vec<str>) -> Sea
             }
             seen += 1u64
             let path = join_path(folder, e.name)
-            if !is_code { folders.push((path, false)); continue }
+            if !is_code { folders.push((path, inner)); continue }
+            if !counts { continue }
             for found in tests_in(std.sys.Fs.read_text(path) ?? "") {
                 if wanted.lookup(found.0) ?? false { wanted.insert(found.0.clone(), false); places.push((found.0.clone(), Place { path: path.clone(), line: found.1 })) }
             }
@@ -264,7 +287,11 @@ fn test_title(line: str) -> Option<str> {
         if c == 't' { out.push_bytes(std.bytes.of_str("    ")) } else if c == 'u' && at < line.len() && line.byte(at) == '{' {
             let code = 0u32
             at += 1u64
-            while at < line.len() && line.byte(at) != '}' { if code < 0x11_0000u32 { code = code * 16u32 + hex_digit(line.byte(at)) }; at += 1u64 }
+            while at < line.len() && line.byte(at) != '}' {
+                let digit = hex_digit(line.byte(at)) ?? return .None
+                if code < 0x11_0000u32 { code = code * 16u32 + digit }
+                at += 1u64
+            }
             at += 1u64
             let _ = out.push_scalar(code)
         } else { out.push_byte(c) }
@@ -272,7 +299,11 @@ fn test_title(line: str) -> Option<str> {
     .None
 }
 
-fn hex_digit(b: u8) -> u32 { if is_digit(b) { (b - '0').to_u32() } else { ((b | 32u8) - 'a').to_u32() % 6u32 + 10u32 } }
+fn hex_digit(b: u8) -> Option<u32> {
+    if is_digit(b) { return .Some((b - '0').to_u32()) }
+    let small = b | 32u8
+    if small >= 'a' && small <= 'f' { .Some((small - 'a').to_u32() + 10u32) } else { .None }
+}
 
 /// A place in a file as Blood writes it, counted from 1. `column` is 0 when there is none.
 @derive(Eq, Show)
@@ -691,6 +722,8 @@ fn App.hear_tool(mut s: App, move said: ToolSays) {
         .Places { places } => { s.logs[k].places = move places }
         .Ended { how } => {
             let took = (now() - s.logs[k].since) / 100_000_000u64
+            // Edits that were not looked at yet belong to the time before the end.
+            for i in 0u64..s.docs.len() { s.follow_document(i) }
             // A run that was stopped says nothing about what it did not get to.
             if !(how is .Stopped) { s.logs[k].found = read_findings(s.logs[k].lines, s.logs[k].folder) }
             for e in move std.mem.take(mut s.logs[k].edits) { if !(how is .Stopped) { for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, e.path) { follow_edits(mut s.logs[k].found[f].marks, e.edits, e.lines) } } } }
