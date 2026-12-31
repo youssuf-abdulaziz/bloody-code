@@ -207,17 +207,39 @@ fn recovery_text(found: Vec<Snapshot>) -> str {
     "Bloody Code did not close properly. Unsaved changes were kept in ${names}."
 }
 
+/// What the bar above the editor says; empty when there is none.
+fn App.banner_text(s: App) -> str {
+    if s.recovered.len() > 0u64 { return recovery_text(s.recovered) }
+    if s.docs[s.active].conflict is .Some(_) { return "Another program changed this file, and you have unsaved changes." }
+    if s.settings_problem() is .Some((text, _)) { text } else { "" }
+}
+
+/// What a question is about, for the name of its window.
+fn App.spoken_question(s: App, q: Question) -> str {
+    match q {
+        .Delete { folder } => "Delete the ${if folder { "folder" } else { "file" }} ${file_name(s.deleting)}? You can restore it from the ${trash_name()}."
+        .Open { lossy } => if s.waiting.len() == 0u64 { "Open" } else if lossy { "Open ${file_name(s.waiting[0].path)} anyway? It is not UTF-8 text." } else { "Open ${file_name(s.waiting[0].path)}? It is large." }
+        .Replace { id } => "Replace the version of ${if s.index_of(id) is .Some(i) { s.docs[i].name() } else { "the file" }} on disk? Another program changed it."
+        .Unsaved => {
+            let names: Vec<str> = []
+            for id in s.unsaved() { if names.len() < 5u64 && s.index_of(id) is .Some(i) { names.push(s.docs[i].name()) } }
+            let more = s.unsaved().len() - names.len()
+            "Save changes to ${spoken_parts(names)}${if more > 0u64 { " and ${more} more" } else { "" }}? If you don't save, they will be lost."
+        }
+    }
+}
+
 fn draw_banners(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     if s.recovered.len() > 0u64 {
-        draw_banner(s, t, mut v, recovery_text(s.recovered), "Restore", .Recover { restore: true }, "Discard", .Recover { restore: false })
+        draw_banner(s, t, mut v, s.banner_text(), "Restore", .Recover { restore: true }, "Discard", .Recover { restore: false })
         return
     }
     let d = s.docs[s.active]
     if d.conflict is .None {
-        if s.settings_problem() is .Some((text, _)) { draw_banner(s, t, mut v, text, "Open", .SettingsProblem { open: true }, "Dismiss", .SettingsProblem { open: false }) }
+        if s.settings_problem() is .Some(_) { draw_banner(s, t, mut v, s.banner_text(), "Open", .SettingsProblem { open: true }, "Dismiss", .SettingsProblem { open: false }) }
         return
     }
-    draw_banner(s, t, mut v, "Another program changed this file, and you have unsaved changes.", "Revert", .Resolve { id: d.id, revert: true }, "Keep My Version", .Resolve { id: d.id, revert: false })
+    draw_banner(s, t, mut v, s.banner_text(), "Revert", .Resolve { id: d.id, revert: true }, "Keep My Version", .Resolve { id: d.id, revert: false })
 }
 
 const DIALOG_W: f32 = 480.0
@@ -264,12 +286,13 @@ fn draw_question(s: App, q: Question, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     v.col(DIALOG_KEY, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: std.f32.min(DIALOG_W, std.f32.max(s.width - 32.0, 0.0)) }, h: .Hug, gap: 16.0, style: panel }) { mut v =>
             v.describe_dialog()
-            v.describe_label(if q is .Delete { .. } { "Delete" } else if q is .Open { .. } { "Open" } else if replace { "Replace the version on disk" } else { "Save changes" })
+            v.describe_label(s.spoken_question(q))
             v.key(.Escape, ui.Mods {}, .Answer { answer: .Cancel })
             if q is .Delete { folder } { draw_delete(s, folder, t, mut v); return }
             if q is .Open { lossy } { draw_open(s, lossy, t, mut v); return }
             v.text("title", if replace { "Replace the version on disk?" } else if many { "Save changes to the following ${ids.len()} files?" } else { "Save changes to the following file?" }, title)
             v.scroll("files", ui.Box { w: .Fill, h: .Fixed { pt: std.num.min<u64>(ids.len(), DIALOG_ROWS).to_f32() * DIALOG_ROW_H } }) { mut v =>
+                v.describe_label("Files")
                 for i in 0u64..ids.len() {
                     let at = s.index_of(ids[i]) ?? continue
                     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: DIALOG_ROW_H }, align: .Center, gap: 8.0 }) { mut v =>
@@ -382,7 +405,6 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
                     draw_banners(s, t, mut v)
                     v.col(EDITOR_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.editor_height() } }) { mut v =>
                         v.describe_label(if s.welcome() { "Welcome" } else { "Text of ${d.name()}" })
-                        if !s.welcome() { v.describe(0u8, cut_for_voice(d.buffer.line(d.caret.line))) }
                         let look = ide_editor.Look { theme: t.clone(), metrics: s.metrics, font: ui.Font.sized(s.font_points(), s.font_face), tab_size: d.tab_size, text_width: s.text_width() }
                         if s.welcome() { draw_welcome(s, t, mut v) } else { ide_editor.draw_document(mut v, "document", d.buffer, d.cache, d.vp, s.drawn_caret(), d.decorations, look) }
                     }

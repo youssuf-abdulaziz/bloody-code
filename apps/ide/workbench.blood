@@ -267,6 +267,8 @@ struct App {
     status: str = ""
     /// The document saved last, by id.
     saved: u64 = 0
+    /// How often one was.
+    saves: u64 = 0
     /// This app's folder for copies of unsaved text; empty when there is none.
     backup_dir: str = ""
     next_backup: u64 = 0

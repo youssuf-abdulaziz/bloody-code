@@ -65,9 +65,10 @@ test "every part of the window has a name" {
         b.s.open_pick(">")
         assert nameless(b.spoken()) == ""
         b.s.pick = .None
+        b.s.closing = .Some(.Window)
         b.s.question = .Some(.Unsaved)
         let asks = b.spoken()
-        assert nameless(asks) == "" && asks.contains("\nSave changes, dialog\n")
+        assert nameless(asks) == "" && asks.contains("\nSave changes to m.blood? If you")
     }
 }
 
@@ -88,12 +89,21 @@ test "the row that the arrow keys are on is said" {
         b.s.pick = .None
         b.s.prefs_act(.Open)
         assert b.voice().starts_with("Appearance: Color Theme, Automatic, The colors")
+        // Why a change failed is said once, and does not hide the rows.
+        if b.s.prefs is .Some(p) { let q = p.clone(); q.error = "no"; b.s.prefs = .Some(q) }
+        assert b.voice() == "no"
+        b.s.prefs_act(.Move { by: 1i64 })
+        assert b.voice().contains("Font Size, 14")
         b.s.prefs = .None
         b.s.show_log(.Check)
         b.s.focus = .Output
-        b.s.log(.Check, ["one", "two"])
+        b.s.log(.Check, ["one", "two", "", ""])
         b.s.log_act(.Up)
-        assert b.voice() == "two"
+        assert b.voice() == "blank, line 4"
+        b.s.log_act(.Up)
+        assert b.voice() == "blank, line 3"
+        b.s.log_act(.Up)
+        assert b.voice() == "two, line 2"
         b.s.status = "Saved"
         assert b.voice() == "Saved"
     }
@@ -111,7 +121,7 @@ test "the text at the caret is said when the caret moves" {
         b.s.docs[i].move_to(pos(1u64, 5u64), false)
         assert b.voice() == "space"
         b.s.docs[i].move_to(pos(1u64, 6u64), true)
-        assert b.voice() == "c, selected"
+        assert b.voice() == "space, selected"
         b.s.docs[i].move_to(pos(1u64, 7u64), false)
         assert b.voice() == "end of line, not selected"
         b.s.docs[i].move_to(pos(2u64, 0u64), false)
@@ -120,10 +130,30 @@ test "the text at the caret is said when the caret moves" {
         let _ = b.voice()
         b.s.docs[i].move_to(pos(0u64, 0u64), false)
         assert b.voice() == "fn"
-        // The screen reader says what is typed.
+        b.s.docs[i].move_to(pos(0u64, 6u64), true)
+        assert b.voice() == "fn a(), selected"
+        b.s.docs[i].move_to(pos(0u64, 4u64), true)
+        assert b.voice() == "(), not selected"
+        b.s.docs[i].select(pos(0u64, 0u64), pos(3u64, 1u64))
+        assert b.voice().ends_with("}, selected")
+        b.s.docs[i].move_to(pos(0u64, 0u64), false)
+        let _ = b.voice()
+        // The screen reader says what is typed, but not what is deleted.
         b.w.input_with(mut b.s, .Commit { text: "x" }, no_terminal, on)
         assert b.voice() == ""
+        b.key(.Backspace, ui.Mods {})
+        assert b.voice() == "x deleted"
+        b.s.saves += 1u64
+        b.s.status = "Kept"
+        assert b.voice() == "Kept"
         b.s.select_tab((i + 1u64) % b.s.docs.len())
         assert b.voice().contains(", shown")
     }
+}
+
+test "what an edit did to a line is put in words" {
+    assert spoken_edit("ab", "abc") == "" && spoken_edit("a", "a()") == ""
+    assert spoken_edit("a b", "a  b") == "" && spoken_edit("a b", "ab") == "space deleted"
+    assert spoken_edit("let foo", "let foobar") == "foobar" && spoken_edit("xé", "x") == "é deleted"
+    assert spoken_edit("é", "è") == "è" && spoken_edit("same", "same") == ""
 }
