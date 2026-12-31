@@ -370,13 +370,18 @@ fn Document.word_at(d: Document, at: ide_text.Position) -> ide_editor.Range {
 
 fn Document.history(mut d: Document, redo: bool) {
     d.follow_filling()
+    // Text that was dragged goes back past the folds, which stay with their own text.
+    let span: Option<(u64, u64)> = if d.decorations.folds.is_empty() { .None } else { d.buffer.next_reorder(redo) }
+    let folded = if span is .Some((first, last)) { d.folded_text(first, last) } else { FoldedText {} }
     let done = if redo { d.buffer.redo() } else { d.buffer.undo() }
     if done {
         let rest: Vec<Closer> = []
         if d.buffer.history_change() is .Some((at, out, into)) { rest = d.closers_after(ide_editor.Range { start: at, end: pos(at.line, at.col + out) }, into) }
         d.edited(d.buffer.history_caret())
         d.closers = move rest
+        if span is .Some((first, last)) { d.fold_again(folded, first, last) }
         d.anchor = d.buffer.history_anchor()
+        d.unfold_to(d.caret.line)
         d.unfold_to(d.anchor.line)
         d.scroll_to(d.caret.line)
         d.refill()

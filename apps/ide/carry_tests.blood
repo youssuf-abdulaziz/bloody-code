@@ -118,3 +118,26 @@ test "folds go with their text when other text is dragged past them" {
     assert b.s.docs[0].drop_selection(pos(0, 0), false)
     assert b.text() == "end\n${a}${f}" && b.folded() == [4u64]
 }
+
+test "text that is dropped at the end of a folded block is shown" {
+    let b = bench("fn b() {\n    y\n}\n    x\nend\n")
+    b.s.docs[0].close_folds([ide_editor.Fold { line: 0, last: 1 }])
+    b.s.docs[0].select(pos(3, 0), pos(4, 0))
+    assert b.s.docs[0].drop_selection(pos(2, 0), false)
+    assert b.text() == "fn b() {\n    y\n    x\n}\nend\n" && b.folded().len() == 0u64 && b.selected() == "    x\n"
+}
+
+test "undo and redo of a move leave the same block folded" {
+    let a = "fn a() {\n    x\n}\n"
+    let f = "fn b() {\n    y\n}\n"
+    let c = "fn c() {\n    z\n}\n"
+    let b = bench("${a}${f}${c}")
+    b.s.docs[0].close_folds([ide_editor.Fold { line: 3, last: 4 }])
+    b.s.docs[0].select(pos(0, 0), pos(3, 0))
+    assert b.s.docs[0].drop_selection(pos(9, 0), false)
+    assert b.text() == "${f}${c}${a}" && b.folded() == [0u64]
+    b.s.docs[0].history(false)
+    assert b.text() == "${a}${f}${c}" && b.folded() == [3u64] && b.selected() == a
+    b.s.docs[0].history(true)
+    assert b.text() == "${f}${c}${a}" && b.folded() == [0u64] && b.selected() == a
+}

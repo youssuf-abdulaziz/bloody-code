@@ -127,6 +127,10 @@ fn Document.drop_selection(mut d: Document, to: ide_text.Position, copy: bool) -
             if ide_editor.fold_end(d.buffer, at.line, d.tab_size) is .Some(last) { list.push(ide_editor.Fold { line: at.line, last }) }
         }
         d.set_folds(move list)
+        // A fold can have taken in what was dropped at its end.
+        d.unfold_to(start.line)
+        d.unfold_to(end.line)
+        d.scroll_to(end.line)
     }
     d.anchor = start
     d.buffer.set_selects(end, start)
