@@ -56,7 +56,7 @@ Done from start to end on 2026-12-31 on Windows 11, in the app installed from it
 | 2. Explorer, create, rename, delete | Tried | The file went to the Recycle Bin | `tree_tests`, `file_ops_tests` |
 | 3. Quick open, status bar | Met | | `acceptance_tests`, `pick_tests`, `commands_tests` |
 | 4. Typing a function | Met | 25 steps back and forward gave the exact text. A selection that comes back was not looked at here | `typing_tests`, `suggest_tests` |
-| 5. An error comes and goes | Tried | Shown 0.95 to 1.1 s after the first key and at most 0.2 s after saving; gone at most 0.3 s after saving. In a project as large as this one it takes 3 to 4 s, more than the 2 s | `acceptance_tests`, without the time |
+| 5. An error comes and goes | Tried | Shown 0.95 to 1.1 s after the first key and at most 0.2 s after saving; gone at most 0.3 s after saving. In a project as large as this one it takes 3 to 4 s, nearly all of it in `blood lsp` ([decided](README.md#what-is-left)) | `acceptance_tests`, without the time |
 | 6. Help, definition, back, symbols | Met | | `acceptance_tests` |
 | 7. Find, replace, undo, go to line | Met | One undo gave the exact file | `find_tests`, `pick_tests` |
 | 8. Terminal, `blood test`, kill | Tried | `blood test` was typed and passed. PowerShell, its console and a running `ping` all ended | `session_tests` in `pkg/ide_terminal`, `acceptance_tests` |
