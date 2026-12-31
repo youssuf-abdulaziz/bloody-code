@@ -35,9 +35,14 @@ enum NoticeAct {
 fn App.warn(mut s: App, text: str) { s.warn_with(text, .None) }
 
 fn App.warn_with(mut s: App, text: str, remedy: Remedy) {
+    s.note(.Error, "app", text)
+    s.notify(text, remedy)
+}
+
+/// The same without a line in the log, for texts that can have a piece of a file in them.
+fn App.notify(mut s: App, text: str, remedy: Remedy) {
     // Screen readers hear it from there. The status bar does not show it twice.
     s.status = text.clone()
-    s.note(.Error, "app", text)
     let kept: Vec<Notice> = []
     for n in move std.mem.take(mut s.notices) { if n.text != text && (remedy == .None || n.remedy != remedy) { kept.push(move n) } }
     if kept.len() >= MAX_NOTICES {
@@ -57,7 +62,17 @@ fn App.drop_notices(mut s: App, time: u64) -> bool {
     if had == 0u64 { return false }
     for n in move std.mem.take(mut s.notices) { if n.remedy != .None || time - n.since < NOTICE_STAYS_NS { kept.push(move n) } else if s.status == n.text { s.status = "" } }
     s.notices = move kept
-    s.notices.len() != had
+    let gone = s.notices.len() != had
+    // Its button may have had the keyboard.
+    if gone { s.refocus = true }
+    gone
+}
+
+/// Takes away the notices with this button, because there is nothing left to do about them.
+fn App.drop_remedy(mut s: App, remedy: Remedy) {
+    let kept: Vec<Notice> = []
+    for n in move std.mem.take(mut s.notices) { if n.remedy != remedy { kept.push(move n); continue }; if s.status == n.text { s.status = "" }; s.refocus = true }
+    s.notices = move kept
 }
 
 /// Whether the status bar can leave `text` out, because it shows in the corner.
@@ -105,6 +120,7 @@ fn draw_notices(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                     v.row("buttons", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v => v.button_styled("use", n.remedy.title(), button, .Notice { act: .Use { id: n.id } }) }
                 }
             }
+            v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
         }
     }
 }

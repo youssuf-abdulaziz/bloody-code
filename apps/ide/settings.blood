@@ -205,6 +205,8 @@ fn Settings.read(mut s: Settings, text: str) -> str fails { std.json.Bad } {
                     _ => { want = "\"off\", \"messages\" or \"verbose\"" }
                 }
             }
+            // The app knows it on the other systems.
+            "terminal.integrated.defaultProfile.windows" | "terminal.integrated.defaultProfile.osx" | "terminal.integrated.defaultProfile.linux" if key != shell_key() => {}
             _ => { if key == shell_key() { if text_in(v) is .Some(t) { s.shell = t } else if !is_null(v) { want = "a name" } } else { s.unknown.push(key.clone()) } }
         }
         if want.len() > 0u64 && wrong.len() == 0u64 { wrong = "${key} must be ${want}." }
@@ -479,6 +481,7 @@ fn App.check_settings(mut s: App, written: str) -> bool needs { std.sys.Fs } {
     let mine = s.yours.check(s.yours.path != written)
     let theirs = s.project.check(s.project.path != written && !moved)
     if !mine && !theirs && !moved { return false }
+    for text in ["${s.yours.path} ${s.yours.problem}", "${s.project.path} ${s.project.problem}"] { if !text.ends_with(" ") { s.note(.Warning, "settings", text) } }
     let all = Settings {}
     // Both were read before without a mistake.
     let _ = all.read(s.yours.good) ?? ""

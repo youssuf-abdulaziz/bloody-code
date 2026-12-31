@@ -260,14 +260,15 @@ fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
     let last = std.mem.replace(mut s.language, Language {})
     s.language = Language { run: last.run + 1u64, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, out: move last.out, last_id: last.last_id }
     s.drop_marks(.None)
-    let before = s.status.clone()
-    let .Some(program) = s.find_blood() else {
+    // Said once, and not again for every project.
+    let .Some(program) = s.find_blood(s.language.warned) else {
         s.language.phase = .Failed
         s.language.out.push(.Stop)
-        if s.language.warned { s.status = before }
         s.language.warned = true
         return
     }
+    s.drop_remedy(.RestartLanguage)
+    s.drop_remedy(.OpenSettings)
     s.log(.Server, ["> blood lsp   (in ${root})"])
     // A start is no news.
     s.logs[Log.Server.index()].unread = false
@@ -301,9 +302,7 @@ fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
 
 /// Ends the server. The next Blood file that is shown starts one again.
 fn App.restart_language(mut s: App) {
-    let others: Vec<Notice> = []
-    for n in move std.mem.take(mut s.notices) { if n.remedy != .RestartLanguage { others.push(move n) } }
-    s.notices = move others
+    s.drop_remedy(.RestartLanguage)
     let root = s.language.root.clone()
     s.language.phase = .Off
     s.language.forget_checks()
@@ -645,7 +644,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             s.language.jump = .None
             s.language.symbols = .None
             s.drop_marks(.None)
-            if steady { s.restart_language() } else { s.warn_with("The Blood language server stopped: ${reason}.", .RestartLanguage) }
+            if steady { s.restart_language() } else { s.notify("The Blood language server stopped: ${reason}.", .RestartLanguage) }
         }
     }
 }
