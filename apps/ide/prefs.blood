@@ -38,11 +38,14 @@ struct Prefs {
     first: u64 = 0
     /// The setting that is being typed.
     edit: Option<WordsEdit> = .None
+    /// The typed settings that need not be left to the file.
+    typed: Vec<str> = []
 }
 
 enum PrefAct {
     Open
     Close
+    Escape
     Typed { change: ui.FieldChange }
     Move { by: i64 }
     Wheel { dy: f32, precise: bool }
@@ -59,6 +62,8 @@ enum PrefChange {
     To { value: str }
     /// The next value, or the one before it. Which one that is depends on what the file says by then.
     Next { back: bool }
+    /// What was typed, for a file that still says `was` about the setting.
+    Typed { value: str, was: str }
 }
 
 fn all_prefs() -> Vec<Pref> {
@@ -105,7 +110,7 @@ fn Settings.value_of(s: Settings, key: str) -> str {
         "editor.fontFamily" => std.json.encode(s.font_family)
         "blood.lsp.path" => std.json.encode(s.server)
         "files.exclude" | "search.exclude" => { let (list, first) = s.globs(key); globs_value(list, first) }
-        "files.associations" => languages_value(s.languages)
+        "files.associations" => languages_value(s.languages, "")
         _ => if key == shell_key() { "\"${s.shell}\"" } else { "" }
     }
 }
@@ -270,38 +275,39 @@ fn App.prefs_act(mut s: App, act: PrefAct) {
             s.pick = .None
             s.keys_shown = false
             s.tree.menu = .None
-            if s.prefs is .None { s.prefs = .Some(Prefs { own: s.own_settings() }) }
+            if s.prefs is .None { s.prefs = .Some(Prefs { own: s.own_settings(), typed: s.typed_prefs() }) }
             s.refocus = true
         }
-        .Close => { s.end_words(true); s.prefs = .None; s.refocus = true }
+        .Close => { if s.end_words(true) is .Wrong { return }; s.prefs = .None; s.refocus = true }
+        // The first one leaves a field that is open as it was.
+        .Escape => { if s.prefs is .Some(p) && p.edit is .Some(_) { let _ = s.end_words(false) } else { s.prefs = .None; s.refocus = true } }
         .EditWords { key } => {
-            s.end_words(true)
-            let .Some(p) = std.mem.take(mut s.prefs) else { return }
-            let shown = prefs_for(p.field.value)
-            for i in 0u64..shown.len() { if shown[i].key == key { p.at = i } }
-            // One that could not be kept stays open.
-            let free = p.error.len() == 0u64
-            s.prefs = .Some(move p)
-            if free { for row in shown { if row.key == key && row.control is .Typed { words } { s.edit_words(key, words) } } }
+            match s.end_words(true) {
+                .Done => s.edit_words(key)
+                .Sent => { if s.prefs is .Some(old) { let p = old.clone(); if move p.edit is .Some(e) { let q = old.clone(); e.next = key.clone(); q.edit = .Some(move e); s.prefs = .Some(move q) } } }
+                .Wrong => {}
+            }
         }
         .TypeWords { change } => {
             let .Some(p) = std.mem.take(mut s.prefs) else { return }
             if std.mem.take(mut p.edit) is .Some(e) { let _ = e.field.apply_change(change); p.edit = .Some(move e) }
             s.prefs = .Some(move p)
         }
-        .EndWords { keep } => s.end_words(keep)
+        .EndWords { keep } => { let _ = s.end_words(keep) }
         .Typed { change } => {
+            // A click into the search field is not enough to lose what was typed.
+            if s.prefs is .Some(q) { let probe = q.field.clone(); let _ = probe.apply_change(change); if probe.value != q.field.value && s.end_words(true) is .Wrong { return } }
             let .Some(p) = std.mem.take(mut s.prefs) else { return }
             let before = p.field.value.clone()
             let _ = p.field.apply_change(change)
-            if p.field.value != before { p.at = 0u64; p.first = 0u64; p.edit = .None }
+            if p.field.value != before { p.at = 0u64; p.first = 0u64; p.error = "" }
             s.prefs = .Some(move p)
         }
         .Move { by } => {
+            if by != 0i64 && s.end_words(true) is .Wrong { return }
             let rows = s.prefs_rows()
             let .Some(p) = std.mem.take(mut s.prefs) else { return }
-            // The field stays on screen while it is typed in.
-            if p.edit is .Some(_) && by != 0i64 { s.prefs = .Some(move p); return }
+            if by == 0i64 { p.show_edit(rows) }
             p.move_to(p.at.to_i64() + by, prefs_for(p.field.value).len(), rows)
             s.prefs = .Some(move p)
         }
@@ -320,13 +326,15 @@ fn App.prefs_act(mut s: App, act: PrefAct) {
             s.refocus = true
         }
         .Enter { back } => {
+            if s.end_words(true) is .Wrong { return }
             let .Some(p) = s.prefs else { return }
             let shown = prefs_for(p.field.value)
             if p.at >= shown.len() { return }
             let key = shown[p.at].key.clone()
-            if shown[p.at].control is .Typed { words } { s.edit_words(key, words) } else { s.requests.push(.WriteSetting { key: shown[p.at].key.clone(), to: .Next { back } }) }
+            if shown[p.at].control is .Typed { .. } { s.prefs_act(.EditWords { key }) } else { s.requests.push(.WriteSetting { key: shown[p.at].key.clone(), to: .Next { back } }) }
         }
         .Change { key, to } => {
+            if s.end_words(true) is .Wrong { return }
             let .Some(p) = std.mem.take(mut s.prefs) else { return }
             let shown = prefs_for(p.field.value)
             for i in 0u64..shown.len() { if shown[i].key == key { p.at = i } }
@@ -360,23 +368,32 @@ fn App.own_settings(s: App) -> Settings {
 fn App.write_setting(mut s: App, key: str, to: PrefChange) needs { std.sys.Fs } {
     let before = s.own_settings()
     let value = ""
+    let was: Option<str> = .None
     match to {
         .To { value: v } => { value = v.clone() }
+        .Typed { value: v, was: w } => { value = v.clone(); was = .Some(w.clone()) }
         .Next { back } => { for p in all_prefs() { if p.key == key { value = p.next(before, back) } } }
     }
     // A button that is on already keeps what the file says in other words.
-    let why = if value == before.value_of(key) { "" } else { s.try_setting(key, value) }
+    let why = if was is .None && value == before.value_of(key) { "" } else { s.try_setting(key, value, was) }
     let own = s.own_settings()
     let .Some(p) = std.mem.take(mut s.prefs) else { if why.len() > 0u64 { s.status = why }; return }
-    let kept = if p.edit is .Some(e) { e.key == key && why.len() == 0u64 } else { false }
-    if kept { p.edit = .None; s.refocus = true }
-    p.error = why
+    p.error = why.clone()
     p.own = move own
+    p.typed = s.typed_prefs()
+    let next = ""
+    if p.edit is .Some(e) {
+        if e.key == key {
+            s.refocus = true
+            if why.len() == 0u64 { next = e.next.clone(); p.edit = .None } else { p.show_edit(s.prefs_rows()) }
+        }
+    }
     s.prefs = .Some(move p)
+    if next.len() > 0u64 { s.edit_words(next) }
 }
 
 /// Returns what went wrong, or an empty string.
-fn App.try_setting(mut s: App, key: str, value: str) -> str needs { std.sys.Fs } {
+fn App.try_setting(mut s: App, key: str, value: str, was: Option<str>) -> str needs { std.sys.Fs } {
     let path = s.yours.path.clone()
     if path.len() == 0u64 { return "The system does not say where settings go." }
     if s.tab_of(path) is .Some(i) { if s.docs[i].holds_unsaved() { return "${SETTINGS_NAME} is open with changes, or its file is gone. Save that tab first." } }
@@ -387,6 +404,7 @@ fn App.try_setting(mut s: App, key: str, value: str) -> str needs { std.sys.Fs }
         let old = if now is .Some(_) { read_file(real, false)? } else { STARTER.clone() }
         // Emptied by a program that is about to write it.
         if is_nothing(plain_json(old)) && !is_nothing(plain_json(s.yours.good)) { return "${SETTINGS_NAME} is just being written. Try again." }
+        if was is .Some(w) { if member_text(old, key) != w { return "${key} was changed in ${SETTINGS_NAME} at the same time. Press Escape to see it." } }
         let new = with_setting(old, key, value) ?? ""
         // Nothing is written that cannot be read back.
         if !only_changes(old, new, (key.clone(), value.clone())) { return "${SETTINGS_NAME} has a mistake. Open it to repair it." }
@@ -420,7 +438,7 @@ fn only_changes(old: str, new: str, member: (str, str)) -> bool {
     if !a.takes(old) || !b.takes(new) { return false }
     // It could have landed in a comment that is never closed.
     let found = if find_member(plain_json(new), key) is .Some((at, _, _)) { at is .Some(_) } else { false }
-    if !found || b.value_of(key) != value { return false }
+    if !found || b.value_of(key) != reads_as(key, value) { return false }
     for p in all_prefs() { if p.key != key && a.value_of(p.key) != b.value_of(p.key) { return false } }
     true
 }
@@ -459,7 +477,7 @@ fn draw_prefs(s: App, p: Prefs, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             if s.question is .None && s.pick is .None {
                 // Nothing behind the page hears keys.
                 let ctrl = ui.Mods { cmd: true }
-                v.key(.Escape, ui.Mods {}, .Prefs { act: .Close })
+                v.key(.Escape, ui.Mods {}, .Prefs { act: .Escape })
                 v.key(.Char { ch: 'w' }, ctrl, .Prefs { act: .Close })
                 v.key(.Up, ui.Mods {}, .Prefs { act: .Move { by: -1i64 } })
                 v.key(.Down, ui.Mods {}, .Prefs { act: .Move { by: 1i64 } })

@@ -295,7 +295,11 @@ fn draw_terminal(s: App, term: Terminals, mut v: ui.View<Msg>) {
 fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, wait_ms: u64) -> bool
     needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env }
 {
-    if s.quit { return false }
+    if s.quit {
+        // Typed on the settings page just before the window closed.
+        for q in move std.mem.take(mut s.requests) { if move q is .WriteSetting { key, to } { s.write_setting(key, to) } }
+        return false
+    }
     let began = now()
     s.diary.aside = 0u64
     let redraw = false

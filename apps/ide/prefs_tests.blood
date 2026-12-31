@@ -217,15 +217,18 @@ test "the wheel takes the chosen row along" {
 test "lists are typed with commas between, and what counts from the start is switched off" {
     let s = Settings {}
     assert s.words("files.exclude") == "**/.git, **/.svn, **/.hg, **/.DS_Store, **/Thumbs.db"
-    let got = s.value_from("files.exclude", .Globs, " **/.svn, **/.hg,**/.DS_Store, **/Thumbs.db, *.{js,ts}, *.{js,ts},, ")
+    let got = words_value("files.exclude", .Globs, " **/.svn, **/.hg,**/.DS_Store, **/Thumbs.db, *.{js,ts}, *.{js,ts},, ", "")
     assert got == .Ok("{ \"**/.git\": false, \"*.{js,ts}\": true }")
-    assert s.value_from("files.associations", .Languages, "*.inc: cpp, *.b:blood") == .Ok("{ \"*.inc\": \"cpp\", \"*.b\": \"blood\" }")
-    assert s.value_from("files.associations", .Languages, "*.inc") is .Err(_) && s.value_from("files.associations", .Languages, "*.inc:") is .Err(_)
-    assert s.value_from("files.associations", .Languages, "a: b, a: c") is .Err(_) && s.value_from("files.associations", .Languages, "") == .Ok("{}")
-    let some = Settings { hidden: patterns(["*.tmp"]) }
-    some.hidden[0].on = false
-    // One that the file switches off for no reason stays there.
-    assert some.value_from("files.exclude", .Globs, "") == .Ok("{ \"*.tmp\": false }")
+    let types = "files.associations"
+    assert words_value(types, .Languages, "*.inc: cpp, *.b:blood", "") == .Ok("{ \"*.inc\": \"cpp\", \"*.b\": \"blood\" }")
+    assert words_value(types, .Languages, "*.inc", "") is .Err(_) && words_value(types, .Languages, "*.inc:", "") is .Err(_)
+    assert words_value(types, .Languages, "a: b, a: c", "") is .Err(_) && words_value(types, .Languages, "", "") == .Ok("{}")
+    // A brace that is not closed would take the rest of the list into one glob.
+    assert words_value("files.exclude", .Globs, "*.{js,ts, *.log", "") is .Err(_)
+    // What the file says for no reason stays there, on lines of its own when it had them.
+    assert words_value("files.exclude", .Globs, s.words("files.exclude"), "{ \"**/.git\": true, \"*.tmp\": false }") == .Ok("{ \"**/.git\": true, \"*.tmp\": false }")
+    let lines = words_value("files.exclude", .Globs, "${s.words("files.exclude")}, *.log", "{\n        \"**/.git\": true\n    }")
+    assert lines == .Ok("{\n        \"**/.git\": true,\n        \"*.log\": true\n    }")
 }
 
 fn Bench.type_setting(mut b: Bench, key: str, text: str) needs { std.sys.Fs, ide_dialogs.Dialogs } {
@@ -267,7 +270,7 @@ test "typed settings change the file and nothing else in it" {
 
 test "a list with more in it than the page can show is left to the file" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
-        for list in ["{ \"*.js\": { \"when\": \"$(basename).ts\" } }", "{ \"*.a\": true /* why */ }", "{ \"a, b\": true }"] {
+        for list in ["{ \"*.a\": true }, \"files.exclude\": { \"*.b\": true }", "{ \"*.js\": { \"when\": \"$(basename).ts\" } }", "{ \"*.a\": true /* why */ }", "{ \"a, b\": true }"] {
             let text = "{ \"files.exclude\": ${list} }"
             std.sys.Fs.write("/set.json", std.bytes.of_str(text))?
             let b = opened([])
@@ -278,4 +281,101 @@ test "a list with more in it than the page can show is left to the file" {
             assert b.s.prefs is .None && b.file()? == text && b.s.docs[0].path == "/set.json"
         }
     }
+}
+
+/// The page with the field of a setting open, for a file that says `text`.
+fn setting_field(text: str, key: str) -> Bench needs { std.sys.Fs, ide_dialogs.Dialogs } fails { std.sys.IoError } {
+    std.sys.Fs.write("/set.json", std.bytes.of_str(text))?
+    let b = opened([])
+    b.s.yours.path = "/set.json"
+    b.wait()
+    b.press(',')
+    b.s.prefs_act(.EditWords { key: key.clone() })
+    b.frame()
+    b.w.input_with(mut b.s, .Focus { id: words_id(key) }, no_terminal, on)
+    b
+}
+
+fn Bench.put(mut b: Bench, text: str) { b.w.input_with(mut b.s, .Commit { text: text.clone() }, no_terminal, on) }
+
+test "a setting that changes in the file while it is typed is not overwritten" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = setting_field("{ \"files.exclude\": { \"*.a\": true } }", "files.exclude")?
+        let newer = "{ \"files.exclude\": { \"*.a\": true, \"*.b\": true /* new */ } }"
+        std.sys.Fs.write("/set.json", std.bytes.of_str(newer))?
+        b.wait()
+        // Nothing was typed, so there is nothing to write.
+        b.key(.Enter, ui.Mods {})
+        b.serve()
+        assert b.file()? == newer && b.s.prefs is .Some(p) && p.edit is .None && p.error == ""
+        let c = setting_field("{ \"files.exclude\": { \"*.a\": true } }", "files.exclude")?
+        c.put("*.c")
+        std.sys.Fs.write("/set.json", std.bytes.of_str(newer))?
+        c.wait()
+        c.key(.Enter, ui.Mods {})
+        c.serve()
+        assert c.file()? == newer && c.s.prefs is .Some(q) && q.edit is .Some(_) && q.error.contains("at the same time")
+        // The first Escape gives the field up, and the second one closes the page.
+        c.s.prefs_act(.Escape)
+        assert c.s.prefs is .Some(r) && r.edit is .None && r.error == ""
+        c.s.prefs_act(.Escape)
+        assert c.s.prefs is .None && c.file()? == newer
+    }
+}
+
+test "what is typed in a setting is not lost on the way out of it" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        // Into another setting.
+        let b = setting_field("{}", "files.associations")?
+        b.put("*.inc: cpp")
+        b.s.prefs_act(.EditWords { key: "files.exclude" })
+        b.serve()
+        assert b.s.settings.languages == [("*.inc", "cpp")] && b.s.prefs is .Some(p) && p.edit is .Some(e) && e.key == "files.exclude"
+        // Something wrong keeps its field, whatever is clicked, and stays on screen.
+        let c = setting_field("{}", "files.associations")?
+        c.put("*.inc")
+        c.s.prefs_act(.EditWords { key: "files.exclude" })
+        c.s.prefs_act(.Close)
+        c.s.prefs_act(.Wheel { dy: wheel_points() * 9.0, precise: false })
+        c.serve()
+        assert c.s.prefs is .Some(q) && q.edit is .Some(f) && f.key == "files.associations" && q.error.contains("no language")
+        // Unless something else has to come in front, which says so.
+        c.s.open_bar(0u64)
+        assert c.s.prefs is .None && c.s.status.contains("not changed") && c.file()? == "{}"
+        // A search keeps it, too.
+        let d = setting_field("{}", "files.associations")?
+        d.put("*.inc: cpp")
+        d.w.input_with(mut d.s, .Focus { id: prefs_field_id() }, no_terminal, on)
+        d.put("font")
+        d.serve()
+        assert d.s.settings.languages == [("*.inc", "cpp")] && d.s.prefs is .Some(r) && r.edit is .None
+        // And closing the window.
+        let e = setting_field("{}", "files.associations")?
+        e.put("*.inc: cpp")
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut e.s, .CloseWindow, mut cmds)
+        e.serve()
+        assert e.s.quit && e.file()?.contains("*.inc")
+        // It waits once for one that is wrong.
+        let g = setting_field("{}", "files.associations")?
+        g.put("*.inc")
+        update(mut g.s, .CloseWindow, mut cmds)
+        g.serve()
+        assert !g.s.quit && g.s.prefs is .Some(h) && h.error.contains("no language")
+        update(mut g.s, .CloseWindow, mut cmds)
+        g.serve()
+        assert g.s.quit && g.file()? == "{}"
+    }
+}
+
+fn readable(text: str, key: str, kind: Words) -> bool {
+    let s = Settings {}
+    let _ = s.takes(text)
+    can_type(s, text, key, kind)
+}
+
+test "only what fits one line can be typed" {
+    assert readable("{ \"files.exclude\": { \"*.a\": true, }, }", "files.exclude", .Globs)
+    assert !readable("{ \"files.exclude\": { \"a\\tb\": true } }", "files.exclude", .Globs)
+    assert !readable("{ \"blood.lsp.path\": [\"x\"] }", "blood.lsp.path", .Text)
 }

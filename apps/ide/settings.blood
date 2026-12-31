@@ -499,7 +499,7 @@ fn App.check_settings(mut s: App, written: str) -> bool needs { std.sys.Fs } {
     all.shell = move shell
     all.server = move server
     if all != s.settings { s.use_settings(move all) }
-    if std.mem.take(mut s.prefs) is .Some(p) { p.own = s.own_settings(); s.prefs = .Some(move p) }
+    if std.mem.take(mut s.prefs) is .Some(p) { p.own = s.own_settings(); p.typed = s.typed_prefs(); s.prefs = .Some(move p) }
     s.relayout_around_caret(end)
     true
 }

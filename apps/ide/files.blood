@@ -188,12 +188,12 @@ fn App.take_dropped(mut s: App) -> bool needs { ide_dialogs.Dialogs } {
     s.finish_composing()
     s.end_edit(false)
     s.pick = .None
-    s.prefs = .None
     s.bar = .None
     s.keys_shown = false
     s.tree.menu = .None
     // Cleared here, so that what goes wrong with a new name stays to be read.
     s.status = ""
+    s.leave_prefs()
     // After a new name in the tree, which is on its way too.
     s.requests.push(.OpenDropped { paths: move paths })
     true
