@@ -60,17 +60,25 @@ foreach ($type in $types) {
     if (-not (Test-Path -LiteralPath $list)) { New-Item -Path $list -Force | Out-Null }
 }
 
-# The link can hold names in every script this way. WScript.Shell cannot.
+# The link can hold names in every script this way. WScript.Shell cannot. It is made under another name, so that
+# one from before stays when this goes wrong.
+$made = ''
 try {
-    [IO.File]::WriteAllBytes((Join-Path $StartMenu 'Bloody Code.lnk'), [byte[]]@())
-    $link = (New-Object -ComObject Shell.Application).NameSpace($StartMenu).ParseName('Bloody Code.lnk').GetLink
+    # The header of a link with nothing in it.
+    $blank = New-Object byte[] 76
+    ([byte[]](0x4C, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46)).CopyTo($blank, 0)
+    $blank[60] = 1
+    $made = Join-Path $StartMenu 'Bloody Code new.lnk'
+    [IO.File]::WriteAllBytes($made, $blank)
+    $link = (New-Object -ComObject Shell.Application).NameSpace($StartMenu).ParseName('Bloody Code new.lnk').GetLink
     $link.Path = $exe
     $link.WorkingDirectory = $env:USERPROFILE
     $link.Description = 'Bloody Code'
     $link.Save()
+    Move-Item -LiteralPath $made -Destination (Join-Path $StartMenu 'Bloody Code.lnk') -Force
 } catch {
-    Remove-Item -LiteralPath (Join-Path $StartMenu 'Bloody Code.lnk') -Force -ErrorAction SilentlyContinue
-    Write-Output "The Start menu has no entry, because it could not be made: $($_.Exception.Message)"
+    Write-Output "The entry in the Start menu could not be made: $($_.Exception.Message)"
+    if ($made) { Remove-Item -LiteralPath $made -Force -ErrorAction SilentlyContinue }
     Write-Output "Bloody Code $version is installed in $Target. Start $exe there."
     exit 0
 }

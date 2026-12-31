@@ -23,6 +23,7 @@ $entry = "$Registry\Microsoft\Windows\CurrentVersion\Uninstall\BloodyCode"
 if (-not $Target) {
     if (-not (Test-Path -LiteralPath $entry)) { Stop-Here 'Bloody Code is not installed.' 1 }
     $Target = (Get-ItemProperty -LiteralPath $entry).InstallLocation
+    if (-not $Target) { $Target = $PSScriptRoot }
 }
 # Windows does not let a program that runs be written to. A window from before an update runs one with another
 # name. All are looked at before anything is changed, so no window is left without its program.

@@ -363,8 +363,10 @@ int64_t ide_dialog_put(int64_t left, int64_t top, int64_t right, int64_t bottom,
         /* These numbers count from where the taskbar leaves room, and not from the edge of the screen. */
         LONG dx = work.left - screen.rcMonitor.left, dy = work.top - screen.rcMonitor.top;
         OffsetRect(&o.rect, dx, dy);
-        if (o.rect.right - o.rect.left > work.right - work.left) o.rect.right = o.rect.left + work.right - work.left;
-        if (o.rect.bottom - o.rect.top > work.bottom - work.top) o.rect.bottom = o.rect.top + work.bottom - work.top;
+        /* Not larger than the screen, unless it reaches onto the next one. */
+        POINT side = {o.rect.right - 1, o.rect.top + 16}, foot = {o.rect.left + 16, o.rect.bottom - 1};
+        if (o.rect.right - o.rect.left > work.right - work.left && MonitorFromPoint(side, MONITOR_DEFAULTTONULL) == NULL) o.rect.right = o.rect.left + work.right - work.left;
+        if (o.rect.bottom - o.rect.top > work.bottom - work.top && MonitorFromPoint(foot, MONITOR_DEFAULTTONULL) == NULL) o.rect.bottom = o.rect.top + work.bottom - work.top;
         LONG w = o.rect.right - o.rect.left;
         /* Enough of the title bar stays on that screen to take hold of it. */
         if (o.rect.top > work.bottom - 60) OffsetRect(&o.rect, 0, work.bottom - 60 - o.rect.top);

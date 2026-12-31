@@ -14,7 +14,7 @@ $stage = Join-Path $Out $name
 $zip = "$stage.zip"
 foreach ($old in $stage, $zip, "$zip.sha256") { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force } }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
-Push-Location $root
+Push-Location -LiteralPath $root
 try {
     & blood build --release apps/ide -o (Join-Path $stage 'bloody-code.exe')
     if ($LASTEXITCODE -ne 0) { throw "blood build ended with $LASTEXITCODE." }
