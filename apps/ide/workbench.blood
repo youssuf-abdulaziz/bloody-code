@@ -292,6 +292,7 @@ struct App {
     terminal_col: u64 = 0
     terminal_row: u64 = 0
     tabs: Tabs = Tabs {}
+    said: Said = Said {}
     width: f32 = 0.0
     height: f32 = 0.0
     /// Backing scale the cell sizes below were measured at; 0 before the first measurement.

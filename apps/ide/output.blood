@@ -290,6 +290,7 @@ fn draw_output(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let plain = v.style(ui.Style { font, color: .Some(color(t.text_primary)) })
     let link = v.style(ui.Style { font, color: .Some(color(t.info)) })
     v.col(OUTPUT_KEY, ui.Box { w: .Fill, h: .Fill, style: side }) { mut v =>
+        v.describe_label("${s.shown_log.title()} Output")
         if l.lines.len() == 0u64 {
             v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: PROBLEM_ROW_H }, align: .Center, pad: ui.Insets.xy(LOG_PAD, 0.0) }) { mut v => v.text("text", match s.shown_log { .Check => "Nothing was checked yet", .Tests => "No tests were run yet", .Server => "The Blood language server has said nothing yet" }, dim) }
         }
@@ -318,18 +319,27 @@ fn draw_panel_head(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         for l in s.logs { if l.unread { unread = true } }
         let output = if unread { "OUTPUT ●" } else { "OUTPUT" }
         let terminal = if s.terminal_name.len() > 0u64 { "TERMINAL  ${s.terminal_name}" } else { "TERMINAL" }
+        // Which of them is shown is only to be seen by the color.
         if s.panel == .Problems { v.text("problems", problems, on) } else { v.button_styled("problems", problems, off, .ToggleProblems) }
+        v.describe_label(spoken_parts(["Problems", if n > 0u64 { "${n}" } else { "" }, if s.panel == .Problems { "shown" } else { "" }]))
         if s.panel == .Output { v.text("output", output, on) } else { v.button_styled("output", output, off, .ToggleOutput) }
+        v.describe_label(spoken_parts(["Output", if unread { "new lines" } else { "" }, if s.panel == .Output { "shown" } else { "" }]))
         if s.panel == .Terminal { v.text("terminal", terminal, on) } else { v.button_styled("terminal", terminal, off, .ToggleTerminal) }
+        v.describe_label(spoken_parts(["Terminal", s.terminal_name.clone(), if s.panel == .Terminal { "shown" } else { "" }]))
         if s.program_path.len() > 0u64 {
             let program = "RUN  ${file_name(s.program_path)}"
             if s.panel == .Program { v.text("program", program, on) } else { v.button_styled("program", program, off, .ToggleProgram) }
+            v.describe_label(spoken_parts(["Run", file_name(s.program_path), if s.panel == .Program { "shown" } else { "" }]))
         }
         // With no problems the list itself gives the reason.
         let trouble = if s.panel == .Problems && n > 0u64 && s.language.trouble.len() > 0u64 { "Not checked: ${s.language.trouble}" } else { "" }
         v.text_box("trouble", trouble, .Fill, .Fixed { pt: 18.0 }, off_text)
+        if trouble.len() == 0u64 { v.decorative() }
         if s.panel == .Output {
-            for l in [Log.Check, Log.Tests, Log.Server] { if l != s.shown_log { v.button_styled(l.verb(), "${l.title()}${if s.logs[l.index()].unread { " ●" } else { "" }}", off, .Output { act: .Show { log: l } }) } else { v.text(l.verb(), l.title(), chosen) } }
+            for l in [Log.Check, Log.Tests, Log.Server] {
+                if l != s.shown_log { v.button_styled(l.verb(), "${l.title()}${if s.logs[l.index()].unread { " ●" } else { "" }}", off, .Output { act: .Show { log: l } }) } else { v.text(l.verb(), l.title(), chosen) }
+                v.describe_label(spoken_parts([l.title(), if s.logs[l.index()].unread { "new lines" } else { "" }, if l == s.shown_log { "shown" } else { "" }]))
+            }
             let running = s.logs[s.shown_log.index()].running
             if s.shown_log != .Server { v.button_styled("act", if running { "Stop" } else { "Run Again" }, off, if running { .Tool { act: .Stop { log: s.shown_log } } } else { .Tool { act: .Start { log: s.shown_log } } }) }
             v.button_styled("copy", "Copy All", off, .Output { act: .CopyAll })
@@ -343,6 +353,7 @@ fn draw_panel_head(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         if s.panel == .Terminal && s.has_terminal { v.button_styled("kill", "Kill", off, .KillTerminal) }
         v.button_styled("large", if s.sizes.large { "Restore" } else { "Maximize" }, off, .EnlargePanel)
         v.button_styled("close", "×", off, .ClosePanel)
+        v.describe_label("Close Panel")
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
 }

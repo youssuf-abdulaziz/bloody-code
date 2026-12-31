@@ -498,8 +498,9 @@ fn draw_pick_row(r: PickRow, i: u64, on: bool, t: ide_theme.Theme, mut v: ui.Vie
     let small = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(if on { t.text_on_accent } else { t.text_muted })), pad: ui.Insets.xy(0.0, 2.0), clip_children: true })
     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: PICK_ROW_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v =>
         v.on_click(.Pick { act: .Take { index: i } })
-        v.text("label", r.label, text)
-        v.text_box("detail", r.detail, .Fill, .Hug, small)
-        if r.keys.len() > 0u64 { v.text("keys", r.keys, small) }
+        v.describe_label(r.spoken())
+        quiet_text(mut v, "label", r.label, .Hug, .Hug, text)
+        quiet_text(mut v, "detail", r.detail, .Fill, .Hug, small)
+        if r.keys.len() > 0u64 { quiet_text(mut v, "keys", r.keys, .Hug, .Hug, small) }
     }
 }

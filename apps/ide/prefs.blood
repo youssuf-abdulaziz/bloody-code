@@ -422,6 +422,7 @@ fn draw_prefs(s: App, p: Prefs, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     v.col(PREFS_KEY, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: behind }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: panel }) { mut v =>
             v.describe_dialog()
+            v.describe_label("Settings")
             if s.question is .None && s.pick is .None {
                 // Nothing behind the page hears keys.
                 let ctrl = ui.Mods { cmd: true }

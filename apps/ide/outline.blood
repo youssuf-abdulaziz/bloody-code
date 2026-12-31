@@ -403,6 +403,7 @@ fn draw_outline(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     v.col(OUTLINE_KEY, ui.Box { w: .Fill, h: .Fixed { pt: s.outline_height() }, style: side }) { mut v =>
         v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
         v.button_box("head", if o.open { "▾  OUTLINE" } else { "▸  OUTLINE" }, .Fill, .Fixed { pt: OUTLINE_HEAD_H - 1.0 }, head, .Outline { act: .Toggle })
+        v.describe_label(if o.open { "Outline, shown" } else { "Outline" })
         if !o.open { return }
         let field = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if o.field.value.len() == 0u64 { t.text_muted } else { t.text_primary })), bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 3.0, pad: ui.Insets.xy(6.0, 3.0) })
         v.text_field("field", "Filter", o.field, ui.FieldSpec { h: .Fixed { pt: OUTLINE_FIELD_H - 6.0 }, style: field }, send_outline)
@@ -435,9 +436,10 @@ fn draw_symbol(s: App, m: Symbol, row: u64, t: ide_theme.Theme, mut v: ui.View<M
     let name = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(if on { t.text_primary } else { t.text_secondary })), pad: ui.Insets.xy(0.0, 2.0) })
     v.row_ix(row, ui.Box { w: .Fill, h: .Fixed { pt: OUTLINE_ROW_H }, align: .Center, style: look }) { mut v =>
         v.on_click(.Outline { act: .Take { index: row } })
+        v.describe_label(m.spoken())
         v.rect("mark", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: mark })
         v.rect("indent", ui.Box { w: .Fixed { pt: 10.0 + 12.0 * m.depth.to_f32() }, h: .Fill })
-        v.text_box("word", m.word, .Fixed { pt: 42.0 }, .Hug, word)
-        v.text("name", m.name, name)
+        quiet_text(mut v, "word", m.word, .Fixed { pt: 42.0 }, .Hug, word)
+        quiet_text(mut v, "name", m.name, .Hug, .Hug, name)
     }
 }

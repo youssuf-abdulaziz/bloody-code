@@ -162,6 +162,7 @@ fn draw_open_menu(s: App, b: Bar, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let top = if b.side { std.f32.max(std.f32.min(s.rail_top(.Run), s.height - menu_height(b.menu)), 0.0) } else { MENU_BAR_H }
     v.col("menus", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 }, style: behind }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: panel }) { mut v =>
+            v.describe_label("${MENUS[b.menu].name} Menu")
             for i in 0u64..MENUS[b.menu].rows.len() { draw_bar_row(s, i, MENUS[b.menu].rows[i], i == b.at, t, mut v) }
         }
         v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
@@ -192,8 +193,9 @@ fn draw_bar_row(s: App, i: u64, row: Option<Command>, at: bool, t: ide_theme.The
     let back = v.style(ui.Style { bg: .Some(if at && can { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(if can { color(t.active) } else { ui.Color.clear() }), radius: 3.0 })
     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: BAR_ROW_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: back }) { mut v =>
         if can { v.on_click(.Bar { act: .Take { command: c } }) }
-        v.text_box("label", c.label(), .Fill, .Hug, text)
-        v.text("key", c.keys(), hint)
+        v.describe_label(s.spoken_command(c))
+        quiet_text(mut v, "label", c.label(), .Fill, .Hug, text)
+        quiet_text(mut v, "key", c.keys(), .Hug, .Hug, hint)
     }
 }
 
@@ -234,6 +236,7 @@ fn draw_keys(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     v.col("keys", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: behind }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: std.f32.min(520.0, std.f32.max(s.width - 32.0, 0.0)) }, h: .Fixed { pt: s.prefs_height() }, style: panel }) { mut v =>
             v.describe_dialog()
+            v.describe_label("Keyboard Shortcuts")
             if s.question is .None {
                 let page = s.keys_fit().to_i64()
                 v.key(.Escape, ui.Mods {}, .ShowKeys { on: false })
@@ -253,8 +256,9 @@ fn draw_keys(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                 // One more than fits, for the part of a row at the bottom.
                 for i in s.keys_first..std.num.min<u64>(s.keys_first + s.keys_fit() + 1u64, rows.len()) {
                     v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: KEYS_ROW_H }, align: .Center, gap: 12.0 }) { mut v =>
-                        v.text_box("name", rows[i].0, .Fill, .Hug, name)
-                        v.text("keys", rows[i].1, keys)
+                        v.describe_label("${rows[i].0}, ${rows[i].1}")
+                        quiet_text(mut v, "name", rows[i].0, .Fill, .Hug, name)
+                        quiet_text(mut v, "keys", rows[i].1, .Hug, .Hug, keys)
                     }
                 }
             }

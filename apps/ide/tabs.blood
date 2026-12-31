@@ -177,10 +177,12 @@ fn draw_tab(s: App, i: u64, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let width = s.tabs.list[i].width
     v.row_ix(i, ui.Box { w: .Fixed { pt: width }, h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: tab }) { mut v =>
         v.on_click(.ClickTab { index: i })
-        v.text_box("name", s.tabs.list[i].label, .Fixed { pt: width - TAB_REST }, .Fixed { pt: TAB_LINE }, text)
+        v.describe_label(s.spoken_tab(i))
+        quiet_text(mut v, "name", s.tabs.list[i].label, .Fixed { pt: width - TAB_REST }, .Fixed { pt: TAB_LINE }, text)
         let dirty = s.docs[i].buffer.is_modified()
         let close = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(if dirty { t.dirty_dot } else { t.text_muted })), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), radius: 3.0, pad: ui.Insets.xy(0.0, 3.0) })
         v.button_box("close", if dirty { "●" } else { "×" }, .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, close, .CloseTab { id: .Some(s.docs[i].id) })
+        v.describe_label("Close ${s.docs[i].name()}")
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
         // The wheel goes to the topmost part only.
