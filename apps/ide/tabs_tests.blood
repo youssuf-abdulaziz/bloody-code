@@ -93,10 +93,34 @@ test "a tab that is cut off comes into view after a second click had its chance"
         assert b.s.active == cut && b.s.tabs.first == 0u64
     }
     b.s.tabs.still_until = 1u64
-    assert b.s.tabs_are_due()
     b.s.lay_tabs()
     b.frame()
-    assert b.sees(cut) && b.s.tabs.first > 0u64 && !b.s.tabs_are_due()
+    assert b.sees(cut) && b.s.tabs.first > 0u64
+    // The wheel right after a click has the last word.
+    let first = b.s.tabs.first
+    b.click_id(strip().index(cut))
+    let (x, y) = (b.s.main_left() + 40.0, MENU_BAR_H + 10.0)
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Wheel { x, y, dy: -24.0 }, no_terminal, on)
+    assert b.s.tabs.first == first - 1u64 && b.s.tabs.still_until == 0u64
+    b.s.tabs.first = 0u64
+    b.s.settle()
+    assert b.s.tabs.first == 0u64
+}
+
+test "keys and choosing the shown file bring its tab into view at once" {
+    let b = many_tabs(12u64)
+    b.s.select_tab(0u64)
+    b.s.settle()
+    b.frame()
+    for i in 1u64..13u64 { b.key(.PageDown, CTRL); assert b.s.active == i && b.sees(i) }
+    b.s.tabs.first = 0u64
+    b.s.settle()
+    b.frame()
+    assert !b.sees(12u64)
+    b.click_id(main_id().child("tabs").child("all").child("button"))
+    b.key(.Enter, ui.Mods {})
+    assert b.s.active == 12u64 && b.sees(12u64)
 }
 
 test "a long name stays on one line, and nothing moves before there is a window" {

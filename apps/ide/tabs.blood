@@ -61,8 +61,7 @@ fn App.tabs_are_known(s: App) -> bool {
     true
 }
 
-/// Whether the strip has waited long enough for a second click.
-fn App.tabs_are_due(s: App) -> bool { s.tabs.still_until > 0u64 && now() >= s.tabs.still_until }
+fn App.shown_tab(s: App) -> TabSeen { TabSeen { id: s.docs[s.active].id, width: s.tabs.list[s.active].width, room: s.tabs_room() } }
 
 /// Follows the open files, and decides which tab is the first in view.
 fn App.lay_tabs(mut s: App) {
@@ -83,11 +82,11 @@ fn App.lay_tabs(mut s: App) {
     let last = n - 1u64
     while last > 0u64 && s.tabs.span(last - 1u64, n) <= room { last -= 1u64 }
     s.tabs.first = std.num.min<u64>(s.tabs.first, last)
-    let at = s.active
     // Without a window there is no room to judge by.
     if s.width == 0.0 || now() < s.tabs.still_until { return }
     s.tabs.still_until = 0u64
-    let seen = TabSeen { id: s.docs[at].id, width: s.tabs.list[at].width, room }
+    let at = s.active
+    let seen = s.shown_tab()
     if s.tabs.seen == .Some(seen) { return }
     s.tabs.seen = .Some(seen)
     if at < s.tabs.first { s.tabs.first = at }
@@ -113,6 +112,9 @@ fn measure_tabs(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App) needs { ui.W
 
 fn App.wheel_tabs(mut s: App, by: f32, precise: bool) {
     let to = s.tabs.first.to_i64() + s.wheel_lines(by, precise, 100.0, 1u64)
+    // Who turns the wheel wants to see something else than the shown tab.
+    s.tabs.still_until = 0u64
+    s.tabs.seen = .Some(s.shown_tab())
     s.tabs.first = if to < 0i64 { 0u64 } else { std.num.min<u64>(to.to_u64(), s.docs.len() - 1u64) }
 }
 
@@ -174,7 +176,7 @@ fn draw_tab(s: App, i: u64, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let text = v.style(ui.Style { font: ui.Font.sized(TAB_TEXT, 0u8), color: .Some(color(if on { t.text_primary } else { t.text_muted })), clip_children: true })
     let width = s.tabs.list[i].width
     v.row_ix(i, ui.Box { w: .Fixed { pt: width }, h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: tab }) { mut v =>
-        v.on_click(.SelectTab { index: i })
+        v.on_click(.ClickTab { index: i })
         v.text_box("name", s.tabs.list[i].label, .Fixed { pt: width - TAB_REST }, .Fixed { pt: TAB_LINE }, text)
         let dirty = s.docs[i].buffer.is_modified()
         let close = v.style(ui.Style { font: ui.Font.aligned(12.0, 0u8, .Center), color: .Some(color(if dirty { t.dirty_dot } else { t.text_muted })), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.active)), radius: 3.0, pad: ui.Insets.xy(0.0, 3.0) })
