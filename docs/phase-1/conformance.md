@@ -19,15 +19,15 @@ This is a check of the code and its tests against the documents, not yet the ful
 | Section | State | What is missing or not checked |
 |---|---|---|
 | Layout of the window | Met | |
-| 1. Start, folder, files | Partly | Explorer, files and dialogs work on Windows. Renaming a file only in its capitals (step 2 of the script) works on Windows, but has no test |
+| 1. Start, folder, files | Partly | Explorer, files and dialogs work on Windows. What is left is the whole step on a clean Windows |
 | 2. Tabs and editor model | Met | |
 | 3. Editing | Partly | Text dragged in from another program is not taken. An input method is tested with made-up input only |
 | 4. Find and replace | Met | |
 | 5. Go to line, back and forward | Met | |
-| 6. Blood | Partly | A stopped server is started again or reported in the status bar, and the Problems and Output panels have a button to restart it. There is no notification |
+| 6. Blood | Met | A stopped server is started again or reported in a message with a button to restart it |
 | 7. Terminal | Partly | Pasting into PowerShell is open. After a clean `exit` the panel closes, as in VS Code, instead of keeping the last screen as the MVP says |
 | 8. Command palette, quick open | Met | |
-| 9. Settings, themes, keys | Partly | Unknown settings are kept, but not mentioned in a log. Five settings, among them the font, can only be changed in the file, not on the settings page. `files.autoSave` is not on the page, and only `"off"` is accepted, as the MVP says |
+| 9. Settings, themes, keys | Partly | Five settings, among them the font, can only be changed in the file, not on the settings page. `files.autoSave` is not on the page, and only `"off"` is accepted, as the MVP says |
 | 10. Saved state, recovery, changes on disk | Partly | The window's size and position are not kept. Saving does not keep hard links or, on Windows, the hidden flag and the file's own access rules |
 | 11. Nothing blocks the window | Partly | Opening and saving files run on the window's thread, see [the architecture](#3-the-architecture). With 10 MB that takes 26 ms at most on a fast laptop, within the 50 ms |
 | 12. Keyboard, screen readers, platform | Partly | Names and roles are tested without a window. A real screen reader and less motion are open |
@@ -38,7 +38,7 @@ This is a check of the code and its tests against the documents, not yet the ful
 | Step | State | Covered by |
 |---|---|---|
 | 1. Welcome, open the sample folder | Tried | `session_tests`; the real dialog was tried on Windows |
-| 2. Explorer, create, rename, delete | Tried | `tree_tests`, `file_ops_tests`; renaming only capitals has no test and was tried on Windows |
+| 2. Explorer, create, rename, delete | Tried | `tree_tests`, `file_ops_tests` |
 | 3. Quick open, status bar | Met | `acceptance_tests`, `pick_tests`; `commands_tests` for the status bar |
 | 4. Typing a function | Met | `typing_tests`, `suggest_tests` |
 | 5. An error comes and goes | Partly | `acceptance_tests`, with the real `blood`. The 2 seconds are not tested, and in a project as large as this one it takes 3 to 4 |
@@ -95,7 +95,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | A new contributor can build, test and package with the README alone | Missing | The README describes Phase 0 |
 | Release `0.1.0` | Missing | |
 
-In the scope, but not in the app: notifications (messages show in the status bar and in bars above the text), settings for the font and for saving by itself on the settings page, a package to install, "Open with" in Windows (a file on the command line works). The window's size is listed above.
+In the scope, but not in the app: settings for the font and for saving by itself on the settings page, a package to install, "Open with" in Windows (a file on the command line works). The window's size is listed above.
 
 Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel, preview tabs, the guard for binary files and the mode for large files are in the MVP, although the roadmap also names them in Phase 2.
 
@@ -117,8 +117,8 @@ Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel,
 | Saved state has a version and is never overwritten when it can't be read ([§11.2](../architecture.md#112-state-files)) | Met | `session_tests`. A file that is damaged or from a newer app is set aside as `.bak` with a message, and a window that is open leaves the file of a newer app alone |
 | Places of settings and state ([§11.1](../architecture.md#111-data-locations)) | **Differs** | The folder is `Bloody Code` and not `BloodIDE`, with one `session.json` for all projects |
 | The version of `blood` is reported, with a warning if it is another one | Met | `language_tests`. It is in Output, and the status bar tells when the project asks for another one |
-| Log files, and times for each step ([§15](../architecture.md#15-errors-logging-and-diagnostics)) | Missing | There is only the output in the panel |
-| Pictures to compare with ([§16](../architecture.md#16-testing-architecture)) | Missing | |
+| Log files, and times for each step ([§15](../architecture.md#15-errors-logging-and-diagnostics)) | Partly | `diary_tests`. One file for the app, with failures, settings that are not known and every wait over 50 ms, and an older one beside it. No levels, no times for each step and no report of a crash |
+| Pictures to compare with ([§16](../architecture.md#16-testing-architecture)) | Met | `pictures_tests` compares nine views with `fixtures/pictures`. They hold letters, icons and colors by place, not pixels |
 
 What to do about the rows that differ:
 

@@ -168,7 +168,7 @@ fn shown_project() needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 /// The window with a project, an error and a search.
-fn busy() -> Bench needs { std.sys.Fs, ide_dialogs.Dialogs } fails { std.sys.IoError } {
+fn busy() -> Bench needs { std.sys.Fs } fails { std.sys.IoError } {
     shown_project()?
     let b = opened(["/w"])
     b.read_tree()

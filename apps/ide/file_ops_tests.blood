@@ -416,3 +416,37 @@ test "a click in the terminal uses the name" {
         assert there("/w/src/n")
     }
 }
+
+/// The names in a folder as the disk has them.
+fn names_on_disk(folder: str) -> str needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(folder) ?? [] { names.push(e.name.clone()) }
+    names.sort()
+    let out = ""
+    for i in 0u64..names.len() { if i > 0u64 { out.push(" ") }; out.push(names[i]) }
+    out
+}
+
+test "a name can change only in its capitals, on the real disk" {
+    provide { std.sys.Host, ide_dialogs.Dialogs.Memory } {
+        let temp = std.sys.Fs.resolve(std.sys.temp_dir_for(std.path.host_flavor()))?
+        let dir = join_path(temp, "bloody_code_capitals_${std.sys.Process.pid()}_${now()}")
+        defer std.sys.Fs.remove_tree(dir) ?? ()
+        std.sys.Fs.make_dir_all(join_path(dir, "docs"))?
+        let file = join_path(dir, "readme.md")
+        std.sys.Fs.write(file, std.bytes.of_str("hello"))?
+        std.sys.Fs.write(join_path(dir, "other.md"), std.bytes.of_str("other"))?
+        let s = App.new([])
+        s.open_path(file)
+        s.use_name(1u64, .Rename, dir, file, "README.md", false)
+        assert names_on_disk(dir) == "README.md docs other.md" && s.docs[s.active].path == join_path(dir, "README.md")
+        s.use_name(2u64, .Rename, dir, join_path(dir, "docs"), "Docs", false)
+        assert names_on_disk(dir) == "Docs README.md other.md"
+        // The file stays the same one, so saving does not ask.
+        s.type_text("x")
+        assert s.save(s.active, .Plain) && std.sys.Fs.read_text(join_path(dir, "README.md"))? == "xhello"
+        // Another file with that name is still not replaced.
+        s.use_name(3u64, .Rename, dir, join_path(dir, "README.md"), "other.md", false)
+        assert names_on_disk(dir) == "Docs README.md other.md" && std.sys.Fs.read_text(join_path(dir, "other.md"))? == "other"
+    }
+}
