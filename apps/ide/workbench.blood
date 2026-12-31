@@ -1,7 +1,7 @@
 namespace ide
 
 @derive(Copy, Eq, Show)
-enum Pane { Editor, Terminal, Tree, Find }
+enum Pane { Editor, Terminal, Tree, Find, Problems }
 
 enum Msg {
     SelectTab { index: u64 }
@@ -14,6 +14,20 @@ enum Msg {
     EditorDown { x: f32, y: f32, clicks: u32, extend: bool }
     EditorDrag { x: f32, y: f32 }
     EditorUp
+    /// The mouse passes over the text without a button down.
+    EditorHover { x: f32, y: f32 }
+    /// It left the text.
+    EditorLeave
+    /// `Ctrl+click`.
+    EditorJump { x: f32, y: f32 }
+    GoToDefinition
+    /// Help about the name at the caret.
+    ShowHelp
+    /// To the place where the caret was before, or forward again.
+    Travel { back: bool }
+    RestartLanguage
+    ToggleProblems
+    Problems { act: ProblemAct }
     EditorWheel { dx: f32, dy: f32, precise: bool }
     TerminalEvent { event: ui.InputEvent }
     NewFile
@@ -69,6 +83,10 @@ enum Request {
     ToTerminal { input: ui.terminal.PaneInput }
     Open
     OpenFolder
+    /// A place that the language server named, in its own units, and one of ours.
+    GoTo { path: str, line: u64, character: u64 }
+    GoToColumn { path: str, line: u64, column: u64 }
+    Travel { back: bool }
     OpenSettings { project: bool }
     SwitchFolder { path: str }
     /// `keep` opens it for good and moves the keyboard to it. Otherwise it is a preview.
@@ -97,6 +115,12 @@ struct App {
     active: u64 = 0
     focus: Pane = .Editor
     terminal_open: bool = false
+    /// The list of problems is where the terminal would be. Only one of them shows.
+    problems_open: bool = false
+    problems: ProblemList = ProblemList {}
+    language: Language = Language {}
+    help: Help = Help {}
+    trail: Trail = Trail {}
     sidebar_open: bool = false
     tree: Tree = Tree {}
     settings: Settings = Settings {}
@@ -201,6 +225,7 @@ fn pane_id(pane: Pane) -> ui.Id {
         .Terminal => main_id().child("panel").child(TERMINAL_KEY)
         .Tree => ui.key("window").child("root").child("middle").child("sidebar").child(TREE_KEY)
         .Find => find_field_id(false)
+        .Problems => main_id().child("panel").child(PROBLEMS_KEY)
     }
 }
 
@@ -242,7 +267,7 @@ fn App.status_text(s: App) -> str {
 }
 
 fn App.editor_height(s: App) -> f32 {
-    let panel = if s.terminal_open { PANEL_H } else { 0.0 }
+    let panel = if s.panel_open() { PANEL_H } else { 0.0 }
     std.f32.max(s.height - TAB_BAR_H - s.banner_height() - STATUS_H - panel, 0.0)
 }
 
@@ -482,8 +507,10 @@ fn scroll_editor(mut s: App, dx: f32, dy: f32, precise: bool) {
 
 /// Handles one message, and leaves the document ready to draw: the window may draw right after this.
 fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // Help goes away with anything but more of the same.
+    if !(msg is .EditorHover { .. } || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorUp || msg is .EditorBlur || is_blur(msg)) { s.drop_help() }
     // Whatever else the user does settles on the tab that is shown.
-    if s.cycle is .Some(_) && !(msg is .CycleTab { .. } || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorBlur || is_blur(msg)) { s.cycle = .None }
+    if s.cycle is .Some(_) && !(msg is .CycleTab { .. } || msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorBlur || is_blur(msg)) { s.cycle = .None }
     if s.behind_question(msg) {
         // Sent before the question took the keyboard.
     } else if (s.deferred.len() > 0u64 || s.pasting()) && waits_for_paste(msg) {
@@ -501,6 +528,9 @@ fn App.settle(mut s: App) {
     s.note_recent()
     s.note_used()
     s.find_work()
+    s.move_marks()
+    if s.help_is_old() { s.drop_help() }
+    s.note_place()
     let i = s.active
     // An edit makes a preview an ordinary tab.
     if s.docs[i].buffer.is_modified() { s.docs[i].preview = false; s.docs[i].blank = false }
@@ -513,7 +543,7 @@ fn App.settle(mut s: App) {
 /// Whether a paste is on its way, or a file that the user clicked before typing on.
 fn App.pasting(s: App) -> bool {
     for q in s.requests {
-        if q is .OpenFromTree { .. } { return true }
+        if q is .OpenFromTree { .. } || q is .GoTo { .. } || q is .GoToColumn { .. } || q is .Travel { .. } { return true }
         if q is .Paste { pane } { if pane == .Editor { return true } }
     }
     false
@@ -525,7 +555,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -549,6 +579,22 @@ fn editor_input(mut s: App, msg: Msg) {
         .OpenFile => { s.finish_composing(); s.requests.push(.Open) }
         .OpenFolder => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenFolder) }
         .CycleTab { back } => s.cycle_tab(back)
+        .GoToDefinition => s.go_to_definition(s.docs[s.active].caret)
+        .EditorJump { x, y } => {
+            s.finish_composing()
+            let at = s.position_at(x, y)
+            let i = s.active
+            s.docs[i].move_to(at, false)
+            s.focus = .Editor
+            s.go_to_definition(at)
+        }
+        .ShowHelp => {
+            let word = s.docs[s.active].word_at(s.docs[s.active].caret)
+            // As if the mouse had rested there.
+            s.help = s.help_over(.Some(word.start), 0u64)
+        }
+        .Travel { back } => { s.finish_composing(); s.requests.push(.Travel { back }) }
+        .Problems { act } => s.problem_act(act)
         .OpenRecent { index } => { s.finish_composing(); if index < s.folders.len() { s.requests.push(.SwitchFolder { path: s.folders[index].clone() }) } }
         .OpenSettings { project } => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenSettings { project }) }
         // Also a second click, on the bar that took the place of another.
@@ -634,10 +680,15 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.end_edit(false)
             let end = s.visible_end()
             s.terminal_open = !s.terminal_open
+            if s.terminal_open { s.problems_open = false }
             s.relayout_around_caret(end)
             s.focus = if s.terminal_open { .Terminal } else { .Editor }
             cmds.focus(s.focus_id())
         }
+        .ToggleProblems => { s.end_edit(false); s.toggle_problems(); cmds.focus(s.focus_id()) }
+        .RestartLanguage => s.restart_language()
+        .EditorHover { x, y } => { s.drop_help(); s.help = s.help_over(s.name_under(x, y), now()) }
+        .EditorLeave => {}
         .ToggleSidebar => { s.set_sidebar(!s.sidebar_open); cmds.focus(s.focus_id()) }
         .ShowTree => { s.set_sidebar(true); s.focus = .Tree; cmds.focus(s.focus_id()) }
         .RefreshTree => { s.tree.look_again(true); cmds.focus(s.focus_id()) }

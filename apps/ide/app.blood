@@ -144,7 +144,7 @@ fn serve_queue(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec
                 let .Some(text) = move got else { continue }
                 match pane {
                     .Editor => s.paste_text(if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text })
-                    .Tree | .Find => {}
+                    .Tree | .Find | .Problems => {}
                     .Terminal => {
                         if text.len() > 0u64 { feed(mut s, mut term, ui.terminal.PaneInput.Paste(text), mut out) }
                     }
@@ -166,7 +166,7 @@ fn feed(mut s: App, mut term: Vec<ide_terminal.Session>, move input: ui.terminal
 
 /// Where the caret is in the window, for the input method's own windows.
 fn ime_cursor(mut s: App, term: Vec<ide_terminal.Session>) -> ui.ImeCursor {
-    if s.pick is .Some(_) || s.focus == .Tree || s.focus == .Find { return ui.ImeCursor.inactive() }
+    if s.pick is .Some(_) || s.focus == .Tree || s.focus == .Find || s.focus == .Problems { return ui.ImeCursor.inactive() }
     let left = s.sidebar_width()
     if s.focus == .Editor {
         let d = s.docs[s.active]
@@ -213,6 +213,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_te
     if serve_requests(mut r, mut s, mut term) { redraw = true }
     if run_terminal(mut s, mut term) { redraw = true }
     if s.check_disk() { redraw = true }
+    if s.tend_language() { redraw = true }
     if s.find_due() {
         s.settle()
         redraw = true
@@ -225,7 +226,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Vec<ide_te
         r.wake_now()
     }
     if redraw { s.ime_refresh = 2u8; r.invalidate(ui.app.MAIN) }
-    r.set_idle_wait_ms(if term.len() > 0u64 || s.tree.waiting > 0u64 || (s.index.waiting && s.pick is .Some(_)) { std.num.min<u64>(wait_ms, TERMINAL_WAIT_MS) } else { wait_ms })
+    r.set_idle_wait_ms(if term.len() > 0u64 || s.tree.waiting > 0u64 || (s.index.waiting && s.pick is .Some(_)) || s.waits_for_language() { std.num.min<u64>(wait_ms, TERMINAL_WAIT_MS) } else { wait_ms })
     if std.mem.take(mut s.run) is .Some(chosen) {
         // It was chosen while a paste was on its way.
         s.refocus = true

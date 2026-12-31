@@ -1,0 +1,59 @@
+namespace ide_lsp
+
+/// A longer message than this means that the server writes something else.
+const MAX_BODY: u64 = 64_000_000u64
+const MAX_HEAD: u64 = 8192u64
+
+/// The server wrote something that is not the protocol.
+@derive(Show)
+pub struct NotFramed { pub why: str }
+
+/// `body` as it goes to the server.
+pub fn frame(body: str) -> str { "Content-Length: ${body.len()}\r\n\r\n${body}" }
+
+/// Cuts the bytes a server writes into messages.
+pub struct Frames {
+    bytes: Vec<u8> = []
+    /// Where the bytes that are not read yet start.
+    at: u64 = 0
+}
+
+pub fn Frames.push(mut f: Frames, bytes: [u8]) {
+    // What was read goes away, but not for every small message.
+    if f.at > 0u64 && f.at * 2u64 >= f.bytes.len() {
+        let rest: Vec<u8> = []
+        for b in f.bytes.view_of()[f.at..] { rest.push(b) }
+        f.bytes = move rest
+        f.at = 0u64
+    }
+    for b in bytes { f.bytes.push(b) }
+}
+
+/// The next whole message, or `.None` when the rest has not come yet.
+pub fn Frames.next(mut f: Frames) -> Option<str> fails { NotFramed } {
+    let n = f.bytes.len()
+    let i = f.at
+    let len: Option<u64> = .None
+    loop {
+        let start = i
+        while i < n && f.bytes[i] != 10u8 { i += 1u64 }
+        if i >= n { if n - f.at > MAX_HEAD { fail NotFramed { why: "no header" } }; return .None }
+        let line = std.text.from_utf8_lossy(f.bytes.view_of()[start..i]).trim().lower()
+        i += 1u64
+        if line.len() == 0u64 { break }
+        if line.starts_with("content-length:") {
+            let total = 0u64
+            for b in std.bytes.of_str(line["content-length:".len()..].trim()) {
+                if b < '0' || b > '9' || total > MAX_BODY { fail NotFramed { why: "a wrong length" } }
+                total = total * 10u64 + (b - 48u8).to_u64()
+            }
+            len = .Some(total)
+        }
+    }
+    let .Some(size) = len else { fail NotFramed { why: "a header without a length" } }
+    if size > MAX_BODY { fail NotFramed { why: "a message that is too long" } }
+    if n - i < size { return .None }
+    let body = std.text.from_utf8_lossy(f.bytes.view_of()[i..i + size])
+    f.at = i + size
+    .Some(body)
+}

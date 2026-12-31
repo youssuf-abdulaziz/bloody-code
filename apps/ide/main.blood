@@ -4,10 +4,12 @@ fn say(text: str) needs { std.sys.Stdio } {
     let _ = std.sys.Stdio.write_out("${text}\n") ?? ()
 }
 
+/// Whether a path names the same file whatever the current folder is.
+fn is_whole(path: str) -> bool { path.starts_with("/") || path.starts_with("\\") || (path.len() > 1u64 && path.byte(1u64) == ':') }
+
 /// A path from the command line that does not depend on the folder the app was started in.
 fn whole_path(path: str) -> str needs { std.sys.Fs } {
-    let whole = path.starts_with("/") || path.starts_with("\\") || (path.len() > 1u64 && path.byte(1u64) == ':')
-    if whole { path.clone() } else { std.sys.Fs.resolve(path) ?? path.clone() }
+    if is_whole(path) { path.clone() } else { std.sys.Fs.resolve(path) ?? path.clone() }
 }
 
 fn is_folder(path: str) -> bool needs { std.sys.Fs } {
@@ -27,7 +29,7 @@ fn open_documents(paths: Vec<str>) -> App needs { std.sys.Fs } {
 
 /// Draws and handles input until the window closes, while another thread writes copies of unsaved text.
 fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups) -> bool
-    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
     let term: Vec<ide_terminal.Session> = []
     let opened = open_window(mut r, mut s, mut term)
@@ -39,8 +41,11 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
         let answers: std.sync.Channel<Seen> = std.sync.Channel.new(0u64)
         let list_asks: std.sync.Channel<ListAsk> = std.sync.Channel.new(0u64)
         let lists: std.sync.Channel<Listing> = std.sync.Channel.new(0u64)
+        let sayings: std.sync.Channel<ide_lsp.Ask> = std.sync.Channel.new(0u64)
+        let replies: std.sync.Channel<ide_lsp.Answer> = std.sync.Channel.new(0u64)
         let latest: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
         scope {
+            let server = fork { ide_lsp.serve(sayings, replies) }
             let lister = fork { read_lists(list_asks, lists, latest) }
             let reader = fork { read_folders(asks, answers) }
             let writer = fork { write_backups(jobs, failed) }
@@ -50,6 +55,7 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
                 b.forget_old(s)
                 s.send_jobs(jobs, failed)
                 if s.swap_folders(asks, answers) { r.invalidate(ui.app.MAIN) }
+                if s.swap_language(sayings, replies) { r.invalidate(ui.app.MAIN) }
                 if s.swap_lists(list_asks, lists, latest) { r.invalidate(ui.app.MAIN) }
             }
             // The system can close the window without an answer about unsaved text.
@@ -59,6 +65,7 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
             s.remember(true)
             for job in move std.mem.take(mut s.jobs) { let _ = jobs.send(move job) }
             jobs.close()
+            sayings.close()
             // Nobody needs the folders that were not read yet.
             while asks.try_recv() is .Ok(_) {}
             asks.close()
@@ -69,18 +76,21 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
             writer.join_ok()
             reader.join_ok()
             lister.join_ok()
+            server.join_ok()
         }
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move answers)
         std.sync.Channel.release(move list_asks)
         std.sync.Channel.release(move lists)
+        std.sync.Channel.release(move sayings)
+        std.sync.Channel.release(move replies)
     } else { s.opened_well(); say("Could not open a window") }
     close_terminals(move term)
     opened
 }
 
-fn run_app(move s: App) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
+fn run_app(move s: App) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let b = Backups.open(mut s, backup_root())
@@ -103,6 +113,7 @@ pub fn main() -> u8 {
             let s = open_documents(paths)
             s.yours.path = settings_path() ?? ""
             s.for_files = s.docs[0].path.len() > 0u64 || s.docs.len() > 1u64
+            s.language.process = std.sys.Process.pid().to_u64()
             s.session_file = session_path(backup_root())
             let _ = s.check_settings(s.yours.path.clone())
             // Nothing to work on yet, so show where to start.

@@ -138,10 +138,9 @@ test "the list scrolls with the chosen row, and clicks beside the box close it" 
     b.key(.Up, ui.Mods {})
     let n = if b.s.pick is .Some(p) { p.rows.len() } else { 0u64 }
     assert b.s.pick is .Some(p) && p.at == n - 1u64 && p.first == n - PICK_ROWS
-    b.key(.PageUp, ui.Mods {})
-    b.key(.PageUp, ui.Mods {})
+    for _ in 0u64..n / PICK_ROWS + 1u64 { b.key(.PageUp, ui.Mods {}) }
     assert b.s.pick is .Some(p) && p.at == 0u64 && p.first == 0u64
-    b.s.pick_act(.Wheel { dy: 1000.0, precise: true })
+    for _ in 0u64..n / PICK_ROWS + 1u64 { b.s.pick_act(.Wheel { dy: 1000.0, precise: true }) }
     assert b.s.pick is .Some(p) && p.first == n - PICK_ROWS && p.at == 0u64
     // Its own field keeps the keyboard through clicks on it, and the editor gets none of them.
     b.click(1.0, 20.0, false)

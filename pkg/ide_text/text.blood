@@ -33,6 +33,8 @@ pub struct TextBuffer {
     offsets_dirty: bool = true
     /// Lines touched since the last `take_dirty`, for incremental re-lexing.
     dirty: Option<DirtyLines> = .None
+    /// The same for `take_touched`.
+    touched: Option<TouchedLines> = .None
     history_caret: Position = Position { line: 0, col: 0 }
     history_anchor: Position = Position { line: 0, col: 0 }
     /// Where the last `undo` or `redo` changed the text, and how many bytes it took out and put in.
@@ -50,6 +52,15 @@ pub struct TextBuffer {
 pub struct DirtyLines {
     pub first: u64
     pub last: u64
+}
+
+/// The part of the text that edits have touched. The lines before `first` and the last `rest` lines are the
+/// same as before the edits, when there were `count` lines.
+@derive(Copy, Eq, Show)
+pub struct TouchedLines {
+    pub first: u64
+    pub rest: u64
+    pub count: u64
 }
 
 @derive(Copy, Eq, Show)
@@ -99,6 +110,13 @@ pub fn TextBuffer.take_dirty(mut b: TextBuffer) -> Option<DirtyLines> {
     let d = b.dirty
     b.dirty = .None
     d
+}
+
+/// Where edits were since the previous call, or `.None` when nothing changed.
+pub fn TextBuffer.take_touched(mut b: TextBuffer) -> Option<TouchedLines> {
+    let t = b.touched
+    b.touched = .None
+    t
 }
 
 pub fn TextBuffer.line_count(b: TextBuffer) -> u64 {
@@ -340,6 +358,7 @@ priv fn newlines(text: str) -> u64 {
 
 priv fn apply_replace(mut b: TextBuffer, line: u64, col: u64, removed_len: u64, inserted: str) -> str {
     let removed = extract(b, line, col, removed_len)
+    let count = b.lines.len()
     if removed_len > 0 {
         delete_internal(mut b, line, col, removed_len)
     }
@@ -354,6 +373,13 @@ priv fn apply_replace(mut b: TextBuffer, line: u64, col: u64, removed_len: u64, 
         // Lines added above an earlier edit push it down.
         .Some(old) => .Some(DirtyLines { first: std.num.min<u64>(old.first, line), last: std.num.max<u64>(old.last + added, last) }),
         .None => .Some(DirtyLines { first: line, last }),
+    }
+    // Whole lines that come or go leave the line behind them as it was.
+    let whole = col == 0 && (removed.len() == 0 || removed.ends_with("\n")) && (inserted.len() == 0 || inserted.ends_with("\n"))
+    let rest = b.lines.len() - line - added - (if whole { 0 } else { 1 })
+    b.touched = match b.touched {
+        .Some(old) => .Some(TouchedLines { first: std.num.min<u64>(old.first, line), rest: std.num.min<u64>(old.rest, rest), count: old.count }),
+        .None => .Some(TouchedLines { first: line, rest, count }),
     }
     removed
 }

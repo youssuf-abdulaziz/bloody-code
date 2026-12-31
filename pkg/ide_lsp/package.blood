@@ -1,0 +1,6 @@
+Package {
+    name: "ide_lsp"
+    version: "0.1.0"
+    caps: [.Process, .Scheduler]
+    deps: []
+}

@@ -38,6 +38,8 @@ struct Settings {
     light: bool = false
     /// The terminal's shell. Empty takes the first one there is.
     shell: str = ""
+    /// The program with the Blood language server. Empty finds the one that is installed.
+    server: str = ""
 }
 
 fn hidden_at_first() -> Vec<str> { globs_on(Settings {}.hidden) }
@@ -62,6 +64,7 @@ const STARTER: str = """
     // "search.exclude": { "**/node_modules": true },
     // "files.associations": { "*.inc": "cpp" },
     // "terminal.integrated.defaultProfile.windows": "PowerShell",
+    // "blood.lsp.path": "blood",
 }
 
 """
@@ -170,6 +173,7 @@ fn Settings.read(mut s: Settings, text: str) -> str fails { std.json.Bad } {
             }
             // The themes of VS Code say in their names whether they are light.
             "workbench.colorTheme" => { if text_in(v) is .Some(t) { s.light = has_word(t.lower(), "light") } else { want = "\"Blood Dark\" or \"Blood Light\"" } }
+            "blood.lsp.path" => { if text_in(v) is .Some(t) { s.server = t } else { want = "the path of a program" } }
             _ => { if key == shell_key() { if text_in(v) is .Some(t) { s.shell = t } else if !is_null(v) { want = "a name" } } }
         }
         if want.len() > 0u64 && wrong.len() == 0u64 { wrong = "${key} must be ${want}." }
@@ -427,9 +431,11 @@ fn App.check_settings(mut s: App, written: str) -> bool needs { std.sys.Fs } {
     // Both were read before without a mistake.
     let _ = all.read(s.yours.good) ?? ""
     let shell = all.shell.clone()
+    let server = all.server.clone()
     let _ = all.read(s.project.good) ?? ""
     // A folder from someone else does not choose which program runs.
     all.shell = move shell
+    all.server = move server
     if all != s.settings { s.use_settings(move all) }
     s.relayout_around_caret(end)
     true
