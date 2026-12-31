@@ -298,6 +298,10 @@ struct App {
     /// The text at the last turn, and since when a copy waits for it to be shown. See `back_up_if_due`.
     last_text: Option<(u64, u64)> = .None
     put_off: Option<u64> = .None
+    /// Where the window is, or should open.
+    place: Option<WindowPlace> = .None
+    /// The size the window opened with, once it is where it should be.
+    first_size: Option<(f32, f32)> = .None
     /// Work for the thread that writes the copies.
     jobs: Vec<Job> = []
     /// Unsaved text of apps that died, until the user says what to do with it, and the folders it is in.

@@ -23,6 +23,52 @@ struct OpenFile {
     folds: Vec<u64> = []
 }
 
+/// Where the window was. The numbers of `ide_dialogs.Place`, all 0 on systems that do not tell, and the size
+/// of what is in it, in points.
+@derive(Copy, Eq, std.Json)
+struct WindowPlace {
+    left: i64 = 0
+    top: i64 = 0
+    right: i64 = 0
+    bottom: i64 = 0
+    maximized: bool = false
+    w: i64
+    h: i64
+}
+
+/// Smaller or larger than this was not meant.
+const MIN_WINDOW: i64 = 300
+const MAX_WINDOW: i64 = 20_000
+
+/// The size for a new window.
+fn start_size(place: Option<WindowPlace>) -> (f32, f32) {
+    let .Some(p) = place else { return (START_W, START_H) }
+    if p.w < MIN_WINDOW || p.h < MIN_WINDOW || p.w > MAX_WINDOW || p.h > MAX_WINDOW { return (START_W, START_H) }
+    (p.w.to_f32(), p.h.to_f32())
+}
+
+/// Puts the new window where the last one was. False while there is nothing to put.
+fn App.put_window(s: App) -> bool needs { ide_dialogs.Dialogs } {
+    let .Some(p) = s.place else { return true }
+    if p.right <= p.left || p.bottom <= p.top { return true }
+    ide_dialogs.Dialogs.put_window(ide_dialogs.Place { left: p.left, top: p.top, right: p.right, bottom: p.bottom, maximized: p.maximized })
+}
+
+/// Notes where the window is now, for `remember`.
+fn App.note_window(mut s: App) needs { ide_dialogs.Dialogs } {
+    let size = WindowPlace { w: s.width.to_i64(), h: s.height.to_i64() }
+    if size.w < MIN_WINDOW || size.h < MIN_WINDOW { return }
+    let .Some(at) = ide_dialogs.Dialogs.window_place() else {
+        // Full screen is not a size to come back to. Other systems never tell a place.
+        if s.place is .Some(old) && old.right > old.left { return }
+        s.place = .Some(size)
+        return
+    }
+    // What a maximized window goes back to has a size of its own.
+    if at.maximized { size = s.place ?? WindowPlace { w: START_W.to_i64(), h: START_H.to_i64() } }
+    s.place = .Some(WindowPlace { left: at.left, top: at.top, right: at.right, bottom: at.bottom, maximized: at.maximized, w: size.w, h: size.h })
+}
+
 /// What was open in one folder, or without one when `folder` is empty.
 @derive(Eq, std.Json)
 struct Space {
@@ -38,6 +84,7 @@ struct Space {
     panel: i64 = 0
     /// Files used last, the newest first.
     recent: Vec<str> = []
+    window: Option<WindowPlace> = .None
 }
 
 /// The whole file. The window that was used last comes first.
@@ -127,7 +174,7 @@ fn App.space(s: App) -> Space {
         for o in files { if o.path == f.path { open = true } }
         if !open { files.push(f.clone()) }
     }
-    Space { folder: s.tree.root.clone(), files, shown: s.docs[s.active].path.clone(), sidebar: s.sidebar_open, terminal: s.panel == .Terminal, outline: s.outline.open, side: s.sizes.side.to_i64(), panel: s.sizes.panel.to_i64(), recent: s.recent.clone() }
+    Space { folder: s.tree.root.clone(), files, shown: s.docs[s.active].path.clone(), sidebar: s.sidebar_open, terminal: s.panel == .Terminal, outline: s.outline.open, side: s.sizes.side.to_i64(), panel: s.sizes.panel.to_i64(), recent: s.recent.clone(), window: s.place }
 }
 
 /// Has what is open now written down when it changed. With `at_once` in any case, because another window
@@ -206,6 +253,8 @@ fn App.stored_spaces(mut s: App) -> Vec<Space> needs { std.sys.Fs } {
 fn App.reopen_last(mut s: App) needs { std.sys.Fs } {
     let spaces = s.stored_spaces()
     for old in spaces { if old.folder.len() > 0u64 && s.folders.len() < MAX_LISTED { s.folders.push(old.folder.clone()) } }
+    // Without a place of its own a folder opens where the last window was.
+    if spaces.len() > 0u64 { s.place = spaces[0].window }
     if s.for_files && s.tree.root.len() == 0u64 { return }
     if s.tree.root.len() == 0u64 && spaces.len() > 0u64 && spaces[0].folder.len() > 0u64 {
         if !is_folder(spaces[0].folder) {
@@ -223,6 +272,7 @@ fn App.reopen_last(mut s: App) needs { std.sys.Fs } {
         let files: Vec<OpenFile> = []
         for f in move std.mem.take(mut old.files) { if f.path != culprit { files.push(move f) } }
         old.files = move files
+        if old.window is .Some(_) { s.place = old.window }
         s.reopen(old)
         if culprit.len() > 0u64 { s.status = "${file_name(culprit)} was not opened again, because the app stopped while it opened it" }
     }

@@ -298,12 +298,99 @@ static BOOL CALLBACK find_main(HWND window, LPARAM found) {
     return FALSE;
 }
 
+static HWND main_window(void) {
+    HWND window = drop_window;
+    if (window == NULL) EnumThreadWindows(GetCurrentThreadId(), find_main, (LPARAM)&window);
+    return window;
+}
+
+/* Where the window is when it is not maximized: left, top, right and bottom, and then whether it is
+ * maximized. Every number takes four bytes, the lowest first. Returns 0 without a window,
+ * and while it fills the whole screen. */
+int64_t ide_dialog_place(uint8_t *out, uint64_t out_cap) {
+    WINDOWPLACEMENT place = {.length = sizeof place};
+    HWND window = main_window();
+    if (window == NULL) return 0;
+    /* Without a frame it fills the screen after F11, and Windows takes that for its normal size. */
+    if ((GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME) == 0) return 0;
+    if (out_cap < 20u || !GetWindowPlacement(window, &place)) return FAILED_CODE;
+    RECT r = place.rcNormalPosition;
+    /* A minimized window comes back the way it was before. */
+    BOOL large = place.showCmd == SW_SHOWMAXIMIZED || (place.showCmd == SW_SHOWMINIMIZED && (place.flags & WPF_RESTORETOMAXIMIZED) != 0);
+    int32_t numbers[5] = {r.left, r.top, r.right, r.bottom, large ? 1 : 0};
+    memcpy(out, numbers, sizeof numbers);
+    return 20;
+}
+
+struct others { HWND self; RECT rect; BOOL taken; };
+
+static BOOL CALLBACK same_place(HWND window, LPARAM about) {
+    struct others *o = (struct others *)about;
+    wchar_t name[32];
+    WINDOWPLACEMENT place = {.length = sizeof place};
+    if (window == o->self || !IsWindowVisible(window)) return TRUE;
+    if (GetClassNameW(window, name, 32) == 0 || wcscmp(name, L"BloodUiWindowClass") != 0) return TRUE;
+    if (!GetWindowPlacement(window, &place) || place.rcNormalPosition.left != o->rect.left || place.rcNormalPosition.top != o->rect.top) return TRUE;
+    o->taken = TRUE;
+    return FALSE;
+}
+
+/* Puts the window where an earlier one was, but never where nobody could reach it. Returns 0 without a
+ * window, and 1 when it is done. */
+int64_t ide_dialog_put(int64_t left, int64_t top, int64_t right, int64_t bottom, int64_t maximized) {
+    HWND window = main_window();
+    if (window == NULL) return 0;
+    const int64_t most = 100000;
+    if (left < -most || top < -most || right > most || bottom > most || right - left < 100 || bottom - top < 100) return FAILED_CODE;
+    WINDOWPLACEMENT place = {.length = sizeof place};
+    if (!GetWindowPlacement(window, &place)) return FAILED_CODE;
+    struct others o = {.self = window, .rect = {(LONG)left, (LONG)top, (LONG)right, (LONG)bottom}};
+    /* A second window does not hide the first. */
+    for (int i = 0; i < 20; i++) {
+        o.taken = FALSE;
+        EnumWindows(same_place, (LPARAM)&o);
+        if (!o.taken) break;
+        OffsetRect(&o.rect, 32, 32);
+    }
+    MONITORINFO screen = {.cbSize = sizeof screen};
+    /* The screen with the title bar, or else the one with the most of the window. */
+    RECT title = o.rect;
+    title.bottom = title.top + 32;
+    HMONITOR monitor = MonitorFromRect(&title, MONITOR_DEFAULTTONULL);
+    if (monitor == NULL) monitor = MonitorFromRect(&o.rect, MONITOR_DEFAULTTONULL);
+    if (monitor != NULL && GetMonitorInfoW(monitor, &screen)) {
+        RECT work = screen.rcWork;
+        /* These numbers count from where the taskbar leaves room, and not from the edge of the screen. */
+        LONG dx = work.left - screen.rcMonitor.left, dy = work.top - screen.rcMonitor.top;
+        OffsetRect(&o.rect, dx, dy);
+        /* Not larger than the screen, unless it reaches onto the next one. */
+        POINT side = {o.rect.right - 1, o.rect.top + 16}, foot = {o.rect.left + 16, o.rect.bottom - 1};
+        if (o.rect.right - o.rect.left > work.right - work.left && MonitorFromPoint(side, MONITOR_DEFAULTTONULL) == NULL) o.rect.right = o.rect.left + work.right - work.left;
+        if (o.rect.bottom - o.rect.top > work.bottom - work.top && MonitorFromPoint(foot, MONITOR_DEFAULTTONULL) == NULL) o.rect.bottom = o.rect.top + work.bottom - work.top;
+        LONG w = o.rect.right - o.rect.left;
+        /* Enough of the title bar stays on that screen to take hold of it. */
+        if (o.rect.top > work.bottom - 60) OffsetRect(&o.rect, 0, work.bottom - 60 - o.rect.top);
+        if (o.rect.top < work.top) OffsetRect(&o.rect, 0, work.top - o.rect.top);
+        if (o.rect.left > work.right - 160) OffsetRect(&o.rect, work.right - 160 - o.rect.left, 0);
+        if (o.rect.left + w < work.left + 240) OffsetRect(&o.rect, work.left + 240 - o.rect.left - w, 0);
+        OffsetRect(&o.rect, -dx, -dy);
+        place.rcNormalPosition = o.rect;
+    }
+    /* That screen is gone: the window stays where a new one goes. */
+    place.flags = 0;
+    place.showCmd = maximized != 0 ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    if (!SetWindowPlacement(window, &place)) return FAILED_CODE;
+    /* A screen with another scaling changes the size on the way there, and the second time it does not. */
+    WINDOWPLACEMENT now = {.length = sizeof now};
+    if (GetWindowPlacement(window, &now) && !EqualRect(&now.rcNormalPosition, &place.rcNormalPosition)) SetWindowPlacement(window, &place);
+    return 1;
+}
+
 /* Paths dropped since the last call, each followed by a NUL. With too little room in `out` nothing is
  * taken, and the room that is needed comes back. The first call with a window on screen lets files in. */
 int64_t ide_dialog_dropped(uint8_t *out, uint64_t out_cap) {
     if (drop_window == NULL) {
-        HWND window = NULL;
-        EnumThreadWindows(GetCurrentThreadId(), find_main, (LPARAM)&window);
+        HWND window = main_window();
         if (window == NULL) return 0;
         drop_next = (WNDPROC)GetWindowLongPtrW(window, GWLP_WNDPROC);
         if (drop_next == NULL || SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)drop_proc) == 0) return FAILED_CODE;
