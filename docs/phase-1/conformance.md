@@ -1,6 +1,6 @@
 # Phase 1 against the MVP, the roadmap and the architecture
 
-**Checked:** 2026-12-31, the code and its tests at `1aac674` (#44), and the whole acceptance script in the installed app on Windows at `8ce7578` (#43). **Result: what the app has to do works, but the phase is not finished.** The acceptance script passes with keys that a program sends. The [exit gate of the roadmap](#2-the-roadmap) still asks for things that need other people, another computer or real devices, and for the release.
+**Checked:** 2026-12-31, the code and its tests at `1aac674` (#44), and the whole acceptance script in the installed app on Windows at `8ce7578` (#43). **Result: most of what the MVP asks for works, but the phase is not finished.** The acceptance script passes with keys that a program sends. The [exit gate of the roadmap](#2-the-roadmap) still asks for things that need other people, another computer or real devices, and for the release.
 
 What stands between this and the end of the phase, all of it explained below:
 
@@ -11,7 +11,9 @@ What stands between this and the end of the phase, all of it explained below:
 | Someone new builds, tests and packages it with the README alone | Youssef, or one of the ten |
 | The script and the budgets on a clean computer like the one the MVP names | Whoever has such a computer |
 | A real keyboard for Japanese or Chinese, a screen reader, the clipboard, resizing at several scalings | A person at the computer |
-| Budgets measured on every change | Needs GitHub's checks, which are off since 2026-12-31 |
+| Tests by hand: 100 tabs, a full disk, a folder without permission | Claude, for the most part |
+| A license, and agreement to the three [architecture decisions](../adr/) | Youssef |
+| Budgets measured on every change | Needs a computer that does it by itself. GitHub's checks are off since 2026-12-31, and before that they only ran the speed check of Phase 0 |
 | Gaps in the app that nobody has decided on yet | [Listed on the page of the phase](README.md#what-is-left) |
 
 The rows are checked again on the version that is released. No later phase starts before that.
@@ -55,14 +57,14 @@ Done from start to end on 2026-12-31 on Windows 11, in the app installed from it
 | 2. Explorer, create, rename, delete | Tried | The file went to the Recycle Bin | `tree_tests`, `file_ops_tests` |
 | 3. Quick open, status bar | Met | | `acceptance_tests`, `pick_tests`, `commands_tests` |
 | 4. Typing a function | Met | 25 steps back and forward gave the exact text. A selection that comes back was not looked at here | `typing_tests`, `suggest_tests` |
-| 5. An error comes and goes | Tried | Shown 1.0 to 1.1 s after the first key and at most 0.2 s after saving; gone at most 0.3 s after saving. In a project as large as this one it takes 3 to 4 s, more than the 2 s | `acceptance_tests`, without the time |
+| 5. An error comes and goes | Tried | Shown 0.95 to 1.1 s after the first key and at most 0.2 s after saving; gone at most 0.3 s after saving. In a project as large as this one it takes 3 to 4 s, more than the 2 s | `acceptance_tests`, without the time |
 | 6. Help, definition, back, symbols | Met | | `acceptance_tests` |
 | 7. Find, replace, undo, go to line | Met | One undo gave the exact file | `find_tests`, `pick_tests` |
 | 8. Terminal, `blood test`, kill | Tried | `blood test` was typed and passed. PowerShell, its console and a running `ping` all ended | `session_tests` in `pkg/ide_terminal`, `acceptance_tests` |
 | 9. Check and run | Met | The program took typed input | `acceptance_tests`, `tools_tests` |
 | 10. Changes on disk | Met | | `disk_tests` |
 | 11. Killed while typing | Met | The exact text came back, still unsaved, and its copy was gone after saving | `recovery_tests`; `--measure-budgets` kills the app 20 times |
-| 12. Cancel, discard, start again | Met | Tabs, cursors, folds and sizes came back. The panel itself starts closed | `files_tests`, `session_tests`, `folding_tests` |
+| 12. Cancel, discard, start again | Met | Tabs, cursors, folds and sizes came back. A terminal that was open comes back too; Problems and Output start closed | `files_tests`, `session_tests`, `folding_tests` |
 
 This does not show how a real keyboard, an input method, the clipboard or a screen reader behaves. The computer is one that is in use, not a clean one. In steps 10 to 12 the buttons were clicked, not reached with keys.
 
@@ -78,7 +80,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Find: 100 ms / 50 ms p95 | Partly | 13 / 12 ms |
 | Quick open, 50,000 files: 100 ms | Partly | 10 ms p95 |
 | Word completion: 50 ms p95 | Partly | 13 ms |
-| Cold start 1.5 s, warm start 0.8 s | Partly | 228 ms p90 with 10 tabs, 168 ms p90 with nothing open. The installed app needed 134 ms at most in four starts. The MVP measures both with the file of the app already in memory; the first start after switching the computer on is not measured |
+| Cold start 1.5 s, warm start 0.8 s | Partly | 228 ms p90 with 10 tabs, 168 ms p90 with nothing open. The window of the installed app was there after 134 ms at most in four starts. The MVP measures both with the file of the app already in memory; the first start after switching the computer on is not measured |
 | Folder with 10,000 files: 1 s | Partly | 25 ms |
 | Memory: 250 MB, 500 MB with terminal and server | Partly | 207 MB, 331 MB |
 | At most 2 s of typing lost, 20 of 20 | Partly | 1,261 ms at most, 20 of 20 |
@@ -93,7 +95,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Views without a window | Met | |
 | Whole script against the packaged app | Tried | On Windows, for `8ce7578`. It does not run by itself |
 | By hand: two weeks of use, 100 tabs, full disk, no permission | Open | |
-| All budgets on every change | Partly | `--measure-budgets` and `--measure-typing` measure all but the cold start and the memory with a terminal, with one command each, but nobody runs them for every change by itself |
+| All budgets on every change | Partly | `--measure-budgets` and `--measure-typing` measure all but the memory with a terminal and the first start after switching the computer on, with one command each, but nobody runs them for every change by itself |
 
 ## 2. The roadmap
 

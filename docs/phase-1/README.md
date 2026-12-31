@@ -1,6 +1,6 @@
 # Phase 1: the MVP
 
-**Status:** in progress. What the [MVP](../mvp.md) asks the app to do works, and its acceptance script passes on Windows with keys that a program sends. What is missing is listed [below](#what-is-left). The phase is not finished until the [check against the MVP, the roadmap and the architecture](conformance.md) passes.
+**Status:** in progress. Most of what the [MVP](../mvp.md) asks for works, and its acceptance script passes on Windows with keys that a program sends. What is missing is listed [below](#what-is-left). The phase is not finished until the [check against the MVP, the roadmap and the architecture](conformance.md) passes.
 **Started:** 2026-12-30. **First system:** Windows 11 x64. **Toolchain:** Blood `0.0.26`.
 
 This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, and every later phase gets one when it starts.
@@ -44,11 +44,11 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 
 In the order in which it is planned. Every single gap is in [conformance.md](conformance.md).
 
-1. **The acceptance script and the measurements on a clean, slower computer** like the one the MVP names. On the fast laptop [all budgets pass](measurements.md).
-2. **By hand on Windows,** because a program can't show it: an input method for Japanese or Chinese, a screen reader, and pasting into PowerShell.
+1. **The acceptance script and the measurements on a clean, slower computer** like the one the MVP names. On the fast laptop [all budgets that were measured pass](measurements.md).
+2. **By hand on Windows,** because a program can't show it: an input method for Japanese or Chinese, a screen reader, pasting into PowerShell, the clipboard, and resizing at several scalings. Also 100 tabs, a full disk and a folder without permission.
 3. **The check** in [conformance.md](conformance.md) once more, on the version that is to be released.
 
-Not planned yet, to be decided before the release: text dropped from other programs, hard links and access rules on saving, limits for the queues, less motion, clipboard and resizing at several scalings, and the 2 seconds for an error to show.
+Not planned yet, to be decided before the release: text dropped from other programs, hard links and access rules on saving, limits for the queues, less motion, and the 2 seconds for an error to show.
 
 The package is not signed and the program has no icon of its own yet. Three things need Youssef, not code: a license for the repository, agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
 
