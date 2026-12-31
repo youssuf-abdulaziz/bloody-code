@@ -3,6 +3,7 @@ namespace ide
 test "names of fonts are read as VS Code writes them, and paths are left out" {
     assert font_names("Consolas, 'Courier New', \"JetBrains Mono\" , monospace,,") == ["Consolas", "Courier New", "JetBrains Mono", "monospace"]
     assert font_names("").len() == 0u64 && font_names("C:\\fonts\\a.ttf, /x/b.ttf").len() == 0u64
+    assert font_names("evil.TTF, C:evil, a.otf, b.ttc").len() == 0u64
     assert is_system_font("Monospace") && !is_system_font("Consolas")
     assert is_even(84.0, 84.1) && !is_even(30.0, 120.0) && !is_even(0.0, 0.0)
 }
@@ -11,4 +12,18 @@ test "the setting for the font is read" {
     let (s, wrong) = read_all("{\"editor.fontFamily\": \"Consolas, monospace\"}")?
     assert wrong == "" && s.font_family == "Consolas, monospace"
     assert read_all("{\"editor.fontFamily\": 3}")?.1 == "editor.fontFamily must be names of fonts."
+}
+
+test "what is wrong with the font is said once, and hides nothing else" {
+    let b = bench("one")
+    b.s.status = "b.bin is binary"
+    b.s.tell_font("No font")
+    assert b.s.status == "b.bin is binary"
+    b.s.status = ""
+    b.s.tell_font("No font")
+    assert b.s.status == ""
+    b.s.tell_font("Other font")
+    assert b.s.status == "Other font"
+    b.s.tell_font("")
+    assert b.s.status == ""
 }

@@ -94,6 +94,24 @@ fn moved_with(at: ide_text.Position, old: ide_text.Position, new: ide_text.Posit
     if at.line == old.line { pos(new.line, new.col + at.col - old.col) } else { pos(new.line + at.line - old.line, at.col) }
 }
 
+/// The first character of each folded line that is not a space.
+fn Document.fold_heads(d: Document) -> Vec<ide_text.Position> {
+    let out: Vec<ide_text.Position> = []
+    for f in d.decorations.folds.list() { out.push(pos(f.line, indent_of(d.buffer.line(f.line)).len())) }
+    out
+}
+
+/// Folds in the new text what was folded before two parts of it changed places.
+fn Document.fold_moved(mut d: Document, heads: Vec<ide_text.Position>, m: ide_text.Reorder) {
+    let list: Vec<ide_editor.Fold> = []
+    for h in heads {
+        let at = h
+        if !before(h, m.from.0) && before(h, m.from.1) { at = moved_with(h, m.from.0, m.into.0) } else if !before(h, m.start) && before(h, m.from.0) { at = moved_with(h, m.start, m.into.1) } else if !before(h, m.from.1) && before(h, m.end) { at = moved_with(h, m.from.1, m.start) }
+        if ide_editor.fold_end(d.buffer, at.line, d.tab_size) is .Some(last) { list.push(ide_editor.Fold { line: at.line, last }) }
+    }
+    d.set_folds(move list)
+}
+
 /// Moves or copies the selected text to a place, as one undo entry, and leaves it selected.
 fn Document.drop_selection(mut d: Document, to: ide_text.Position, copy: bool) -> bool {
     let .Some(r) = d.selection() else { return false }
@@ -103,9 +121,7 @@ fn Document.drop_selection(mut d: Document, to: ide_text.Position, copy: bool) -
     let was = (d.caret, d.anchor)
     let start = to
     let done = false
-    // The folded lines, and the first of their characters that is not a space.
-    let heads: Vec<ide_text.Position> = []
-    if !copy { for f in d.decorations.folds.list() { heads.push(pos(f.line, indent_of(d.buffer.line(f.line)).len())) } }
+    let heads = if copy { [] } else { d.fold_heads() }
     if copy { done = d.buffer.replace(to.line, to.col, 0u64, text) } else if before(to, r.start) {
         let between = d.text_in(ide_editor.Range { start: to, end: r.start })
         done = d.buffer.replace(to.line, to.col, between.len() + text.len(), "${text}${between}")
@@ -118,15 +134,9 @@ fn Document.drop_selection(mut d: Document, to: ide_text.Position, copy: bool) -
     let end = end_of(start, text)
     d.buffer.set_selected(was.0, was.1)
     d.edited(end)
-    // Folds go with their text.
     if heads.len() > 0u64 {
-        let list: Vec<ide_editor.Fold> = []
-        for h in heads {
-            let at = h
-            if !before(h, r.start) && before(h, r.end) { at = moved_with(h, r.start, start) } else if before(to, r.start) && !before(h, to) && before(h, r.start) { at = moved_with(h, to, end) } else if before(r.end, to) && !before(h, r.end) && before(h, to) { at = moved_with(h, r.end, r.start) }
-            if ide_editor.fold_end(d.buffer, at.line, d.tab_size) is .Some(last) { list.push(ide_editor.Fold { line: at.line, last }) }
-        }
-        d.set_folds(move list)
+        let up = before(to, r.start)
+        d.fold_moved(heads, ide_text.Reorder { start: if up { to } else { r.start }, end: if up { r.end } else { to }, from: (r.start, r.end), into: (start, end) })
         // A fold can have taken in what was dropped at its end.
         d.unfold_to(start.line)
         d.unfold_to(end.line)

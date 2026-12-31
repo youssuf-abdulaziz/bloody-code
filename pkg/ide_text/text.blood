@@ -22,6 +22,15 @@ pub struct Edit {
     pub selects: Option<(Position, Position)> = .None
 }
 
+/// A part of the text that changes places with the one beside it, both between `start` and `end`.
+pub struct Reorder {
+    pub start: Position
+    pub end: Position
+    /// Where the moved part is before and after.
+    pub from: (Position, Position)
+    pub into: (Position, Position)
+}
+
 /// UTF-8 text stored as lines without their trailing `\n`. A trailing newline yields a final empty line.
 /// This is the Phase 0 storage model: single-line edits touch one line, and multi-line edits pay a splice.
 pub struct TextBuffer {
@@ -513,18 +522,25 @@ pub fn TextBuffer.history_anchor(b: TextBuffer) -> Position { b.history_anchor }
 /// place it took text from.
 pub fn TextBuffer.history_caret(b: TextBuffer) -> Position { b.history_caret }
 
-/// The first and the last line of what the next `undo` or `redo` puts in another order: as much text with
-/// as many line breaks goes in as comes out. `.None` for any other step.
-pub fn TextBuffer.next_reorder(b: TextBuffer, redo: bool) -> Option<(u64, u64)> {
+/// How the next `undo` or `redo` moves a part of the text past another one: the selection goes the way
+/// it went when it was dragged. `.None` for any other step.
+pub fn TextBuffer.next_reorder(b: TextBuffer, redo: bool) -> Option<Reorder> {
     let n = if redo { b.redo.len() } else { b.undo.len() }
     if n == 0u64 { return .None }
-    if redo { b.redo[n - 1u64].reordered() } else { b.undo[n - 1u64].reordered() }
+    if redo { b.redo[n - 1u64].reordered(b, true) } else { b.undo[n - 1u64].reordered(b, false) }
 }
 
-fn Edit.reordered(e: Edit) -> Option<(u64, u64)> {
-    if e.removed.len() != e.inserted.len() { return .None }
-    let breaks = newlines(e.removed)
-    if breaks > 0u64 && breaks == newlines(e.inserted) { .Some((e.line, e.line + breaks)) } else { .None }
+fn in_order(ends: (Position, Position)) -> (Position, Position) { if ends.0.line < ends.1.line || (ends.0.line == ends.1.line && ends.0.col <= ends.1.col) { ends } else { (ends.1, ends.0) } }
+
+fn Edit.reordered(e: Edit, b: TextBuffer, redo: bool) -> Option<Reorder> {
+    if e.removed.len() != e.inserted.len() || newlines(e.removed) != newlines(e.inserted) { return .None }
+    let .Some(before) = e.selected else { return .None }
+    let .Some(after) = e.selects else { return .None }
+    let start = Position { line: e.line, col: e.col }
+    let end = advance(b, e.line, e.col, e.inserted.len())
+    let from = in_order(if redo { before } else { after })
+    let into = in_order(if redo { after } else { before })
+    if (from.1 == end && into.0 == start) || (from.0 == start && into.0 != start) { .Some(Reorder { start, end, from, into }) } else { .None }
 }
 
 pub fn TextBuffer.undo(mut b: TextBuffer) -> bool {
