@@ -74,6 +74,9 @@ struct Document {
     indent: str = "    "
     /// The same for a file that does not show its own.
     plain_indent: str = "    "
+    /// The file has no line break, so `eol` from the settings decides how lines end.
+    one_line: bool = false
+    eol: Option<bool> = .None
     /// Cells between tab stops.
     tab_size: u64 = 4
     /// The name `syntax` knows its language by.
@@ -134,6 +137,7 @@ fn Document.new(path: str, text: str) -> Document {
     Document {
         indent: guess_indent(buffer, "    "),
         language: language_of(path),
+        one_line: !text.contains("\n"),
         format,
         path: path.clone(),
         disk: Digest.of(text),

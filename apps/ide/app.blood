@@ -57,6 +57,8 @@ fn run_terminal(mut s: App, mut term: Vec<ide_terminal.Session>) -> bool needs {
             .Ok(t) => {
                 t.pane.set_metrics(s.cells, s.font_points())
                 s.terminal_name = t.profile.name.clone()
+                let wanted = s.settings.shell.clone()
+                if wanted.len() > 0u64 && t.profile.name != wanted { s.status = "The terminal could not start \"${wanted}\" from the settings, so this is ${t.profile.name}" }
                 term.push(move t)
             }
             .Err(e) => {

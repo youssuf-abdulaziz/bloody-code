@@ -384,7 +384,7 @@ fn comment_of(path: str, language: str) -> (str, str) {
     let name = file_name(path).lower()
     if name == "dockerfile" || name == "makefile" || name == ".gitignore" || name == ".env" { return ("#", "") }
     match language.lower() {
-        "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "ksh" | "toml" | "yaml" | "yml" | "rb" | "pl" | "r" | "ps1" | "psm1" | "mk" | "cmake" | "conf" | "ini" | "ex" | "exs" | "nix" => ("#", "")
+        "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "ksh" | "toml" | "yaml" | "yml" | "rb" | "pl" | "r" | "ps1" | "psm1" | "mk" | "cmake" | "conf" | "ini" | "ex" | "exs" | "nix" | "dockerfile" | "makefile" => ("#", "")
         "sql" | "lua" | "hs" | "elm" => ("--", "")
         "html" | "htm" | "xml" | "svg" | "md" | "markdown" | "vue" => ("<!-- ", " -->")
         "css" => ("/* ", " */")

@@ -36,6 +36,8 @@ fn Document.reload(mut d: Document, text: str) {
     let (format, new) = decode(text)
     d.format = format
     d.show_text(new)
+    d.one_line = d.buffer.line_count() == 1u64
+    d.use_eol()
     d.buffer.mark_saved()
 }
 
@@ -135,7 +137,7 @@ fn App.check_disk(mut s: App) -> bool needs { std.sys.Fs } {
     if start < s.next_check { return false }
     // Text that is still on its way in belongs to the document as it is now.
     if s.question is .Some(_) || s.closing is .Some(_) || s.dragging || s.requests.len() > 0u64 || s.docs[s.active].decorations.preedit.len() > 0u64 { return false }
-    let any = s.check_settings(true)
+    let any = s.check_settings("")
     let before = s.banner_height()
     let end = s.visible_end()
     for i in 0u64..s.docs.len() { if s.check_document(i) { any = true } }

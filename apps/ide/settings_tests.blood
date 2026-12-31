@@ -128,3 +128,69 @@ test "Ctrl+, makes the settings file, and saving it changes the editor at once" 
         assert b.s.status == "Open a folder first"
     }
 }
+
+test "a file with line breaks keeps how it ends them, and one without takes the setting" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/crlf", std.bytes.of_str("a\r\nb\r\n"))?
+        std.sys.Fs.write("/one", std.bytes.of_str("one"))?
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"files.eol\": \"\\n\"}"))?
+        let b = opened(["/crlf", "/one"])
+        b.key(.Char { ch: 'a' }, CTRL)
+        b.key(.Backspace, ui.Mods {})
+        b.s.yours.path = "/set.json"
+        b.wait()
+        b.key(.Char { ch: 'z' }, CTRL)
+        assert b.text() == "a\nb\n" && b.s.docs[0].format.crlf && !b.s.docs[1].format.crlf
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"files.eol\": \"\\r\\n\", \"files.encoding\": \"utf8bom\"}"))?
+        b.wait()
+        std.sys.Fs.write("/one", std.bytes.of_str("another"))?
+        b.wait()
+        assert b.s.docs[1].buffer.text() == "another" && b.s.docs[1].format == Format { crlf: true, bom: false }
+        b.s.open_path("/new")
+        assert b.s.docs[2].format == Format { crlf: true, bom: true }
+    }
+}
+
+test "language names of VS Code work, and the closest glob counts" {
+    let (s, _) = read_all("{\"files.associations\": {\"*.blade.php\": \"python\", \"*.php\": \"ruby\", \"x.php\": \"dockerfile\", \"*.json\": \"jsonc\"}}")?
+    assert s.language("/a.blade.PHP") == "py" && s.language("/a.php") == "rb" && s.language("/a.json") == "js"
+    for path in ["/a.blade.php", "/a.php", "/x.php"] { assert comment_of(path, s.language(path)).0 == "#" }
+    for (name, want) in [("Default Light+", true), ("light", true), ("Moonlight", false), ("Quiet Light", true), ("Twilight", false), ("", false)] { assert has_word(name.lower(), "light") == want }
+}
+
+test "globs count from the root of a drive" {
+    assert path_within("/", "/out") == "out" && path_within("/p", "/p/a/b") == "a/b" && path_within("/p", "/pq") == "/pq"
+    if std.os.target() is .Windows { assert path_within("C:\\", "C:\\a\\.git") == "a/.git" && path_within("C:\\p", "C:\\p\\a") == "a" }
+}
+
+test "saving another file does not take in settings that are still being written, and Ctrl+, keeps a deleted file's text" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.write("/set.json", std.bytes.of_str("{\"editor.tabSize\": 2}"))?
+        std.sys.Fs.write("/a", std.bytes.of_str("a"))?
+        let b = opened(["/a", "/set.json"])
+        b.s.yours.path = "/set.json"
+        b.wait()
+        std.sys.Fs.write("/set.json", std.bytes.of_str(""))?
+        b.s.type_text("x")
+        b.press('s')
+        assert b.s.settings.tab_size == 2u64
+        std.sys.Fs.remove("/set.json")?
+        b.press(',')
+        assert b.s.active == 1u64 && !std.sys.Fs.exists("/set.json")? && b.text().contains("tabSize")
+    }
+}
+
+test "an answer about a folder from before the settings changed does not count" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.Fs.write("/p/a.o", std.bytes.of_str("x"))?
+        let b = opened(["/p"])
+        let late = look(b.s.tree.asks[0])
+        let new = Settings {}
+        let _ = new.read("{\"files.exclude\": {\"*.o\": true}}")?
+        b.s.use_settings(move new)
+        assert !b.s.hear(move late)
+        b.read_tree()
+        for r in b.s.tree.rows { assert r.name != "a.o" }
+    }
+}

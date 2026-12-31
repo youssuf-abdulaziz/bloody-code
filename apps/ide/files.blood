@@ -75,6 +75,7 @@ fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.s
         let text = s.docs[i].format.encode(s.docs[i].buffer.text())
         s.docs[i].stamp = write_file(real, now is .Some(_), text)?
         s.docs[i].disk = Digest.of(text)
+        s.docs[i].one_line = s.docs[i].buffer.line_count() == 1u64
         s.docs[i].gone = false
         s.docs[i].unreadable = false
         if s.docs[i].conflict is .Some(_) { s.docs[i].conflict = .None; s.relayout() }
@@ -83,7 +84,7 @@ fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.s
         s.status = ""
         s.saved = s.docs[i].id
         // It may be one of the settings files.
-        let _ = s.check_settings(false)
+        let _ = s.check_settings(path)
         true
     } catch {
         std.sys.IoError { kind, .. } => {

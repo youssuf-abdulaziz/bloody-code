@@ -47,6 +47,8 @@ struct Tree {
     folders: Vec<Folder> = []
     /// Globs of what is not shown.
     hidden: Vec<str> = hidden_at_first()
+    /// Goes up when `hidden` changes, so that answers from before do not count.
+    version: u64 = 0
     /// Place in `folders` by path.
     places: std.Map<str, u64> = std.Map.new<str, u64>()
     rows: Vec<TreeRow> = []
@@ -79,11 +81,13 @@ struct Look {
     /// The open folder, which `hidden` starts from.
     root: str
     hidden: Vec<str>
+    version: u64 = 0
     known: Option<std.time.Timestamp>
 }
 
 struct Seen {
     path: str
+    version: u64
     modified: Option<std.time.Timestamp>
     /// `.None` when nothing changed.
     entries: Option<Vec<Entry>>
@@ -142,7 +146,7 @@ fn look(ask: Look) -> Seen needs { std.sys.Fs } {
     try {
         // Taken before the names, so a change in between is seen the next time.
         let modified: Option<std.time.Timestamp> = .Some(std.sys.Fs.stat(ask.path)?.modified)
-        if modified == ask.known { return Seen { path: ask.path.clone(), modified, entries: .None, problem: "" } }
+        if modified == ask.known { return Seen { path: ask.path.clone(), version: ask.version, modified, entries: .None, problem: "" } }
         let entries: Vec<Entry> = []
         let hidden = globs_of(ask.hidden)
         for e in std.sys.Fs.list(ask.path)? {
@@ -151,9 +155,9 @@ fn look(ask: Look) -> Seen needs { std.sys.Fs } {
             entries.push(Entry { name: e.name.clone(), folder: e.kind == .Dir })
         }
         entries.sort_by(|a, b| entry_order(a, b))
-        Seen { path: ask.path.clone(), modified, entries: .Some(move entries), problem: "" }
+        Seen { path: ask.path.clone(), version: ask.version, modified, entries: .Some(move entries), problem: "" }
     } catch {
-        std.sys.IoError { kind, .. } => Seen { path: ask.path.clone(), modified: .None, entries: .None, problem: kind.message() }
+        std.sys.IoError { kind, .. } => Seen { path: ask.path.clone(), version: ask.version, modified: .None, entries: .None, problem: kind.message() }
     }
 }
 
@@ -173,7 +177,7 @@ fn join_path(folder: str, name: str) -> str {
 
 fn Tree.show(mut t: Tree, root: str) {
     // Answers about the folder before are still to come.
-    t = Tree { root: root.clone(), waiting: t.waiting, replaced: true, hidden: t.hidden.clone() }
+    t = Tree { root: root.clone(), waiting: t.waiting, replaced: true, hidden: t.hidden.clone(), version: t.version }
     t.unfold(root)
 }
 
@@ -185,7 +189,7 @@ fn Tree.name(t: Tree) -> str {
 fn Tree.ask(mut t: Tree, path: str) {
     let known: Option<std.time.Timestamp> = .None
     if t.places.lookup(path) is .Some(i) && t.folders[i].settled { known = t.folders[i].modified }
-    t.asks.push(Look { path: path.clone(), root: t.root.clone(), hidden: t.hidden.clone(), known })
+    t.asks.push(Look { path: path.clone(), root: t.root.clone(), hidden: t.hidden.clone(), version: t.version, known })
 }
 
 /// Shows a folder's contents, or asks for them when they were never read.
@@ -384,7 +388,7 @@ fn App.open_folder(mut s: App, path: str) needs { std.sys.Fs } {
     s.set_sidebar(true)
     s.focus = .Tree
     s.refocus = true
-    let _ = s.check_settings(false)
+    let _ = s.check_settings("")
 }
 
 fn App.choose_folder(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
@@ -477,6 +481,8 @@ fn App.hear(mut s: App, move seen: Seen) -> bool {
 }
 
 fn App.take_answer(mut s: App, move seen: Seen) -> bool {
+    // It was filtered by other settings, and the folder is asked for again.
+    if seen.version != s.tree.version { return false }
     if seen.problem.len() > 0u64 {
         let .Some(i) = s.tree.places.lookup(seen.path) else { return false }
         // A folder that was deleted disappears from its parent.
