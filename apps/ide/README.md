@@ -79,6 +79,10 @@ The arrows beside the line numbers fold what is indented below a line, in every 
 caret, further out each time, and `Ctrl+Shift+]` opens it again; "Fold All" and "Unfold All" are in the list of commands. The
 session remembers what is folded.
 
+Words of the file are offered after two letters and a short pause, or at once with `Ctrl+Space` (also on macOS). `Enter`, `Tab` or
+a click takes one, and `Escape` closes the list. It stays away in comments and strings, and once a whole word is typed, so that
+`Enter` begins a new line there; `Ctrl+Space` works in those places too.
+
 `Ctrl+Shift+B` runs `blood check` for the project of the open file, and "Blood: Test" in the list of commands runs its
 tests. Both save changed files first, and their output shows in the Output panel (`Ctrl+Shift+U`), with "Stop" beside it. Errors
 and failed tests also go to the list of problems. `Enter` or a click on a blue line of the output goes to the place it

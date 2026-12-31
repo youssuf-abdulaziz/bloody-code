@@ -40,13 +40,14 @@ enum Command {
     ToggleOutput
     NextProblem
     LastProblem
+    Suggest
     Fold
     Unfold
     FoldAll
     UnfoldAll
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Fold, .Unfold, .FoldAll, .UnfoldAll]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -78,6 +79,7 @@ fn Command.title(c: Command) -> str {
         .ToggleOutput => "View: Toggle Output"
         .NextProblem => "Go: Next Problem"
         .LastProblem => "Go: Previous Problem"
+        .Suggest => "Trigger Suggest"
         .Fold => "Fold"
         .Unfold => "Unfold"
         .FoldAll => "Fold All"
@@ -121,6 +123,7 @@ fn Command.keys(c: Command) -> str {
         .ToggleOutput => "Ctrl+Shift+U"
         .NextProblem => "F8"
         .LastProblem => "Shift+F8"
+        .Suggest => return "Ctrl+Space"
         .Fold => "Ctrl+Shift+["
         .Unfold => "Ctrl+Shift+]"
         .ToggleTerminal => return "Ctrl+`"
@@ -171,6 +174,7 @@ fn Command.message(c: Command) -> Msg {
         .ToggleOutput => .ToggleOutput
         .NextProblem => .NextProblem { back: false }
         .LastProblem => .NextProblem { back: true }
+        .Suggest => .Suggest { act: .Show }
         .Fold => .Fold { act: .Fold }
         .Unfold => .Fold { act: .Unfold }
         .FoldAll => .Fold { act: .FoldAll }
