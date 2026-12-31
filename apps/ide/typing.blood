@@ -134,6 +134,14 @@ fn Document.know_place(mut d: Document) {
 fn Document.type_char(mut d: Document, ch: str) {
     d.know_place()
     let b = ch.byte(0u64)
+    if d.selection() is .Some(r) && d.filling is .Some(f) && closer_of(b) is .Some(_) {
+        // The word in a place of a snippet is there to be replaced.
+        let s = f.stops[f.on]
+        if d.buffer.offset_of(r.start.line, r.start.col) == s.at && d.buffer.offset_of(r.end.line, r.end.col) == s.at + s.len {
+            d.change(r, "")
+            d.follow_filling()
+        }
+    }
     if d.selection() is .Some(r) {
         if closer_of(b) is .Some(_) { d.wrap(r, ch) } else { d.type_plain(ch) }
         return

@@ -360,6 +360,7 @@ fn Document.history(mut d: Document, redo: bool) {
         d.anchor = d.buffer.history_anchor()
         d.unfold_to(d.anchor.line)
         d.scroll_to(d.caret.line)
+        d.refill()
     }
 }
 

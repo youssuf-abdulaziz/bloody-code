@@ -150,7 +150,8 @@ test "words end at quotes, dashes and spaces beyond ASCII" {
     b.s.suggest_act(.Show)
     assert b.s.suggest.list == ["hello", "then"]
     assert b.s.docs[0].words_near() == ["hello", "größe", "then", "名前", "人々"]
-    assert typing("می\u{200C}خواهم ［wide］\n|", "").s.docs[0].words_near() == ["می\u{200C}خواهم", "wide"]
+    let wide = typing("می\u{200C}خواهم ［wide］\n|", "")
+    assert wide.s.docs[0].words_near() == ["می\u{200C}خواهم", "wide"]
     let q = typing("hello\n“|", "he")
     assert q.pause() && q.s.suggest.start == pos(1, 3)
 }

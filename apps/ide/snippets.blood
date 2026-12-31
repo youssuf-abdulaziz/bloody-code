@@ -8,19 +8,19 @@ struct Snippet {
     word: str
     name: str
     body: str
-    /// Whether it only makes sense at the start of a line, or after `pub`.
-    first: bool = true
+    /// What can be in front of it on the line. `.None` is anything.
+    heads: Option<Vec<str>> = .Some([])
 }
 
 const SNIPPETS: Vec<Snippet> = [
-    Snippet { word: "fn", name: "Function", body: "fn $${1:name}($$2) {\n\t$$0\n}" },
-    Snippet { word: "struct", name: "Struct", body: "struct $${1:Name} {\n\t$${2:field}: $${3:u64}$$0\n}" },
-    Snippet { word: "enum", name: "Enum", body: "enum $${1:Name} {\n\t$${2:First}$$0\n}" },
-    Snippet { word: "match", name: "Match", body: "match $${1:value} {\n\t$${2:pattern} => $$0\n}", first: false },
+    Snippet { word: "fn", name: "Function", body: "fn $${1:name}($$2) {\n\t$$0\n}", heads: .Some(["pub", "priv", "linear"]) },
+    Snippet { word: "struct", name: "Struct", body: "struct $${1:Name} {\n\t$${2:field}: $${3:u64}$$0\n}", heads: .Some(["pub", "priv", "linear"]) },
+    Snippet { word: "enum", name: "Enum", body: "enum $${1:Name} {\n\t$${2:First}$$0\n}", heads: .Some(["pub", "priv", "linear"]) },
+    Snippet { word: "match", name: "Match", body: "match $${1:value} {\n\t$${2:pattern} => $$0\n}", heads: .None },
     Snippet { word: "test", name: "Test", body: "test \"$${1:what it shows}\" {\n\t$$0\n}" },
     Snippet { word: "for", name: "For Loop", body: "for $${1:item} in $${2:list} {\n\t$$0\n}" },
     Snippet { word: "while", name: "While Loop", body: "while $${1:condition} {\n\t$$0\n}" },
-    Snippet { word: "if", name: "If", body: "if $${1:condition} {\n\t$$0\n}", first: false },
+    Snippet { word: "if", name: "If", body: "if $${1:condition} {\n\t$$0\n}", heads: .None },
 ]
 
 /// A place to fill in, in bytes from the start of the text.
@@ -40,6 +40,11 @@ struct Filling {
     /// Of the text, when the places were last right.
     bytes: u64 = 0
     revision: u64 = 0
+    /// The line the snippet starts in, the text from there to the place, and what follows on the line where
+    /// this part of the snippet ends. An edit that changes them was not in the place.
+    first: u64 = 0
+    before: str = ""
+    after: str = ""
 }
 
 /// The text of a snippet and its places. `indent` is one level, and `start` goes before each further line.
@@ -87,12 +92,15 @@ fn Document.typed_snippet(mut d: Document) -> Option<u64> {
     let r = d.word_at(d.caret)
     if r.end != d.caret || r.start == r.end { return .None }
     let text = d.buffer.line(d.caret.line)
-    let head = text[..r.start.col].trim().clone()
+    let heads = pick_words(text[..r.start.col])
+    // Its code is already there.
+    for i in r.end.col..text.len() { let b = text.byte(i); if !is_blank(b) && !is_closing(b) && b != ',' && b != ';' { return .None } }
     let glued = r.start.col > 0u64 && !is_blank(text.byte(r.start.col - 1u64))
     let word = text[r.start.col..r.end.col].clone()
     if glued { return .None }
     for i in 0u64..SNIPPETS.len() {
-        if SNIPPETS[i].word != word || (SNIPPETS[i].first && head != "" && head != "pub") { continue }
+        if SNIPPETS[i].word != word { continue }
+        if SNIPPETS[i].heads is .Some(fine) && heads.any(|h| !fine.contains(h)) { continue }
         d.know_place()
         return if d.in_text() { .None } else { .Some(i) }
     }
@@ -111,10 +119,12 @@ fn Document.insert_snippet(mut d: Document, r: ide_editor.Range, index: u64) {
     let to = d.buffer.position_of(stops[0u64].at + stops[0u64].len)
     d.buffer.set_carets(was.0, to)
     d.buffer.set_selected(was.0, was.1)
+    let first = d.buffer.position_of(stops[0u64].at)
+    d.buffer.set_selects(to, first)
     d.edited(to)
     // All of it is in view when it fits.
     d.scroll_to(d.buffer.position_of(from + text.len()).line)
-    d.filling = .Some(Filling { stops, bytes: d.buffer.byte_len(), revision: d.buffer.revision() })
+    d.filling = .Some(Filling { stops })
     d.visit(0u64)
 }
 
@@ -122,10 +132,51 @@ fn Document.insert_snippet(mut d: Document, r: ide_editor.Range, index: u64) {
 fn Document.visit(mut d: Document, on: u64) {
     let .Some(f) = std.mem.take(mut d.filling) else { return }
     let s = f.stops[on]
-    d.select(d.buffer.position_of(s.at), d.buffer.position_of(s.at + s.len))
-    d.scroll_to(d.caret.line)
+    let from = whole_char(d.buffer, d.buffer.position_of(s.at))
+    let to = whole_char(d.buffer, d.buffer.position_of(s.at + s.len))
+    d.select(from, to)
+    d.scroll_to(to.line)
+    // The bracket or quote after the place is stepped over when it is typed.
+    let line = d.buffer.line(to.line)
+    if from.line == to.line && from.col > 0u64 && to.col < line.len() && closer_of(line.byte(from.col - 1u64)) == .Some(line.byte(to.col)) { d.closers = [Closer { line: to.line, open: from.col - 1u64, col: to.col }] }
     f.on = on
-    if on + 1u64 < f.stops.len() { d.filling = .Some(move f) }
+    if on + 1u64 < f.stops.len() { d.hold(move f) }
+}
+
+/// Goes on with the filling in, and remembers what is around the place.
+fn Document.hold(mut d: Document, move f: Filling) {
+    let s = f.stops[f.on]
+    f.bytes = d.buffer.byte_len()
+    f.revision = d.buffer.revision()
+    let least = s.at
+    for x in f.stops { least = std.num.min<u64>(least, x.at) }
+    f.first = d.buffer.position_of(least).line
+    f.before = d.text_before(f.first, s.at)
+    f.after = d.line_after(f.end_of_part())
+    d.filling = .Some(move f)
+}
+
+/// Where the part of the snippet ends that the caret can be in: before the next place in the text.
+fn Filling.end_of_part(f: Filling) -> u64 {
+    let s = f.stops[f.on]
+    let end = std.u64.MAX
+    for i in 0u64..f.stops.len() { if i != f.on && f.stops[i].at >= s.at + s.len { end = std.num.min<u64>(end, f.stops[i].at) } }
+    if end == std.u64.MAX { s.at + s.len } else { end }
+}
+
+/// The text from the start of a line to `at`.
+fn Document.text_before(mut d: Document, line: u64, at: u64) -> str {
+    let to = d.buffer.position_of(at)
+    let out = ""
+    for i in line..to.line { out.push(d.buffer.line(i)); out.push("\n") }
+    if line <= to.line { out.push(d.buffer.line(to.line)[..to.col]) }
+    out
+}
+
+/// The rest of the line after `at`.
+fn Document.line_after(mut d: Document, at: u64) -> str {
+    let to = whole_char(d.buffer, d.buffer.position_of(at))
+    d.buffer.line(to.line)[to.col..].clone()
 }
 
 /// Moves the places along with what was typed. Ends the filling in once the caret or an edit is elsewhere.
@@ -133,17 +184,44 @@ fn Document.follow_filling(mut d: Document) {
     let .Some(f) = std.mem.take(mut d.filling) else { return }
     let bytes = d.buffer.byte_len()
     let s = f.stops[f.on]
-    if s.len + bytes < f.bytes { return }
-    let len = s.len + bytes - f.bytes
+    let part = f.end_of_part()
+    if part + bytes < f.bytes + s.at { return }
+    let end = part + bytes - f.bytes
     let caret = d.buffer.offset_of(d.caret.line, d.caret.col)
-    if caret < s.at || caret > s.at + len { return }
-    if d.buffer.revision() != f.revision {
-        for i in 0u64..f.stops.len() { if i != f.on && f.stops[i].at >= s.at + s.len { f.stops[i].at = f.stops[i].at + bytes - f.bytes } }
-        f.stops[f.on].len = len
-        f.bytes = bytes
-        f.revision = d.buffer.revision()
-    }
+    let anchor = d.buffer.offset_of(d.anchor.line, d.anchor.col)
+    if std.num.min<u64>(caret, anchor) < s.at || std.num.max<u64>(caret, anchor) > end { return }
+    if d.buffer.revision() == f.revision { d.filling = .Some(move f); return }
+    if d.buffer.position_of(s.at).line < f.first || d.text_before(f.first, s.at) != f.before || d.line_after(end) != f.after { return }
+    for i in 0u64..f.stops.len() { if i != f.on && f.stops[i].at >= part { f.stops[i].at = f.stops[i].at + bytes - f.bytes } }
+    // What is typed behind the place, such as after its bracket, is not in it.
+    if s.len + bytes >= f.bytes && caret <= s.at + s.len + bytes - f.bytes { f.stops[f.on].len = s.len + bytes - f.bytes }
+    f.bytes = bytes
+    f.revision = d.buffer.revision()
     d.filling = .Some(move f)
+}
+
+/// Goes back to the place that an undone or redone step was in. Called right after it.
+fn Document.refill(mut d: Document) {
+    let .Some(f) = std.mem.take(mut d.filling) else { return }
+    let .Some((at, out, into)) = d.buffer.history_change() else { return }
+    let from = d.buffer.offset_of(at.line, at.col)
+    let on: Option<u64> = .None
+    for i in 0u64..f.stops.len() { if on is .None && f.stops[i].at <= from && from + out <= f.stops[i].at + f.stops[i].len { on = .Some(i) } }
+    let .Some(k) = on else { return }
+    for i in 0u64..f.stops.len() { if i != k && f.stops[i].at >= from + out { f.stops[i].at = f.stops[i].at + into - out } }
+    f.stops[k].len = f.stops[k].len + into - out
+    if k + 1u64 == f.stops.len() { return }
+    f.on = k
+    d.hold(move f)
+}
+
+/// The lines and columns of the places after the one the caret is in.
+fn Document.places_to_come(mut d: Document) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    if d.filling is .Some(f) {
+        for i in f.on + 1u64..f.stops.len() { let at = d.buffer.position_of(f.stops[i].at); out.push((at.line, at.col, at.col + f.stops[i].len)) }
+    }
+    out
 }
 
 /// `Tab` and `Shift+Tab` in a snippet, and `Tab` after the word of one. Returns false when they mean
