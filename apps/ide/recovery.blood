@@ -245,6 +245,8 @@ fn App.restore(mut s: App, snap: Snapshot) needs { std.sys.Fs } {
     d.show_text(snap.text)
     d.buffer.mark_unsaved()
     d.format = snap.format
+    // It may have been chosen, so the settings do not decide it anymore.
+    d.one_line = false
     d.caret = d.clamped(snap.caret)
     d.anchor = d.clamped(snap.anchor)
     if open is .Some(i) && !s.docs[i].holds_unsaved() {

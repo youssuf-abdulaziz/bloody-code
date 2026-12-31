@@ -184,7 +184,8 @@ fn draw_status(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         v.text("indent", if step == "\t" { "Tabs" } else { "Spaces: ${step.len()}" }, text)
         v.text("encoding", if f.bom { "UTF-8 with BOM" } else { "UTF-8" }, text)
         v.button_styled("eol", if f.crlf { "CRLF" } else { "LF" }, button, .SwitchEol)
-        v.text("language", language_title(s.docs[s.active].language), text)
+        // Messages need the room in a small window.
+        if s.width >= 720.0 { v.text("language", language_title(s.docs[s.active].path), text) }
         v.button_styled("files", "Files", button, .ToggleSidebar)
         v.button_styled("terminal", "Terminal", button, .ToggleTerminal)
         if s.language.phase != .Off || s.problem_count() > 0u64 { v.button_styled("problems", s.problems_label(), button, .ToggleProblems) }

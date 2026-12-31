@@ -107,6 +107,8 @@ struct Document {
     rooted: str = ""
     root: str = ""
     rooted_at: u64 = 0
+    /// Revision of the text that was saved when only the kind of line ending was switched.
+    switched: Option<u64> = .None
     /// The caret is where typing left it, so the word there is not finished.
     typing: bool = false
     /// Everything visible has its colors.
@@ -381,13 +383,13 @@ fn Document.history(mut d: Document, redo: bool) {
 /// draw anyway and call again on the next frame.
 fn Document.prepare(mut d: Document) {
     d.sync_folds()
-    let (_, end) = ide_editor.visible_range(d.rows(), d.vp)
+    let (first, end) = ide_editor.visible_range(d.rows(), d.vp)
     let lines = if end > 0u64 { d.line_in(end - 1u64) + 1u64 } else { 0u64 }
     d.colored = d.cache.advance_to(mut d.buffer, lines, LEX_BUDGET_NS)
     d.mark_match()
     // The selected match has its own color.
     d.decorations.selection = if d.decorations.current_match is .Some(_) { .None } else { d.selection() }
-    d.mark_words(end)
+    d.mark_words(first, end)
     if d.stale && d.colored {
         d.decorations.brackets = ide_editor.match_bracket(mut d.cache, d.buffer, d.caret)
         d.stale = false
