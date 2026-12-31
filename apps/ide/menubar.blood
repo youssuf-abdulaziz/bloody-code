@@ -65,6 +65,11 @@ fn menu_for(letter: u8) -> Option<u64> {
     .None
 }
 
+fn alt_menu(key: ui.KeyIn) -> Option<u64> {
+    if key is .Char { ch } { if ch < 128u32 { return menu_for(ch.to_u8()) } }
+    .None
+}
+
 /// The name of a command in a menu, which says already what it belongs to.
 fn Command.label(c: Command) -> str {
     let title = c.title()
@@ -122,8 +127,7 @@ fn App.run_from_bar(mut s: App, c: Command) {
     if !s.can_run(c) { return }
     s.bar = .None
     s.refocus = true
-    if c == .Paste && s.focus == .Terminal { s.requests.push(.Paste { pane: .Terminal }); return }
-    s.run = .Some(c.message())
+    s.run_command(c)
 }
 
 fn draw_menu_bar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
@@ -149,7 +153,7 @@ fn draw_open_menu(s: App, b: Bar, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             for i in 0u64..MENUS[b.menu].rows.len() { draw_bar_row(s, i, MENUS[b.menu].rows[i], i == b.at, t, mut v) }
         }
         v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
-            match e.kind { .Key { key, .. } => .Send(.Bar { act: .Key { key } }), .Down { .. } => .Take, _ => .Pass }
+            match e.kind { .Key { key, .. } => .Send(if e.mods.opt && alt_menu(key) is .Some(menu) { Msg.Bar { act: .Open { menu } } } else { Msg.Bar { act: .Key { key } } }), .Text { text } => if e.mods.opt && text.len() == 1u64 && menu_for(text.byte(0u64)) is .Some(menu) { .Send(.Bar { act: .Open { menu } }) } else { .Pass }, .Down { .. } => .Take, _ => .Pass }
         })
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
@@ -183,7 +187,30 @@ fn draw_bar_row(s: App, i: u64, row: Option<Command>, at: bool, t: ide_theme.The
 
 fn keys_id() -> ui.Id { ui.key("window").child("keys").child("panel") }
 
-/// Every command that has keys, to read.
+const KEYS_ROW_H: f32 = 26.0
+
+/// Keys that belong to no command.
+const MORE_KEYS: Vec<(str, str)> = [("Next Tab, Last Used First", "Ctrl+Tab"), ("Next Tab", "Ctrl+PageDown"), ("Previous Tab", "Ctrl+PageUp"), ("Find: Next Match", "F3"), ("Find: Previous Match", "Shift+F3"), ("Open the Menus", "F10"), ("Terminal: Copy", "Ctrl+Shift+C"), ("Terminal: Paste", "Ctrl+Shift+V")]
+
+/// The rows of the page with shortcuts: a name and its keys.
+fn key_rows() -> Vec<(str, str)> {
+    let rows: Vec<(str, str)> = []
+    for c in COMMANDS { let k = c.keys(); if k.len() > 0u64 { rows.push((c.title(), k)) } }
+    for r in MORE_KEYS { rows.push((r.0.clone(), r.1.clone())) }
+    rows
+}
+
+/// Whole rows of the page that fit.
+fn App.keys_fit(s: App) -> u64 { std.num.max<u64>((std.f32.max(s.prefs_height() - PREFS_HEAD_H - 16.0, 0.0) / KEYS_ROW_H).to_u64(), 1u64) }
+
+fn App.keys_move(mut s: App, by: i64) {
+    let n = key_rows().len()
+    let fit = s.keys_fit()
+    let want = s.keys_first.to_i64() + by
+    s.keys_first = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), if n > fit { n - fit } else { 0u64 }) }
+}
+
+/// Every key there is, to read.
 fn draw_keys(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let behind = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0u32, 0.35)) })
     let panel = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(color(t.canvas)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 8.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45 })
@@ -193,23 +220,32 @@ fn draw_keys(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     v.col("keys", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: behind }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: std.f32.min(520.0, std.f32.max(s.width - 32.0, 0.0)) }, h: .Fixed { pt: s.prefs_height() }, style: panel }) { mut v =>
             v.describe_dialog()
-            if s.question is .None { v.key(.Escape, ui.Mods {}, .ShowKeys { on: false }) }
+            if s.question is .None {
+                let page = s.keys_fit().to_i64()
+                v.key(.Escape, ui.Mods {}, .ShowKeys { on: false })
+                v.key(.Up, ui.Mods {}, .KeysMove { by: -1i64 })
+                v.key(.Down, ui.Mods {}, .KeysMove { by: 1i64 })
+                v.key(.PageUp, ui.Mods {}, .KeysMove { by: -page })
+                v.key(.PageDown, ui.Mods {}, .KeysMove { by: page })
+                v.key(.Home, ui.Mods {}, .KeysMove { by: -10000i64 })
+                v.key(.End, ui.Mods {}, .KeysMove { by: 10000i64 })
+            }
             v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PREFS_HEAD_H }, align: .Center, pad: ui.Insets.xy(20.0, 0.0), style: v.style(ui.Style { bg: .Some(color(t.surface)) }) }) { mut v =>
                 v.text_box("title", "Keyboard Shortcuts", .Fill, .Hug, title)
                 pref_button(mut v, t, "close", "Close", false, .ShowKeys { on: false })
             }
-            v.scroll("list", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(20.0, 8.0) }) { mut v =>
-                for i in 0u64..COMMANDS.len() {
-                    let k = COMMANDS[i].keys()
-                    if k.len() == 0u64 { continue }
-                    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, gap: 12.0 }) { mut v =>
-                        v.text_box("name", COMMANDS[i].title(), .Fill, .Hug, name)
-                        v.text("keys", k, keys)
+            v.col("list", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(20.0, 8.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let rows = key_rows()
+                // One more than fits, for the part of a row at the bottom.
+                for i in s.keys_first..std.num.min<u64>(s.keys_first + s.keys_fit() + 1u64, rows.len()) {
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: KEYS_ROW_H }, align: .Center, gap: 12.0 }) { mut v =>
+                        v.text_box("name", rows[i].0, .Fill, .Hug, name)
+                        v.text("keys", rows[i].1, keys)
                     }
                 }
             }
         }
-        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { if e.kind is .Down { .. } { .Take } else { .Pass } })
+        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { match e.kind { .Wheel { dy, precise, .. } => .Send(.KeysWheel { dy, precise }), .Down { .. } => .Take, _ => .Pass } })
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { if e.kind is .Down { .. } { .Send(.ShowKeys { on: false }) } else { .Pass } })
 }

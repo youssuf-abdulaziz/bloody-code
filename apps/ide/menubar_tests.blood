@@ -90,6 +90,91 @@ test "Ctrl+K Ctrl+O opens a folder, and any other key in between calls it off" {
     }
 }
 
+test "Escape or some seconds end the wait for the second key, and only Ctrl+O is one" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.key(.Char { ch: 'k' }, CTRL)
+        b.key(.Escape, ui.Mods {})
+        assert !b.s.chord && b.s.status == ""
+        b.key(.Char { ch: 'k' }, CTRL)
+        b.key(.F { n: 7u8 }, ui.Mods {})
+        let at = b.s.chord_at
+        assert b.s.chord && !b.s.chord_is_old(at + 1_000_000_000u64) && b.s.chord_is_old(at + 6_000_000_000u64)
+        assert !b.s.chord && b.s.status == ""
+        // The button on the welcome page always means a file.
+        b.key(.Char { ch: 'k' }, CTRL)
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .OpenFile, mut cmds)
+        assert b.s.requests[0] is .Open
+    }
+}
+
+test "the edit commands work on what has the keyboard" {
+    let b = typing("one|", "")
+    let edits: Vec<Command> = [.Undo, .Redo, .Cut, .SelectAll, .ToggleComment]
+    for c in edits { assert b.s.can_run(c) }
+    let others: Vec<Pane> = [.Find, .Tree, .Outline, .Problems, .Output, .Terminal]
+    for p in others {
+        b.s.focus = p
+        for c in edits { assert !b.s.can_run(c) }
+        assert b.s.can_run(.Copy) == (p == .Output) && !b.s.can_run(.Paste)
+        b.s.run_command(.Cut)
+        assert b.s.run is .None
+    }
+    b.s.focus = .Output
+    b.s.run_command(.Copy)
+    assert b.s.run is .Some(m) && m is .Output { act: .Copy }
+    // The list of commands goes the same way.
+    b.s.focus = .Terminal
+    b.s.panel = .Terminal
+    b.s.has_terminal = true
+    b.s.requests = []
+    b.s.open_pick(">paste")
+    b.s.use_pick(0u64, true)
+    b.s.run_command(.Copy)
+    assert b.s.requests.len() == 2u64 && b.s.requests[0] is .Paste { pane: .Terminal } && b.s.requests[1] is .ToTerminal { input: .Copy, program: false }
+}
+
+test "the page with shortcuts scrolls with the keyboard" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut b.s, .ShowKeys { on: true }, mut cmds)
+        b.frame()
+        b.serve()
+        b.key(.Down, ui.Mods {})
+        assert b.s.keys_first == 1u64
+        b.key(.End, ui.Mods {})
+        assert b.s.keys_first == key_rows().len() - b.s.keys_fit()
+        b.key(.PageUp, ui.Mods {})
+        b.key(.Home, ui.Mods {})
+        assert b.s.keys_first == 0u64 && b.text() == "one"
+    }
+}
+
+test "Alt with another letter goes to that menu while one is open" {
+    if std.os.target() is .MacOs { return () }
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.key(.Char { ch: 't' }, ui.Mods { opt: true })
+        b.serve()
+        b.key(.Char { ch: 'h' }, ui.Mods { opt: true })
+        assert b.s.bar is .Some(o) && o.menu == 7u64
+    }
+}
+
+test "Ctrl+J opens no part that is gone" {
+    let b = typing("one|", "")
+    b.s.last_panel = .Program
+    b.key(.Char { ch: 'j' }, CTRL)
+    assert b.s.panel == .Terminal
+    // A session that was opened again.
+    b.s.last_panel = .Problems
+    b.s.flip_panel()
+    b.s.flip_panel()
+    assert b.s.panel == .Terminal
+}
+
 test "Ctrl+J shows the part of the panel that was open last" {
     let b = typing("one|", "")
     b.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })

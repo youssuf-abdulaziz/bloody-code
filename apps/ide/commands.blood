@@ -173,10 +173,24 @@ fn App.can_run(s: App, c: Command) -> bool {
         .OpenProjectSettings | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree => s.tree.root.len() > 0u64
         .Snippet { .. } => s.docs[s.active].is_blood() && !s.welcome()
         .StopTools => { for l in s.logs { if l.running { return true } }; false }
-        .Cut | .Copy => s.focus != .Terminal
+        // They work on what has the keyboard. The boxes to type in have only their keys.
+        .Undo | .Redo | .Cut | .SelectAll | .ToggleComment => s.focus == .Editor
+        .Paste => s.focus == .Editor || (s.focus == .Terminal && s.has_live_pane())
+        .Copy => s.focus == .Editor || s.focus == .Output || (s.focus == .Terminal && s.has_live_pane())
         .KillTerminal => s.has_terminal
         _ => true
     }
+}
+
+/// Whether a terminal is in the panel.
+fn App.has_live_pane(s: App) -> bool { if s.panel == .Program { s.program_path.len() > 0u64 } else { s.has_terminal } }
+
+/// Runs a command that was chosen in a list or a menu, on what has the keyboard.
+fn App.run_command(mut s: App, c: Command) {
+    if !s.can_run(c) { return }
+    if s.focus == .Terminal && c == .Paste { s.requests.push(.Paste { pane: .Terminal }); return }
+    if s.focus == .Terminal && c == .Copy { s.requests.push(.ToTerminal { input: .Copy, program: s.panel == .Program }); return }
+    s.run = .Some(if s.focus == .Output && c == .Copy { Msg.Output { act: .Copy } } else { c.message() })
 }
 
 fn Command.message(c: Command) -> Msg {

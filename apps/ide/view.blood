@@ -328,7 +328,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     v.key(.F { n: 10u8 }, ui.Mods {}, .Bar { act: .Open { menu: 0 } })
     if !(std.os.target() is .MacOs) { for i in 0u64..MENUS.len() { v.key(.Char { ch: MENUS[i].name.lower().byte(0u64).to_u32() }, ui.Mods { opt: true }, .Bar { act: .Open { menu: i } }) } }
     v.key(.Char { ch: 'n' }, ctrl, .NewFile)
-    v.key(.Char { ch: 'o' }, ctrl, .OpenFile)
+    v.key(.Char { ch: 'o' }, ctrl, .OpenKey)
     v.key(.Char { ch: 's' }, ctrl, .Save { rename: false })
     v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .Save { rename: true })
     v.key(.Char { ch: 'b' }, ctrl, .ToggleSidebar)
@@ -372,7 +372,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     }
     v.key(.F { n: 3u8 }, ui.Mods {}, .Find { act: .Next })
     v.key(.F { n: 3u8 }, ui.Mods { shift: true }, .Find { act: .Previous })
-    if s.prefs is .Some(_) || s.keys_shown || s.bar is .Some(_) {} else if s.suggest.open || (s.suggest.since is .Some(_) && !s.find.open && s.help.shown is .None) { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.focus == .Editor && s.docs[s.active].filling is .Some(_) { v.key(.Escape, ui.Mods {}, .EndSnippet) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
+    if s.prefs is .Some(_) || s.keys_shown || s.bar is .Some(_) {} else if s.chord { v.key(.Escape, ui.Mods {}, .EndChord) } else if s.suggest.open || (s.suggest.since is .Some(_) && !s.find.open && s.help.shown is .None) { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.focus == .Editor && s.docs[s.active].filling is .Some(_) { v.key(.Escape, ui.Mods {}, .EndSnippet) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
     let root = v.style(ui.Style { bg: .Some(color(t.canvas)) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>

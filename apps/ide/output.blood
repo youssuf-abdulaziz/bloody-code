@@ -171,6 +171,15 @@ fn App.show_panel(mut s: App, panel: Panel) {
     if panel == .Output { let k = s.shown_log.index(); s.logs[k].unread = false }
 }
 
+/// Closes the panel, or shows the part of it that was open last.
+fn App.flip_panel(mut s: App) {
+    // A session that was opened again sets the part directly.
+    let was = s.panel
+    if was != .Closed { s.show_panel(.Closed); s.last_panel = was; return }
+    // The program may have been removed since.
+    s.show_panel(if s.last_panel == .Program && s.program_path.len() == 0u64 { .Terminal } else { s.last_panel })
+}
+
 fn App.toggle_panel(mut s: App, panel: Panel) { s.show_panel(if s.panel == panel { .Closed } else { panel }) }
 
 /// Shows a log without taking the keyboard from the text.

@@ -62,6 +62,11 @@ enum Msg {
     Prefs { act: PrefAct }
     Bar { act: BarAct }
     ShowKeys { on: bool }
+    KeysMove { by: i64 }
+    KeysWheel { dy: f32, precise: bool }
+    /// `Ctrl+O`, which opens a folder right after `Ctrl+K`.
+    OpenKey
+    EndChord
     /// `Ctrl+K`, the first of two keys.
     Chord
     TogglePanel
@@ -179,8 +184,11 @@ struct App {
     bar: Option<Bar> = .None
     /// Whether the page with the keyboard shortcuts is in front.
     keys_shown: bool = false
+    /// The first row of that page on screen.
+    keys_first: u64 = 0
     /// Whether `Ctrl+K` was the last key, which gives the next one another meaning.
     chord: bool = false
+    chord_at: u64 = 0
     /// The part of the panel that was open last.
     last_panel: Panel = .Terminal
     /// Asks for a new terminal in place of one that has ended, or to end the one there is.
@@ -598,9 +606,22 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     } else { handle(mut s, move msg, mut cmds)
     }
     // Only the very next key is the second one.
-    if first { s.chord = true; s.status = FIRST_KEY } else if s.chord && !waits { s.chord = false; if s.status == FIRST_KEY { s.status = "" } }
+    if first { s.chord = true; s.chord_at = now(); s.status = FIRST_KEY } else if !waits { s.end_chord() }
     s.ime_refresh = 2u8
     s.settle()
+}
+
+fn App.end_chord(mut s: App) {
+    if !s.chord { return }
+    s.chord = false
+    if s.status == FIRST_KEY { s.status = "" }
+}
+
+/// Gives up waiting for the second key after a while.
+fn App.chord_is_old(mut s: App, at: u64) -> bool {
+    if !s.chord || at < s.chord_at + 5_000_000_000u64 { return false }
+    s.end_chord()
+    true
 }
 
 const FIRST_KEY: str = "Ctrl+K was pressed. Waiting for the second key."
@@ -641,7 +662,7 @@ fn is_editor_input(msg: Msg) -> bool {
 
 /// Everything that depends on the text, or on which file is shown, must wait for a paste before it.
 fn waits_for_paste(msg: Msg) -> bool {
-    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .Prefs { .. } || msg is .Bar { .. } || msg is .ShowKeys { .. } || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .Snippet { .. } || msg is .EndSnippet || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
+    is_editor_input(msg) || msg is .SelectTab { .. } || msg is .NewFile || msg is .OpenFile || msg is .OpenKey || msg is .Save { .. } || msg is .CloseTab { .. } || msg is .CloseWindow || msg is .Resolve { .. } || msg is .Recover { .. } || msg is .OpenFolder || msg is .Prefs { .. } || msg is .Bar { .. } || msg is .ShowKeys { .. } || msg is .OpenSettings { .. } || msg is .SettingsProblem { .. } || msg is .TreeKey { .. } || msg is .TreeDown { .. } || msg is .TreeWheel { .. } || msg is .CollapseTree || msg is .TreeAct { .. } || msg is .TreeMenu { .. } || msg is .OpenMenu || msg is .MenuKey { .. } || msg is .EndEdit { .. } || msg is .Find { .. } || msg is .Pick { .. } || msg is .CycleTab { .. } || msg is .EndCycle || msg is .OpenRecent { .. } || msg is .EditorJump { .. } || msg is .GoToDefinition || msg is .ShowHelp || msg is .Travel { .. } || msg is .Problems { .. } || msg is .Outline { .. } || msg is .Fold { .. } || msg is .Suggest { .. } || msg is .Snippet { .. } || msg is .EndSnippet || msg is .NextProblem { .. } || msg is .Output { .. } || msg is .Tool { .. }
 }
 
 /// Whether a question on screen must keep this message from the files behind it.
@@ -662,7 +683,7 @@ fn editor_input(mut s: App, msg: Msg) {
     if msg is .EditorKey { .. } || msg is .EditorDown { .. } { s.find.jump = .None }
     match msg {
         .NewFile => { s.finish_composing(); s.add_document(Document.new("", "")); s.refocus = true }
-        .OpenFile => { s.finish_composing(); s.end_edit(false); s.requests.push(if s.chord { .OpenFolder } else { .Open }) }
+        .OpenFile | .OpenKey => { s.finish_composing(); s.end_edit(false); s.requests.push(if s.chord && msg is .OpenKey { .OpenFolder } else { .Open }) }
         .OpenFolder => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenFolder) }
         .CycleTab { back } => s.cycle_tab(back)
         .GoToDefinition => s.go_to_definition(s.docs[s.active].caret)
@@ -701,7 +722,9 @@ fn editor_input(mut s: App, msg: Msg) {
         .OpenRecent { index } => { s.finish_composing(); if index < s.folders.len() { s.requests.push(.SwitchFolder { path: s.folders[index].clone() }) } }
         .Prefs { act } => s.prefs_act(act)
         .Bar { act } => s.bar_act(act)
-        .ShowKeys { on } => { s.finish_composing(); s.end_edit(false); s.keys_shown = on; s.refocus = true }
+        .ShowKeys { on } => { s.finish_composing(); s.end_edit(false); s.keys_shown = on; s.keys_first = 0u64; s.refocus = true }
+        .KeysMove { by } => s.keys_move(by)
+        .KeysWheel { dy, precise } => { let by = s.wheel_lines(dy, precise, KEYS_ROW_H, s.keys_fit()); s.keys_move(by) }
         .OpenSettings { project } => { s.finish_composing(); s.end_edit(false); s.requests.push(.OpenSettings { project }) }
         // Also a second click, on the bar that took the place of another.
         .SettingsProblem { .. } if now() - s.bar_answered < DOUBLE_CLICK_NS => {}
@@ -805,10 +828,10 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ToggleProblems => { s.end_edit(false); s.toggle_panel(.Problems); cmds.focus(s.focus_id()) }
         .ToggleOutput => { s.end_edit(false); s.toggle_panel(.Output); cmds.focus(s.focus_id()) }
-        .TogglePanel => { s.end_edit(false); s.show_panel(if s.panel_open() { .Closed } else { s.last_panel }); cmds.focus(s.focus_id()) }
+        .TogglePanel => { s.end_edit(false); s.flip_panel(); cmds.focus(s.focus_id()) }
         .NewTerminal => { s.end_edit(false); s.new_terminal = true; s.show_panel(.Terminal); cmds.focus(s.focus_id()) }
         .KillTerminal => { s.kill_terminal = true }
-        .Chord => {}
+        .Chord | .EndChord => {}
         .ToggleProgram => { s.end_edit(false); s.toggle_panel(.Program); cmds.focus(s.focus_id()) }
         .ClosePanel => { s.show_panel(.Closed); cmds.focus(s.focus_id()) }
         .RestartLanguage => s.restart_language()

@@ -47,8 +47,9 @@ at the start gives the commands and `:` a line. On macOS `Cmd` takes the place o
 
 The menus at the top of the window (File, Edit, Selection, View, Go, Run, Terminal, Help) hold the same commands with their
 shortcuts. `F10` opens the first one, and on Windows and Linux `Alt` with the first letter of a name opens that one; the
-arrow keys, `Enter` and `Escape` do the rest. While the keyboard is in the terminal, `Alt` and `F10` go to the shell.
-Help > Keyboard Shortcuts lists all shortcuts. `Ctrl+K` and then `Ctrl+O` opens a folder.
+arrow keys, `Enter` and `Escape` do the rest. `F10` does nothing while a page or box is in front. While the keyboard is in the terminal, `Alt` and `F10` go to the shell.
+Cut, Copy, Paste, Undo and the like in the menus work on the text, and Copy and Paste on the
+terminal too; in the boxes to type in, use their keys. Help > Keyboard Shortcuts lists the shortcuts. `Ctrl+K` and then `Ctrl+O` opens a folder.
 
 `Ctrl+J` hides the panel at the bottom and shows it again. ``Ctrl+Shift+` `` starts a new terminal in place of one that has
 ended, and "Kill" in the head of the panel ends the one that runs.
