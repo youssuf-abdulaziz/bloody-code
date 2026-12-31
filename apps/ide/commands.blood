@@ -18,16 +18,22 @@ enum Command {
     Replace
     GoToFile
     GoToLine
+    GoToDefinition
+    ShowHelp
+    GoBack
+    GoForward
     ToggleTerminal
+    ToggleProblems
     ToggleSidebar
     ShowTree
     TreeNewFile
     TreeNewFolder
     RefreshTree
     CollapseTree
+    RestartLanguage
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .ToggleTerminal, .ToggleSidebar, .ShowTree, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -46,6 +52,12 @@ fn Command.title(c: Command) -> str {
         .Replace => "Edit: Replace"
         .GoToFile => "Go: Go to File"
         .GoToLine => "Go: Go to Line/Column"
+        .GoToDefinition => "Go: Go to Definition"
+        .ShowHelp => "Edit: Show Hover"
+        .GoBack => "Go: Back"
+        .GoForward => "Go: Forward"
+        .RestartLanguage => "Blood: Restart Language Server"
+        .ToggleProblems => "View: Toggle Problems"
         .ToggleTerminal => "View: Toggle Terminal"
         .ToggleSidebar => "View: Toggle Side Bar"
         .ShowTree => "View: Show Explorer"
@@ -73,10 +85,14 @@ fn Command.keys(c: Command) -> str {
         .Replace => if mac { "Ctrl+Option+F" } else { "Ctrl+H" }
         .GoToFile => "Ctrl+P"
         .GoToLine => "Ctrl+G"
+        .GoToDefinition => "F12"
+        .GoBack => return if mac { "Ctrl+-" } else { "Alt+Left" }
+        .GoForward => return if mac { "Ctrl+Shift+-" } else { "Alt+Right" }
+        .ToggleProblems => "Ctrl+Shift+M"
         .ToggleTerminal => return "Ctrl+`"
         .ToggleSidebar => "Ctrl+B"
         .ShowTree => "Ctrl+Shift+E"
-        .OpenFolder | .OpenProjectSettings | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree => ""
+        .OpenFolder | .OpenProjectSettings | .TreeNewFile | .TreeNewFolder | .RefreshTree | .CollapseTree | .ShowHelp | .RestartLanguage => ""
     }
     if mac { keys.replace("Ctrl", "Cmd") } else { keys }
 }
@@ -107,6 +123,12 @@ fn Command.message(c: Command) -> Msg {
         .Replace => .Find { act: .Open { replace: true } }
         .GoToFile => .Pick { act: .Open { text: "" } }
         .GoToLine => .Pick { act: .Open { text: ":" } }
+        .GoToDefinition => .GoToDefinition
+        .ShowHelp => .ShowHelp
+        .GoBack => .Travel { back: true }
+        .GoForward => .Travel { back: false }
+        .RestartLanguage => .RestartLanguage
+        .ToggleProblems => .ToggleProblems
         .ToggleTerminal => .ToggleTerminal
         .ToggleSidebar => .ToggleSidebar
         .ShowTree => .ShowTree

@@ -1,0 +1,263 @@
+namespace ide
+
+// The list of problems below the editor, and the box with help about a name.
+
+const PROBLEMS_KEY: str = "problems"
+const PROBLEM_ROW_H: f32 = 22.0
+const HELP_W: f32 = 560.0
+/// Lines of help. The rest is cut off.
+const HELP_LINES: u64 = 16u64
+
+@derive(Copy)
+enum ProblemAct {
+    Up
+    Down
+    PageUp
+    PageDown
+    Enter
+    Click { y: f32 }
+    Wheel { dy: f32, precise: bool }
+}
+
+@derive(Copy)
+struct ProblemList {
+    at: u64 = 0
+    first: u64 = 0
+}
+
+fn App.panel_open(s: App) -> bool { s.terminal_open || s.problems_open }
+
+fn App.problem_rows(s: App) -> u64 { ((PANEL_H - PANEL_HEAD_H) / PROBLEM_ROW_H).to_u64() }
+
+fn App.problem_count(s: App) -> u64 {
+    let n = 0u64
+    for f in s.language.files { n += f.marks.len() }
+    n
+}
+
+/// The file and the problem in row `row`, as indexes.
+fn App.problem_in(s: App, row: u64) -> Option<(u64, u64)> {
+    let left = row
+    for f in 0u64..s.language.files.len() {
+        let n = s.language.files[f].marks.len()
+        if left < n { return .Some((f, left)) }
+        left -= n
+    }
+    .None
+}
+
+fn App.clamp_problems(mut s: App) {
+    let n = s.problem_count()
+    let rows = s.problem_rows()
+    s.problems.at = std.num.min<u64>(s.problems.at, if n > 0u64 { n - 1u64 } else { 0u64 })
+    s.problems.first = std.num.min<u64>(s.problems.first, if n > rows { n - rows } else { 0u64 })
+}
+
+fn App.choose_problem(mut s: App, to: i64) {
+    let rows = s.problem_rows()
+    s.problems.at = if to < 0i64 { 0u64 } else { to.to_u64() }
+    s.clamp_problems()
+    if s.problems.at < s.problems.first { s.problems.first = s.problems.at }
+    if s.problems.at >= s.problems.first + rows { s.problems.first = s.problems.at + 1u64 - rows }
+}
+
+fn App.problem_act(mut s: App, act: ProblemAct) {
+    let at = s.problems.at.to_i64()
+    let page = s.problem_rows().to_i64()
+    match act {
+        .Up => s.choose_problem(at - 1i64)
+        .Down => s.choose_problem(at + 1i64)
+        .PageUp => s.choose_problem(at - page)
+        .PageDown => s.choose_problem(at + page)
+        .Enter => s.visit_problem()
+        .Click { y } => {
+            s.focus = .Problems
+            let row = s.problems.first + (std.f32.max(y, 0.0) / PROBLEM_ROW_H).to_u64()
+            if row < s.problem_count() { s.choose_problem(row.to_i64()); s.visit_problem() }
+        }
+        .Wheel { dy, precise } => {
+            let want = s.problems.first.to_i64() + s.wheel_lines(dy, precise, PROBLEM_ROW_H, s.problem_rows())
+            s.problems.first = if want < 0i64 { 0u64 } else { want.to_u64() }
+            let at = s.problems.at
+            s.clamp_problems()
+            s.problems.at = at
+        }
+    }
+}
+
+/// Shows the chosen problem in its file.
+fn App.visit_problem(mut s: App) {
+    let .Some((f, m)) = s.problem_in(s.problems.at) else { return }
+    s.finish_composing()
+    let path = s.language.files[f].path.clone()
+    let start = s.language.files[f].marks[m].range.start
+    s.requests.push(.GoToColumn { path, line: start.line, column: start.col })
+}
+
+/// Shows or hides the list. The terminal keeps running behind it.
+fn App.toggle_problems(mut s: App) {
+    let end = s.visible_end()
+    s.problems_open = !s.problems_open
+    s.terminal_open = false
+    s.relayout_around_caret(end)
+    s.focus = if s.problems_open { .Problems } else { .Editor }
+}
+
+fn problems_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Key { key, .. } => {
+            if e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
+            match key {
+                .Up => .Send(.Problems { act: .Up })
+                .Down => .Send(.Problems { act: .Down })
+                .PageUp => .Send(.Problems { act: .PageUp })
+                .PageDown => .Send(.Problems { act: .PageDown })
+                .Enter | .Space => .Send(.Problems { act: .Enter })
+                .Escape => .Send(.FocusPane { pane: .Editor })
+                _ => .Pass
+            }
+        }
+        .Down { button, .. } => if button is .Left { .Send(.Problems { act: .Click { y: e.y } }) } else { .Take }
+        .Focus => .Send(.TookFocus { pane: .Problems })
+        .Wheel { dy, precise, .. } => .Send(.Problems { act: .Wheel { dy, precise } })
+        _ => .Pass
+    }
+}
+
+fn severity_color(t: ide_theme.Theme, s: ide_editor.Severity) -> u32 { match s { .Error => t.error, .Warning => t.warning, .Info => t.info } }
+
+/// The first line of a message, for a list.
+fn first_line(text: str) -> str {
+    for i in 0u64..text.len() { if text.byte(i) == '\n' { return text[..i].clone() } }
+    text.clone()
+}
+
+fn draw_problems(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let text = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0), clip_children: true })
+    let dim = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_muted)), pad: ui.Insets.xy(0.0, 2.0) })
+    let side = v.style(ui.Style { clip_children: true })
+    let n = s.problem_count()
+    v.col(PROBLEMS_KEY, ui.Box { w: .Fill, h: .Fill, style: side }) { mut v =>
+        if n == 0u64 {
+            v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: PROBLEM_ROW_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                let none = match s.language.phase { .Ready => "No problems found", .Starting => "The Blood language server is starting", .Off => "Problems show here while a Blood file is open", .Failed => "The Blood language server does not run" }
+                v.text("text", none, dim)
+            }
+        }
+        for row in s.problems.first..std.num.min<u64>(s.problems.first + s.problem_rows() + 1u64, n) {
+            let .Some((f, k)) = s.problem_in(row) else { break }
+            let m = s.language.files[f].marks[k]
+            let on = row == s.problems.at
+            let look = v.style(ui.Style { bg: .Some(if on { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(color(if on { t.active } else { t.hover })), clip_children: true })
+            let dot = v.style(ui.Style { bg: .Some(color(severity_color(t, m.severity))), radius: 4.0 })
+            v.row_ix(row, ui.Box { w: .Fill, h: .Fixed { pt: PROBLEM_ROW_H }, align: .Center, gap: 10.0, pad: ui.Insets.xy(16.0, 0.0), style: look }) { mut v =>
+                v.rect("mark", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
+                v.text_box("message", first_line(m.message), .Fill, .Fixed { pt: 18.0 }, text)
+                v.text("place", "${s.short_path(s.language.files[f].path)}  ${m.range.start.line + 1u64}:${m.range.start.col + 1u64}", dim)
+            }
+        }
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { problems_reply(move e) })
+}
+
+/// The line above the terminal and the problems, to change between them.
+fn draw_panel_head(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let head = v.style(ui.Style { bg: .Some(color(t.surface)) })
+    let on = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_primary)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(6.0, 4.0) })
+    let off = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_muted)), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.hover)), radius: 3.0, pad: ui.Insets.xy(6.0, 4.0) })
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_HEAD_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: head }) { mut v =>
+        let n = s.problem_count()
+        let problems = if n > 0u64 { "PROBLEMS  ${n}" } else { "PROBLEMS" }
+        let terminal = if s.terminal_name.len() > 0u64 { "TERMINAL  ${s.terminal_name}" } else { "TERMINAL" }
+        if s.problems_open { v.text("problems", problems, on) } else { v.button_styled("problems", problems, off, .ToggleProblems) }
+        if s.terminal_open { v.text("terminal", terminal, on) } else { v.button_styled("terminal", terminal, off, .ToggleTerminal) }
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+}
+
+/// A part of the help text: code, a line across, or plain text.
+@derive(Eq, Show)
+enum HelpPart { Code { text: str }, Rule, Text { text: str } }
+
+/// Reads the little Markdown that servers send.
+fn help_parts(text: str) -> Vec<HelpPart> {
+    let out: Vec<HelpPart> = []
+    let part = ""
+    let code = false
+    for raw in text.replace("\r\n", "\n").split("\n") {
+        let line = raw.trim_end().clone()
+        if line.starts_with("```") {
+            if part.trim().len() > 0u64 { out.push(if code { .Code { text: part.clone() } } else { .Text { text: part.trim().clone() } }) }
+            part = ""
+            code = !code
+            continue
+        }
+        if !code && (line.len() == 0u64 || line == "---") {
+            if part.trim().len() > 0u64 { out.push(.Text { text: part.trim().clone() }) }
+            part = ""
+            if line.len() > 0u64 && out.len() > 0u64 { out.push(.Rule) }
+            continue
+        }
+        // Lines of one paragraph belong together, but not those of a list.
+        let item = line.starts_with("- ") || line.starts_with("* ")
+        if part.len() > 0u64 { part.push(if code || item { "\n" } else { " " }) }
+        part.push(if code { line } else { line.replace("`", "").replace("**", "") })
+    }
+    if part.trim().len() > 0u64 { out.push(if code { .Code { text: move part } } else { .Text { text: part.trim().clone() } }) }
+    out
+}
+
+/// At most `lines` lines of about `width` characters each. Takes what it uses off `lines`.
+fn cut_text(text: str, width: u64, mut lines: u64) -> str {
+    let i = 0u64
+    let col = 0u64
+    while i < text.len() && lines > 0u64 {
+        if text.byte(i) == '\n' || col >= width { lines -= 1u64; col = 0u64 }
+        if lines > 0u64 { i += 1u64; col += 1u64 }
+    }
+    while i < text.len() && is_inside_char(text.byte(i)) { i += 1u64 }
+    if lines > 0u64 { lines -= 1u64 }
+    if i < text.len() { "${text[..i]}…" } else { text.clone() }
+}
+
+/// Help about a name, above its line or below it. The mouse goes through it.
+fn draw_help(s: App, h: HelpBox, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let d = s.docs[s.active]
+    if h.doc != d.id || h.at.line >= d.buffer.line_count() || h.at.line < d.vp.first_line { return }
+    let line_h = s.metrics.line_height.to_f32()
+    let top = TAB_BAR_H + s.banner_height()
+    let y = top + ide_editor.row_y(d.vp, h.at.line, s.metrics).to_f32()
+    let w = std.f32.min(HELP_W, std.f32.max(s.main_width() - 24.0, 0.0))
+    let cell = ide_editor.cell_at(d.buffer.line(h.at.line), h.at.col, d.tab_size)
+    let x = s.sidebar_width() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32(), 0.0)
+    x = std.f32.max(std.f32.min(x, s.width - w - 12.0), 0.0)
+    let below = y < s.height / 2.0
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.xy(12.0, 8.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
+    let code = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
+    let text = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0) })
+    let wrong = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
+    let rule = v.style(ui.Style { bg: .Some(color(t.border_strong)) })
+    let edges = if below { ui.Insets { left: x, top: y + line_h + 2.0, right: 0.0, bottom: 0.0 } } else { ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } }
+    v.col("help", ui.Box { w: .Fill, h: if below { .Fill } else { .Fixed { pt: std.f32.max(y - 2.0, 0.0) } }, pad: edges, justify: if below { .Start } else { .End }, style: place }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0, style: panel }) { mut v =>
+            let lines = HELP_LINES
+            let at = 0u64
+            for p in h.problems {
+                if lines == 0u64 { break }
+                v.row_ix(at, ui.Box { w: .Fill, h: .Hug }) { mut v => v.text_box("text", cut_text(p, 76u64, mut lines), .Fill, .Hug, wrong) }
+                at += 1u64
+            }
+            let parts = help_parts(h.text)
+            if at > 0u64 && parts.len() > 0u64 { v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule }) }
+            for part in parts {
+                if lines == 0u64 { break }
+                let shown = if part is .Code { text } { cut_text(text, 68u64, mut lines) } else if part is .Text { text } { cut_text(text, 76u64, mut lines) } else { "" }
+                if part is .Rule { v.row_ix(at, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule }) { mut _v => } } else {
+                    v.row_ix(at, ui.Box { w: .Fill, h: .Hug }) { mut v => v.text_box("text", shown, .Fill, .Hug, if part is .Code { .. } { code } else { text }) }
+                }
+                at += 1u64
+            }
+        }
+    }
+}

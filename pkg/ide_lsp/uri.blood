@@ -1,0 +1,58 @@
+namespace ide_lsp
+
+const HEX: str = "0123456789ABCDEF"
+
+priv fn is_plain(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '~' || b == '/' || b == ':'
+}
+
+priv fn hex_value(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - 48u8) }
+    if b >= 'a' && b <= 'f' { return .Some(b - 87u8) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 55u8) }
+    .None
+}
+
+/// Whether a path starts with a drive, as in `C:\`.
+priv fn has_drive(path: str) -> bool { path.len() > 1u64 && path.byte(1u64) == ':' && is_plain(path.byte(0u64)) && path.byte(0u64) > '9' }
+
+/// The address of a file, from its whole path.
+pub fn uri_of(path: str) -> str {
+    let windows = has_drive(path) || path.starts_with("\\\\")
+    let p = if windows { path.replace("\\", "/") } else { path.clone() }
+    // A network path names its server first: `//server/share`.
+    let head = if p.starts_with("//") { "file:" } else if has_drive(p) { "file:///" } else { "file://" }
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(head) { out.push_byte(b) }
+    for b in std.bytes.of_str(p) {
+        if is_plain(b) { out.push_byte(b); continue }
+        out.push_byte('%')
+        out.push_byte(HEX.byte((b / 16u8).to_u64()))
+        out.push_byte(HEX.byte((b % 16u8).to_u64()))
+    }
+    out.into_str_lossy()
+}
+
+/// The path in a `file:` address, or `.None` for another kind of address.
+pub fn path_of(uri: str) -> Option<str> {
+    if !uri.starts_with("file://") { return .None }
+    let rest = uri[7u64..].clone()
+    let bytes = std.bytes.Bytes.new()
+    let i = 0u64
+    while i < rest.len() {
+        let b = rest.byte(i)
+        if b == '%' && i + 2u64 < rest.len() {
+            if hex_value(rest.byte(i + 1u64)) is .Some(high) && hex_value(rest.byte(i + 2u64)) is .Some(low) { bytes.push_byte(high * 16u8 + low); i += 3u64; continue }
+        }
+        bytes.push_byte(b)
+        i += 1u64
+    }
+    let path = bytes.into_str_lossy()
+    if path.starts_with("/") {
+        let after = path[1u64..].clone()
+        if has_drive(after) { return .Some(after.replace("/", "\\")) }
+    }
+    // What stands before the first slash is another computer.
+    if path.len() > 0u64 && !path.starts_with("/") { return .Some("\\\\${path.replace("/", "\\")}") }
+    .Some(path)
+}

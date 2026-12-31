@@ -1,0 +1,88 @@
+namespace ide_lsp
+
+pub enum Ask {
+    /// Runs `program` with `args` in `folder`. The server from before stops.
+    Start { run: u64, program: str, args: Vec<str>, folder: str }
+    /// Something for the server that was started with this number.
+    Say { run: u64, body: str }
+    Stop
+}
+
+pub struct Answer {
+    /// The number of the server that says it.
+    pub run: u64
+    pub event: Event
+}
+
+/// How long to wait for the server's words before looking for something to tell it.
+const LISTEN_NS: u64 = 10_000_000u64
+/// How long a server gets for ending by itself.
+const FAREWELL_NS: u64 = 500_000_000u64
+
+/// What `serve` does after one server.
+priv enum Next {
+    Wait
+    Do { ask: Ask }
+    End
+}
+
+/// Runs one server at a time until `asks` closes. Made for a thread of its own.
+pub fn serve(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>) needs { std.sys.Process } {
+    let next: Next = .Wait
+    loop {
+        let ask = match std.mem.replace(mut next, .Wait) {
+            .Do { ask } => ask
+            .End => return
+            .Wait => try { asks.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        }
+        // What was meant for a server that is gone is dropped.
+        if ask is .Start { run, program, args, folder } { next = run_server(asks, answers, run, program, args, folder) }
+    }
+}
+
+priv fn tell(answers: std.sync.Channel<Answer>, run: u64, move event: Event) { let _ = answers.send(Answer { run, event }) }
+
+priv fn run_server(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, run: u64, program: str, args: Vec<str>, folder: str) -> Next needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.cwd = folder.clone()
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = try { std.sys.spawn_io(cmd, options)? } catch {
+        std.sys.IoError { kind, .. } => { tell(answers, run, .Stopped { why: "it could not start: ${kind.message()}" }); return .Wait }
+    }
+    let frames = Frames {}
+    let next: Next = .Wait
+    let failed = ""
+    loop {
+        match asks.try_recv() {
+            .Ok(.Say { run: whose, body }) => {
+                if whose != run { continue }
+                try { child.write_all(std.bytes.of_str(frame(body)))? } catch { std.sys.IoError { .. } => { failed = "it closed the connection"; break } }
+                continue
+            }
+            .Ok(.Stop) => break
+            .Ok(ask) => { next = .Do { ask }; break }
+            .Err(why) => if why is .Closed { next = .End; break }
+        }
+        let got = std.bytes.Bytes.new()
+        let n = try { child.read_stdout_within(mut got, LISTEN_NS)? } catch {
+            std.sys.IoError { kind, .. } => { if kind is .TimedOut { continue }; failed = "it closed the connection"; break }
+        }
+        if n == 0u64 { failed = "it closed the connection"; break }
+        frames.push(got.view_of())
+        try {
+            while frames.next()? is .Some(body) {
+                // One message that cannot be read does not make the rest useless.
+                tell(answers, run, try { Event.read(body)? } catch { std.json.Bad { .. } => .Other })
+            }
+        } catch { NotFramed { why } => { failed = "it answered with ${why}"; break } }
+    }
+    if failed.len() > 0u64 { child.abort(); tell(answers, run, .Stopped { why: failed }); return next }
+    let left = try {
+        child.write_all(std.bytes.of_str("${frame(shutdown())}${frame(exit())}"))?
+        child.wait_within(FAREWELL_NS)? is .Some(_)
+    } catch { std.sys.IoError { .. } => false }
+    if left { let _ = child.close_exit() ?? .Unknown } else { child.abort() }
+    next
+}

@@ -1,0 +1,537 @@
+namespace ide
+
+// What the Blood language server knows: problems, help about a name, and where it is defined. The server
+// runs on its own thread. It is told about the open files a moment after they change.
+
+/// Text goes to the server once nothing was typed for this long.
+const TELL_AFTER_NS: u64 = 300_000_000u64
+/// While the server checks one version it does not get the next, unless it takes longer than this.
+const BUSY_NS: u64 = 10_000_000_000u64
+/// Longer files get no help from the server.
+const MAX_TOLD: u64 = 2_000_000u64
+/// How long the mouse rests on a name before help about it shows.
+const HOVER_AFTER_NS: u64 = 500_000_000u64
+/// A server that ran for this long and stops is started again. One that stops sooner would only do so again.
+const STEADY_NS: u64 = 30_000_000_000u64
+/// Problems kept for one file.
+const MAX_MARKS: u64 = 1000u64
+
+@derive(Copy, Eq, Show)
+enum Phase { Off, Starting, Ready, Failed }
+
+/// An open file as the server has it.
+struct Told {
+    id: u64
+    path: str
+    uri: str
+    version: u64 = 1
+    /// The revision of the text that was sent, and the newest one with the time it was noticed.
+    revision: u64
+    latest: u64
+    latest_at: u64 = 0
+    /// When a version was sent whose problems have not come yet; 0 when they have.
+    sent_at: u64
+    disk: Digest
+}
+
+struct Mark {
+    range: ide_editor.Range
+    severity: ide_editor.Severity
+    message: str
+    /// The text under it was edited after the server looked at it.
+    old: bool = false
+}
+
+struct FileMarks {
+    path: str
+    marks: Vec<Mark>
+}
+
+/// A question to the server about a place in a document.
+@derive(Copy)
+struct Asked {
+    id: u64
+    doc: u64
+    revision: u64
+    at: ide_text.Position
+}
+
+/// The box with help about a name.
+struct HelpBox {
+    doc: u64
+    at: ide_text.Position
+    /// Messages of the problems there, and what the server says, in Markdown.
+    problems: Vec<str> = []
+    text: str = ""
+}
+
+/// Help for what the mouse is on.
+struct Help {
+    /// The start of the name, or the place of a problem.
+    over: Option<ide_text.Position> = .None
+    since: u64 = 0
+    asked: bool = false
+    shown: Option<HelpBox> = .None
+}
+
+struct Language {
+    phase: Phase = .Off
+    /// The number of the server, counted up with every start.
+    run: u64 = 0
+    root: str = ""
+    /// The program as the settings named it when it was started.
+    program: str = ""
+    /// This app's process, which the server ends with.
+    process: u64 = 0
+    utf8: bool = true
+    started: u64 = 0
+    /// The user was told that there is no server.
+    warned: bool = false
+    told: Vec<Told> = []
+    files: Vec<FileMarks> = []
+    out: Vec<ide_lsp.Ask> = []
+    last_id: u64 = 100
+    /// Questions that wait for an answer.
+    help: Option<Asked> = .None
+    jump: Option<Asked> = .None
+}
+
+/// Whether two paths name the same file, whatever separators and capitals they use.
+fn same_file(a: str, b: str) -> bool { a == b || (std.os.target() is .Windows && same_name(a.replace("/", "\\")) == same_name(b.replace("/", "\\"))) }
+
+/// `is_under`, however Windows paths are spelled.
+fn is_within(path: str, top: str) -> bool { is_under_typed(path, top, !(std.os.target() is .Windows)) }
+
+/// The folder with the Blood workspace that a file belongs to, or its package outside a workspace.
+fn blood_root(path: str) -> Option<str> needs { std.sys.Fs } {
+    let folder = folder_of(path)
+    let package: Option<str> = .None
+    loop {
+        if std.sys.Fs.exists(join_path(folder, "workspace.blood")) ?? false { return .Some(folder) }
+        if package is .None && (std.sys.Fs.exists(join_path(folder, "package.blood")) ?? false) { package = .Some(folder.clone()) }
+        let up = folder_of(folder)
+        if up.len() == 0u64 || up == folder { return package }
+        folder = up
+    }
+}
+
+/// Whether the server can help with this document.
+fn Document.is_blood(d: Document) -> bool { d.language == "blood" && d.path.len() > 0u64 }
+
+/// How many UTF-16 units the first `col` bytes of a line are.
+fn units_before(text: str, col: u64) -> u64 {
+    let n = 0u64
+    for i in 0u64..std.num.min<u64>(col, text.len()) {
+        // Characters of four bytes take two units.
+        if !is_inside_char(text.byte(i)) { n += if text.byte(i) >= 240u8 { 2u64 } else { 1u64 } }
+    }
+    n
+}
+
+/// The byte column after `units` UTF-16 units.
+fn column_after(text: str, units: u64) -> u64 {
+    let n = 0u64
+    let i = 0u64
+    while i < text.len() && n < units {
+        n += if text.byte(i) >= 240u8 { 2u64 } else { 1u64 }
+        i += 1u64
+        while i < text.len() && is_inside_char(text.byte(i)) { i += 1u64 }
+    }
+    i
+}
+
+/// A place from the server, moved into the text when it lies outside.
+fn Language.place_in(l: Language, d: Document, at: ide_lsp.Spot) -> ide_text.Position {
+    if at.line >= d.buffer.line_count() { let last = d.buffer.line_count() - 1u64; return pos(last, d.buffer.line_len(last)) }
+    let text = d.buffer.line(at.line)
+    let col = if l.utf8 { std.num.min<u64>(at.character, text.len()) } else { column_after(text, at.character) }
+    while col > 0u64 && col < text.len() && is_inside_char(text.byte(col)) { col -= 1u64 }
+    pos(at.line, col)
+}
+
+fn Language.say(mut l: Language, move body: str) { l.out.push(.Say { run: l.run, body }) }
+
+fn Language.told_at(l: Language, id: u64) -> Option<u64> {
+    for i in 0u64..l.told.len() { if l.told[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Problems of a file, as an index into `files`.
+fn Language.marks_of(l: Language, path: str) -> Option<u64> {
+    for i in 0u64..l.files.len() { if same_file(l.files[i].path, path) { return .Some(i) } }
+    .None
+}
+
+/// Errors and warnings in all files.
+fn Language.counts(l: Language) -> (u64, u64) {
+    let errors = 0u64
+    let warnings = 0u64
+    for f in l.files { for m in f.marks { if m.severity == .Error { errors += 1u64 } else if m.severity == .Warning { warnings += 1u64 } } }
+    (errors, warnings)
+}
+
+/// Shows the problems of a document as underlines.
+fn App.draw_marks(mut s: App, i: u64) {
+    let out: Vec<ide_editor.Diagnostic> = []
+    if s.language.marks_of(s.docs[i].path) is .Some(k) && s.docs[i].path.len() > 0u64 {
+        for m in s.language.files[k].marks { if !m.old { out.push(ide_editor.Diagnostic { range: m.range, severity: m.severity }) } }
+    }
+    s.docs[i].decorations.diagnostics = move out
+}
+
+/// Keeps problems at their lines while the text changes, until the server has looked at it again.
+fn App.move_marks(mut s: App) {
+    let i = s.active
+    let revision = s.docs[i].buffer.revision()
+    let lines = s.docs[i].buffer.line_count()
+    let (was, before) = (s.docs[i].marked, s.docs[i].marked_lines)
+    if was == .Some(revision) { return }
+    s.docs[i].marked = .Some(revision)
+    s.docs[i].marked_lines = lines
+    if was is .None || s.docs[i].path.len() == 0u64 { return }
+    let .Some(k) = s.language.marks_of(s.docs[i].path) else { return }
+    // The edit ends at the caret.
+    let end = s.docs[i].caret.line
+    let start = if lines > before { end - std.num.min<u64>(lines - before, end) } else { end }
+    // The line after the edit, in the text before it.
+    let rest = if lines >= before { start + 1u64 } else { end + before - lines + 1u64 }
+    for m in 0u64..s.language.files[k].marks.len() {
+        let r = s.language.files[k].marks[m].range
+        if r.end.line < start { continue }
+        if r.start.line >= rest {
+            r.start.line = r.start.line + lines - before
+            r.end.line = r.end.line + lines - before
+            s.language.files[k].marks[m].range = r
+        } else { s.language.files[k].marks[m].old = true }
+    }
+    s.draw_marks(i)
+}
+
+/// Takes the problems of files that are not open anymore off the list, and all of them with no server.
+fn App.drop_marks(mut s: App, path: Option<str>) {
+    let kept: Vec<FileMarks> = []
+    if path is .Some(p) { for f in move std.mem.take(mut s.language.files) { if !same_file(f.path, p) { kept.push(move f) } } }
+    s.language.files = move kept
+    for i in 0u64..s.docs.len() { s.draw_marks(i) }
+    s.clamp_problems()
+}
+
+/// The server's name in the settings, or the one everybody has.
+fn App.server_name(s: App) -> str { if s.settings.server.len() > 0u64 { s.settings.server.clone() } else { "blood" } }
+
+/// Starts the server for `root`. One that runs stops.
+fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
+    let name = s.server_name()
+    let last = std.mem.replace(mut s.language, Language {})
+    s.language = Language { run: last.run + 1u64, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, out: move last.out, last_id: last.last_id }
+    s.drop_marks(.None)
+    let .Some(program) = std.sys.which(name, .BinaryOnly) else {
+        s.language.phase = .Failed
+        s.language.out.push(.Stop)
+        if !s.language.warned { s.status = "\"${name}\" was not found, so Blood files get no errors or help. Install Blood, or set blood.lsp.path in the settings." }
+        s.language.warned = true
+        return
+    }
+    s.language.phase = .Starting
+    s.language.out.push(.Start { run: s.language.run, program, args: ["lsp"], folder: root.clone() })
+    s.language.say(ide_lsp.initialize(root, s.language.process))
+}
+
+/// Starts the server when a Blood file needs one, and again when another project or program is wanted.
+fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
+    if s.language.phase != .Off && s.language.program != s.server_name() { s.language.warned = false; s.start_language(s.language.root.clone()); return }
+    let i = s.active
+    if !s.docs[i].is_blood() || s.docs[i].rooted == s.docs[i].path { return }
+    let path = s.docs[i].path.clone()
+    if s.language.phase != .Off {
+        if is_within(path, s.language.root) { return }
+        // A file from elsewhere, such as Blood's own library, does not take the server from the project.
+        let mine = s.tree.root.len() > 0u64 && is_within(path, s.tree.root)
+        if !mine { for d in s.docs { if d.is_blood() && is_within(d.path, s.language.root) { return } } }
+    }
+    // Looked for once, because the folders above can be on a slow drive.
+    s.docs[i].rooted = path.clone()
+    if blood_root(path) is .Some(root) { if s.language.phase == .Off || root != s.language.root { s.start_language(root) } }
+}
+
+/// Ends the server. The next Blood file that is shown starts one again.
+fn App.restart_language(mut s: App) {
+    let root = s.language.root.clone()
+    s.language.phase = .Off
+    s.language.warned = false
+    for i in 0u64..s.docs.len() { s.docs[i].rooted = "" }
+    s.status = if s.docs[s.active].is_blood() || root.len() > 0u64 { "" } else { "The Blood language server starts with the first Blood file" }
+}
+
+/// Sends the text of a document that the server has in an older version.
+fn App.tell_change(mut s: App, k: u64, i: u64) {
+    let revision = s.docs[i].buffer.revision()
+    if s.language.told[k].revision == revision { return }
+    s.language.told[k].version += 1u64
+    s.language.told[k].revision = revision
+    s.language.told[k].latest = revision
+    s.language.told[k].sent_at = now()
+    let body = ide_lsp.did_change(s.language.told[k].uri, s.language.told[k].version, s.docs[i].buffer.text())
+    s.language.say(body)
+}
+
+/// Tells the server which files are open and what is in them.
+fn App.tell_files(mut s: App) {
+    let time = now()
+    // Closed, saved under another name, or not Blood anymore.
+    let k = 0u64
+    while k < s.language.told.len() {
+        let stays = false
+        if s.index_of(s.language.told[k].id) is .Some(i) { stays = s.docs[i].is_blood() && s.docs[i].path == s.language.told[k].path }
+        if stays { k += 1u64; continue }
+        let gone = s.language.told[k].path.clone()
+        s.language.say(ide_lsp.did_close(s.language.told[k].uri))
+        try { let _ = s.language.told.remove(k)? } catch { std.NotFound { .. } => break }
+        s.drop_marks(.Some(gone))
+    }
+    for i in 0u64..s.docs.len() {
+        if !s.docs[i].is_blood() { continue }
+        let revision = s.docs[i].buffer.revision()
+        let .Some(k) = s.language.told_at(s.docs[i].id) else {
+            if !is_within(s.docs[i].path, s.language.root) || s.docs[i].buffer.byte_len() > MAX_TOLD { continue }
+            let uri = ide_lsp.uri_of(s.docs[i].path)
+            s.language.say(ide_lsp.did_open(uri, "blood", 1u64, s.docs[i].buffer.text()))
+            s.language.told.push(Told { id: s.docs[i].id, path: s.docs[i].path.clone(), uri, revision, latest: revision, sent_at: time, disk: s.docs[i].disk })
+            continue
+        }
+        if s.language.told[k].latest != revision { s.language.told[k].latest = revision; s.language.told[k].latest_at = time }
+        let t = s.language.told[k]
+        let free = t.sent_at == 0u64 || time - t.sent_at > BUSY_NS
+        if free && time - t.latest_at >= TELL_AFTER_NS { s.tell_change(k, i) }
+        if s.language.told[k].disk != s.docs[i].disk {
+            s.language.told[k].disk = s.docs[i].disk
+            s.tell_change(k, i)
+            s.language.say(ide_lsp.did_save(s.language.told[k].uri))
+        }
+    }
+}
+
+/// Asks the server about a place in the shown file. `.None` when it does not know the file.
+fn App.ask_about(mut s: App, at: ide_text.Position) -> Option<Asked> {
+    if s.language.phase != .Ready { return .None }
+    let i = s.active
+    let k = s.language.told_at(s.docs[i].id)?
+    // The answer must be about the text as it is now.
+    s.tell_change(k, i)
+    s.language.last_id += 1u64
+    .Some(Asked { id: s.language.last_id, doc: s.docs[i].id, revision: s.docs[i].buffer.revision(), at })
+}
+
+fn App.spot_of(s: App, at: ide_text.Position) -> ide_lsp.Spot {
+    let character = if s.language.utf8 { at.col } else { units_before(s.docs[s.active].buffer.line(at.line), at.col) }
+    ide_lsp.Spot { line: at.line, character }
+}
+
+/// Goes to where the name at `at` is defined.
+fn App.go_to_definition(mut s: App, at: ide_text.Position) {
+    s.finish_composing()
+    let i = s.active
+    let word = s.docs[i].word_at(at)
+    if word.start == word.end { return }
+    if !s.docs[i].is_blood() { s.status = "Going to a definition works in Blood files so far"; return }
+    let .Some(asked) = s.ask_about(word.start) else {
+        s.status = if s.language.phase == .Starting { "The Blood language server is still starting" } else { "The Blood language server does not know this file" }
+        return
+    }
+    if s.language.jump is .Some(old) { s.language.say(ide_lsp.cancel(old.id)) }
+    s.status = "Looking for the definition…"
+    s.language.say(ide_lsp.definition(asked.id, s.language.told[s.language.told_at(asked.doc) ?? 0u64].uri, s.spot_of(word.start)))
+    s.language.jump = .Some(asked)
+}
+
+/// Messages of the problems at a place in the shown file.
+fn App.problems_at(s: App, at: ide_text.Position) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.docs[s.active].path.len() == 0u64 { return out }
+    let .Some(k) = s.language.marks_of(s.docs[s.active].path) else { return out }
+    for m in s.language.files[k].marks {
+        let r = m.range
+        if !m.old && !before(at, r.start) && (before(at, r.end) || at == r.start) { out.push(m.message.clone()) }
+    }
+    out
+}
+
+/// What the mouse is on: the start of a name, or a place with a problem.
+fn App.name_under(s: App, x: f32, y: f32) -> Option<ide_text.Position> {
+    let d = s.docs[s.active]
+    let row = ide_editor.line_at_y(d.vp, std.f64.max(y.to_f64(), 0.0), s.metrics)
+    if y < 0.0 || row >= d.buffer.line_count() || x.to_f64() < s.gutter() || s.welcome() { return .None }
+    let at = s.position_at(x, y)
+    let text = d.buffer.line(at.line)
+    // Nothing is said about the empty space after a line.
+    let end = ide_editor.caret_x(d.vp, s.gutter(), ide_editor.cell_at(text, text.len(), d.tab_size), s.metrics)
+    if x.to_f64() > end + s.metrics.char_width { return .None }
+    let word = d.word_at(at)
+    if word.start != word.end { return .Some(word.start) }
+    if s.problems_at(at).len() > 0u64 { .Some(at) } else { .None }
+}
+
+/// Asks for help about what the mouse is on, once it has rested there. Returns true when some shows.
+fn App.want_help(mut s: App) -> bool {
+    let .Some(at) = s.help.over else { return false }
+    if s.help.asked || now() - s.help.since < HOVER_AFTER_NS { return false }
+    s.help.asked = true
+    if s.question is .Some(_) || s.pick is .Some(_) || s.tree.menu is .Some(_) || at.line >= s.docs[s.active].buffer.line_count() { return false }
+    let word = s.docs[s.active].word_at(at)
+    let problems: Vec<str> = []
+    // Each problem that touches the name.
+    for col in word.start.col..std.num.max<u64>(word.end.col, word.start.col + 1u64) { for p in s.problems_at(pos(at.line, col)) { if !problems.contains(p) { problems.push(p.clone()) } } }
+    if s.docs[s.active].is_blood() && word.start != word.end {
+        if s.ask_about(word.start) is .Some(asked) {
+            s.language.say(ide_lsp.hover(asked.id, s.language.told[s.language.told_at(asked.doc) ?? 0u64].uri, s.spot_of(word.start)))
+            s.language.help = .Some(asked)
+        }
+    }
+    if problems.len() == 0u64 { return false }
+    s.help.shown = .Some(HelpBox { doc: s.docs[s.active].id, at, problems })
+    true
+}
+
+fn App.drop_help(mut s: App) {
+    s.help = Help {}
+    if std.mem.take(mut s.language.help) is .Some(old) { s.language.say(ide_lsp.cancel(old.id)) }
+}
+
+fn App.take_problems(mut s: App, uri: str, version: Option<u64>, move problems: Vec<ide_lsp.Problem>) {
+    let .Some(path) = ide_lsp.path_of(uri) else { return }
+    let shown: Option<u64> = .None
+    for i in 0u64..s.docs.len() { if s.docs[i].path.len() > 0u64 && same_file(s.docs[i].path, path) { shown = .Some(i) } }
+    if shown is .Some(i) {
+        if s.language.told_at(s.docs[i].id) is .Some(k) {
+            if version is .Some(n) && n != s.language.told[k].version { return }
+            s.language.told[k].sent_at = 0u64
+            // The text went on, so these places are wrong by now. The next version brings new ones.
+            if s.language.told[k].revision != s.docs[i].buffer.revision() { return }
+        }
+        path = s.docs[i].path.clone()
+    }
+    let marks: Vec<Mark> = []
+    for p in problems {
+        if marks.len() >= MAX_MARKS { break }
+        let range = if shown is .Some(i) { ide_editor.Range { start: s.language.place_in(s.docs[i], p.start), end: s.language.place_in(s.docs[i], p.end) } } else { ide_editor.Range { start: pos(p.start.line, p.start.character), end: pos(p.end.line, p.end.character) } }
+        marks.push(Mark { range, severity: if p.severity <= 1u64 { .Error } else if p.severity == 2u64 { .Warning } else { .Info }, message: p.message.clone() })
+    }
+    marks.sort_by(|a, b| if before(a.range.start, b.range.start) { .Less } else if before(b.range.start, a.range.start) { .Greater } else { .Equal })
+    let kept: Vec<FileMarks> = []
+    for f in move std.mem.take(mut s.language.files) { if !same_file(f.path, path) { kept.push(move f) } }
+    if marks.len() > 0u64 { kept.push(FileMarks { path, marks }) }
+    kept.sort_by(|a, b| if a.path < b.path { .Less } else if b.path < a.path { .Greater } else { .Equal })
+    s.language.files = move kept
+    if shown is .Some(i) { s.docs[i].marked = .Some(s.docs[i].buffer.revision()); s.docs[i].marked_lines = s.docs[i].buffer.line_count(); s.draw_marks(i) }
+    s.clamp_problems()
+}
+
+/// Whether the answer is to this question, and the text is still the one it was about.
+fn App.answers(s: App, asked: Option<Asked>, id: u64) -> bool {
+    let .Some(q) = asked else { return false }
+    let d = s.docs[s.active]
+    q.id == id && q.doc == d.id && q.revision == d.buffer.revision()
+}
+
+/// Takes in what the server says.
+fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
+    if answer.run != s.language.run { return }
+    match move answer.event {
+        .Ready { utf8 } => {
+            s.language.utf8 = utf8
+            s.language.phase = .Ready
+            s.language.say(ide_lsp.initialized())
+            s.tell_files()
+        }
+        .Problems { uri, version, problems } => s.take_problems(uri, version, move problems)
+        .Hover { id, text } => {
+            let fits = s.answers(s.language.help, id)
+            if s.language.help is .Some(q) && q.id == id { s.language.help = .None; if fits { s.show_help(q.at, text) } }
+        }
+        .Places { id, places } => {
+            let fits = s.answers(s.language.jump, id)
+            if s.language.jump is .Some(q) && q.id == id {
+                s.language.jump = .None
+                s.status = if places.len() == 0u64 { "No definition found" } else { "" }
+                if fits && places.len() > 0u64 {
+                    if ide_lsp.path_of(places[0u64].uri) is .Some(path) { s.requests.push(.GoTo { path, line: places[0u64].start.line, character: places[0u64].start.character }) } else { s.status = "The definition is not in a file" }
+                }
+            }
+        }
+        .Nothing { id } => {
+            if s.language.help is .Some(q) && q.id == id { s.language.help = .None }
+            if s.language.jump is .Some(q) && q.id == id { s.language.jump = .None; s.status = "No definition found" }
+        }
+        .Asks { id, .. } => s.language.say(ide_lsp.refuse(id))
+        .Other => {}
+        .Stopped { why } => {
+            let steady = now() - s.language.started > STEADY_NS
+            if s.language.jump is .Some(_) { s.status = "" }
+            s.language.phase = .Failed
+            s.language.told.clear()
+            s.language.help = .None
+            s.language.jump = .None
+            s.drop_marks(.None)
+            if steady { s.restart_language() } else { s.status = "The Blood language server stopped: ${why}. Run \"Blood: Restart Language Server\" to try again." }
+        }
+    }
+}
+
+fn App.show_help(mut s: App, at: ide_text.Position, text: str) {
+    if s.help.over != .Some(at) { return }
+    let shown = std.mem.take(mut s.help.shown) ?? HelpBox { doc: s.docs[s.active].id, at }
+    shown.text = text.clone()
+    s.help.shown = .Some(move shown)
+}
+
+/// Does what is due for the server. Returns true when something on screen changed.
+fn App.tend_language(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let status = s.status.clone()
+    s.choose_language()
+    if s.language.phase == .Ready { s.tell_files() }
+    s.want_help() || status != s.status
+}
+
+/// Swaps messages with the thread of the server. Returns true when something came.
+fn App.swap_language(mut s: App, asks: std.sync.Channel<ide_lsp.Ask>, answers: std.sync.Channel<ide_lsp.Answer>) -> bool {
+    let changed = false
+    while answers.try_recv() is .Ok(answer) { s.hear_server(move answer); changed = true }
+    for ask in move std.mem.take(mut s.language.out) { let _ = asks.try_send(move ask) }
+    if changed { s.settle() }
+    changed
+}
+
+/// Whether the user waits for the server.
+fn App.waits_for_language(s: App) -> bool { s.language.help is .Some(_) || s.language.jump is .Some(_) }
+
+/// Opens a file at a place the server named.
+fn App.go_to(mut s: App, path: str, line: u64, character: u64) needs { std.sys.Fs } {
+    if !s.reach(path) { return }
+    let at = s.language.place_in(s.docs[s.active], ide_lsp.Spot { line, character })
+    s.go_to_place(at.line + 1u64, 1u64)
+    let i = s.active
+    s.docs[i].move_to(at, false)
+    s.trail.jumped = true
+    s.reveal_caret()
+    s.refocus = true
+}
+
+fn App.go_to_column(mut s: App, path: str, line: u64, column: u64) needs { std.sys.Fs } {
+    if !s.reach(path) { return }
+    let i = s.active
+    let at = std.num.min<u64>(line, s.docs[i].buffer.line_count() - 1u64)
+    s.show_line(at, 0u64)
+    s.docs[i].move_to(pos(at, std.num.min<u64>(column, s.docs[i].buffer.line_len(at))), false)
+    s.trail.jumped = true
+    s.reveal_caret()
+    s.refocus = true
+}
+
+/// Opens a file and shows it. False when that failed, and the status bar says why.
+fn App.reach(mut s: App, path: str) -> bool needs { std.sys.Fs } {
+    s.open_path(path)
+    s.find.jump = .None
+    s.focus = .Editor
+    s.refocus = true
+    same_file(s.docs[s.active].path, path) || s.tab_of(path) == .Some(s.active)
+}

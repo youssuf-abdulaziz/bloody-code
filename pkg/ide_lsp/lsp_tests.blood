@@ -1,0 +1,100 @@
+namespace ide_lsp
+
+test "paths become addresses and come back" {
+    for (path, uri) in [("/home/a b/é#.blood", "file:///home/a%20b/%C3%A9%23.blood"), ("D:\\Projects\\x y\\m.blood", "file:///D:/Projects/x%20y/m.blood"), ("\\\\nas\\share\\m.blood", "file://nas/share/m.blood")] {
+        assert uri_of(path) == uri
+        assert path_of(uri) == .Some(path.clone())
+    }
+    assert path_of("file:///d%3A/m.blood") == .Some("d:\\m.blood")
+    assert path_of("file:///a%2") == .Some("/a%2")
+    assert path_of("untitled:1") is .None
+}
+
+test "messages are cut at the right place however they arrive" {
+    let whole = "${frame("{\"é\":1}")}content-type: x\r\nCONTENT-LENGTH: 2\r\n\r\n{}${frame("")}"
+    let bytes = std.bytes.of_str(whole)
+    for step in 1u64..bytes.len() + 1u64 {
+        let f = Frames {}
+        let got: Vec<str> = []
+        let at = 0u64
+        while at < bytes.len() {
+            let end = std.num.min<u64>(at + step, bytes.len())
+            f.push(bytes[at..end])
+            at = end
+            while f.next()? is .Some(body) { got.push(body) }
+        }
+        assert got == ["{\"é\":1}", "{}", ""]
+    }
+}
+
+fn broken(text: str) -> bool {
+    let f = Frames {}
+    f.push(std.bytes.of_str(text))
+    try { let _ = f.next()?; false } catch { NotFramed { .. } => true }
+}
+
+test "something that is not the protocol is an error, not a wait without end" {
+    assert broken("Hello\r\n\r\n")
+    assert broken("Content-Length: -1\r\n\r\n")
+    assert broken("Content-Length: 99999999999999999999999\r\n\r\n")
+    assert broken("x".repeat(9000u64))
+    assert !broken("Content-Len")
+}
+
+fn show(body: str) -> str fails { std.json.Bad } { "${Event.read(body)?}" }
+
+test "answers are told apart by what is in them" {
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-8\"}}}")? is .Ready { utf8: true }
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{}}}")? is .Ready { utf8: false }
+    assert Event.read("{\"id\":1,\"error\":{\"code\":1,\"message\":\"no\"}}")? is .Stopped { .. }
+    assert Event.read("{\"id\":7,\"error\":{\"code\":1,\"message\":\"no\"}}")? is .Nothing { id: 7u64 }
+    assert Event.read("{\"id\":7,\"result\":null}")? is .Nothing { .. }
+    assert Event.read("{\"id\":\"a\",\"result\":null}")? is .Other
+    assert Event.read("{\"id\":\"a\",\"method\":\"window/x\"}")? is .Asks { id: "\"a\"", .. }
+    let .Hover { text, .. } = Event.read("{\"id\":2,\"result\":{\"contents\":[\"a\",{\"language\":\"blood\",\"value\":\"b\"}]}}")? else { assert false; return }
+    assert text == "a\n\n```blood\nb\n```"
+    let spot = "{\"start\":{\"line\":3,\"character\":4},\"end\":{\"line\":3,\"character\":9}}"
+    for body in ["{\"uri\":\"u\",\"range\":${spot}}", "[{\"uri\":\"u\",\"range\":${spot}}]", "[{\"targetUri\":\"u\",\"targetRange\":${spot},\"targetSelectionRange\":${spot}}]"] {
+        let .Places { places, .. } = Event.read("{\"id\":2,\"result\":${body}}")? else { assert false; return }
+        assert places == [Place { uri: "u", start: Spot { line: 3, character: 4 } }]
+    }
+    let .Problems { version, problems, .. } = Event.read("{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"u\",\"version\":2,\"diagnostics\":[{\"range\":${spot},\"message\":\"m\",\"code\":5}]}}")? else { assert false; return }
+    assert version == .Some(2u64) && problems == [Problem { start: Spot { line: 3, character: 4 }, end: Spot { line: 3, character: 9 }, severity: 1, message: "m", code: "5" }]
+}
+
+test "text in a message is written as JSON" {
+    let c = std.json.Cursor.new(std.bytes.of_str(did_open("u", "blood", 1u64, "a\"\n\té")))
+    assert c.field("params")?.field("textDocument")?.field("text")?.as_str()? == "a\"\n\té"
+    let i = std.json.Cursor.new(std.bytes.of_str(initialize("/a", 4u64)))
+    assert i.field("params")?.field("rootUri")?.as_str()? == "file:///a"
+}
+
+fn heard(answers: std.sync.Channel<Answer>) -> Answer {
+    try { answers.recv()? } catch { std.sync.ChannelClosed { .. } => Answer { run: 0, event: .Other } }
+}
+
+test "a server runs beside us, and its end is told" {
+    // Needs a shell.
+    if std.os.target() is .Windows { return }
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host } {
+        let asks: std.sync.Channel<Ask> = std.sync.Channel.new(0u64)
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.new(0u64)
+        let script = "read a; read b; printf 'Content-Length: 22\\r\\n\\r\\n{\"id\":5,\"result\":null}'; head -c 0"
+        scope {
+            let t = fork { serve(asks, answers) }
+            let _ = asks.send(.Start { run: 1, program: "/bin/sh", args: ["-c", script], folder: "/" })
+            let _ = asks.send(.Say { run: 1, body: "{}" })
+            assert heard(answers).event is .Nothing { id: 5u64 }
+            assert heard(answers).event is .Stopped { .. }
+            let _ = asks.send(.Start { run: 2, program: "/no/such/program", args: [], folder: "/" })
+            let last = heard(answers)
+            assert last.run == 2u64 && last.event is .Stopped { .. }
+            // One that does not listen is ended.
+            let _ = asks.send(.Start { run: 3, program: "/bin/sh", args: ["-c", "sleep 60"], folder: "/" })
+            asks.close()
+            t.join_ok()
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+    }
+}

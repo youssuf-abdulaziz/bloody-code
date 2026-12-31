@@ -1,0 +1,176 @@
+namespace ide_lsp
+
+/// A place in a text. `character` counts bytes or UTF-16 units, as agreed at the start.
+@derive(Copy, Eq, Show)
+pub struct Spot {
+    pub line: u64
+    pub character: u64
+}
+
+@derive(Eq, Show)
+pub struct Place {
+    pub uri: str
+    pub start: Spot
+}
+
+@derive(Eq, Show)
+pub struct Problem {
+    pub start: Spot
+    pub end: Spot
+    /// 1 is an error, 2 a warning, 3 information and 4 a hint.
+    pub severity: u64
+    pub message: str
+    pub code: str
+}
+
+/// What a server said.
+@derive(Show)
+pub enum Event {
+    /// The answer to `initialize`. With `utf8` characters are bytes.
+    Ready { utf8: bool }
+    /// Help about a place in the text, in Markdown.
+    Hover { id: u64, text: str }
+    /// Where something is defined.
+    Places { id: u64, places: Vec<Place> }
+    /// The answer to a question it knows nothing about, or could not answer.
+    Nothing { id: u64 }
+    /// All problems of one file, in place of those before.
+    Problems { uri: str, version: Option<u64>, problems: Vec<Problem> }
+    /// It asks something. `id` is written as it came.
+    Asks { id: str, method: str }
+    /// Not for us.
+    Other
+    /// The server is gone.
+    Stopped { why: str }
+}
+
+pub const INITIALIZE_ID: u64 = 1
+
+priv fn quoted(text: str) -> str { std.json.encode(text) }
+
+priv fn note(method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"${method}\",\"params\":${params}}" }
+
+priv fn request(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"${method}\",\"params\":${params}}" }
+
+/// The first message. The server stops by itself when `process` ends.
+pub fn initialize(root: str, process: u64) -> str {
+    let uri = quoted(uri_of(root))
+    let can = "{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"publishDiagnostics\":{\"versionSupport\":true}}}"
+    request(INITIALIZE_ID, "initialize", "{\"processId\":${process},\"clientInfo\":{\"name\":\"Bloody Code\"},\"rootUri\":${uri},\"workspaceFolders\":[{\"uri\":${uri},\"name\":\"root\"}],\"capabilities\":${can}}")
+}
+
+pub fn initialized() -> str { note("initialized", "{}") }
+
+pub fn did_open(uri: str, language: str, version: u64, text: str) -> str {
+    note("textDocument/didOpen", "{\"textDocument\":{\"uri\":${quoted(uri)},\"languageId\":${quoted(language)},\"version\":${version},\"text\":${quoted(text)}}}")
+}
+
+/// Sends the whole text again.
+pub fn did_change(uri: str, version: u64, text: str) -> str {
+    note("textDocument/didChange", "{\"textDocument\":{\"uri\":${quoted(uri)},\"version\":${version}},\"contentChanges\":[{\"text\":${quoted(text)}}]}")
+}
+
+pub fn did_save(uri: str) -> str { note("textDocument/didSave", "{\"textDocument\":{\"uri\":${quoted(uri)}}}") }
+
+pub fn did_close(uri: str) -> str { note("textDocument/didClose", "{\"textDocument\":{\"uri\":${quoted(uri)}}}") }
+
+priv fn at_place(uri: str, at: Spot) -> str { "{\"textDocument\":{\"uri\":${quoted(uri)}},\"position\":{\"line\":${at.line},\"character\":${at.character}}}" }
+
+pub fn hover(id: u64, uri: str, at: Spot) -> str { request(id, "textDocument/hover", at_place(uri, at)) }
+
+pub fn definition(id: u64, uri: str, at: Spot) -> str { request(id, "textDocument/definition", at_place(uri, at)) }
+
+pub fn cancel(id: u64) -> str { note("$/cancelRequest", "{\"id\":${id}}") }
+
+/// Says no to something the server asked, with `id` as it came.
+pub fn refuse(id: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":-32601,\"message\":\"Not supported\"}}" }
+
+priv fn shutdown() -> str { "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"shutdown\"}" }
+
+priv fn exit() -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}" }
+
+priv fn read_spot(c: std.json.Cursor) -> Spot fails { std.json.Bad } {
+    Spot { line: c.field("line")?.as_u64()?, character: c.field("character")?.as_u64()? }
+}
+
+/// One place, as a location or as a link to one.
+priv fn read_place(c: std.json.Cursor) -> Place fails { std.json.Bad } {
+    if c.opt_str("targetUri")? is .Some(uri) { return Place { uri, start: read_spot(c.field("targetSelectionRange")?.field("start")?)? } }
+    Place { uri: c.field("uri")?.as_str()?, start: read_spot(c.field("range")?.field("start")?)? }
+}
+
+/// Marked text comes as a string, as an object with a `value`, or as a list of these.
+priv fn read_marked(c: std.json.Cursor, mut out: str) fails { std.json.Bad } {
+    match c.kind()? {
+        .Str => {
+            if out.len() > 0u64 { out.push("\n\n") }
+            out.push(c.as_str()?)
+        }
+        .Object => {
+            let value = c.str_or("value", "")?
+            if out.len() > 0u64 { out.push("\n\n") }
+            if c.opt_str("language")? is .Some(language) { out.push("```${language}\n${value}\n```") } else { out.push(value) }
+        }
+        .Array => { let list = c; while list.next_elem()? is .Some(one) { read_marked(one, mut out)? } }
+        _ => {}
+    }
+}
+
+priv fn read_result(id: u64, c: std.json.Cursor) -> Event fails { std.json.Bad } {
+    let kind = c.kind()?
+    if kind is .Array {
+        let places: Vec<Place> = []
+        let list = c
+        while list.next_elem()? is .Some(one) { places.push(read_place(one)?) }
+        return .Places { id, places }
+    }
+    if !(kind is .Object) { return .Nothing { id } }
+    if c.opt_field("capabilities")? is .Some(can) { return .Ready { utf8: can.str_or("positionEncoding", "utf-16")? == "utf-8" } }
+    if c.opt_field("contents")? is .Some(contents) {
+        let text = ""
+        read_marked(contents, mut text)?
+        return if text.trim().len() == 0u64 { .Nothing { id } } else { .Hover { id, text } }
+    }
+    if c.opt_field("uri")? is .Some(_) || c.opt_field("targetUri")? is .Some(_) { return .Places { id, places: [read_place(c)?] } }
+    .Nothing { id }
+}
+
+priv fn read_problems(c: std.json.Cursor) -> Event fails { std.json.Bad } {
+    let problems: Vec<Problem> = []
+    let list = c.field("diagnostics")?
+    while list.next_elem()? is .Some(one) {
+        let range = one.field("range")?
+        let code = match one.opt_field("code")? {
+            .Some(k) => if k.kind()? is .Str { k.as_str()? } else { std.text.from_utf8_lossy(k.raw()?) }
+            .None => ""
+        }
+        problems.push(Problem {
+            start: read_spot(range.field("start")?)?
+            end: read_spot(range.field("end")?)?
+            severity: one.u64_or("severity", 1u64)?
+            message: one.str_or("message", "")?
+            code
+        })
+    }
+    .Problems { uri: c.field("uri")?.as_str()?, version: c.opt_u64("version")?, problems }
+}
+
+/// Reads one message.
+pub fn Event.read(body: str) -> Event fails { std.json.Bad } {
+    let c = std.json.Cursor.new(std.bytes.of_str(body))
+    let id = c.opt_field("id")?
+    if c.opt_str("method")? is .Some(method) {
+        if id is .Some(k) { return .Asks { id: std.text.from_utf8_lossy(k.raw()?), method } }
+        if method == "textDocument/publishDiagnostics" { return read_problems(c.field("params")?)? }
+        return .Other
+    }
+    let .Some(k) = id else { return .Other }
+    // Our own numbers. Another kind of id belongs to nobody.
+    if !(k.kind()? is .Number) { return .Other }
+    let n = k.as_u64()?
+    let .Some(result) = c.get_field("result")? else {
+        if n == INITIALIZE_ID { return .Stopped { why: "it could not start for this folder" } }
+        return .Nothing { id: n }
+    }
+    read_result(n, result)?
+}

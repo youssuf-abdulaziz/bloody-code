@@ -271,6 +271,9 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
     match q {
         .Open => s.open_files()
         .OpenFolder => s.choose_folder()
+        .GoTo { path, line, character } => s.go_to(path, line, character)
+        .GoToColumn { path, line, column } => s.go_to_column(path, line, column)
+        .Travel { back } => s.travel(back)
         .OpenSettings { project } => s.open_settings(project)
         .SwitchFolder { path } => s.switch_folder(path)
         .OpenFromTree { path, keep } => s.open_from_tree(path, keep)

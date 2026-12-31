@@ -133,7 +133,7 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
     // This one is drawn first, which can go wrong too.
     if space.shown.len() > 0u64 { std.sys.Fs.write(s.opening_mark(), std.bytes.of_str(s.docs[s.active].path)) ?? () }
     s.set_sidebar(space.sidebar)
-    s.terminal_open = space.terminal
+    s.terminal_open = space.terminal && !s.problems_open
     s.focus = if s.welcome() && s.tree.root.len() > 0u64 && s.sidebar_open { .Tree } else { .Editor }
     s.refocus = true
     s.relayout()

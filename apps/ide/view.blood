@@ -10,9 +10,11 @@ fn editor_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
         .Focus => .Send(.TookFocus { pane: .Editor })
         .Blur => .Send(.EditorBlur)
         .Down { button, clicks } => {
+            if button is .Left && e.mods.cmd && clicks == 1u32 { return .Send(.EditorJump { x: e.x, y: e.y }) }
             if button is .Left { .Send(.EditorDown { x: e.x, y: e.y, clicks, extend: e.mods.shift }) } else { .Take }
         }
         .Up { .. } | .Cancel => .Send(.EditorUp)
+        .Leave => .Send(.EditorLeave)
         .Wheel { dx, dy, precise } => .Send(.EditorWheel { dx, dy, precise })
         _ => .Pass
     }
@@ -176,6 +178,8 @@ fn draw_status(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         v.text("format", "${if f.bom { "UTF-8 with BOM" } else { "UTF-8" }}   ${if f.crlf { "CRLF" } else { "LF" }}", text)
         v.button_styled("files", "Files", button, .ToggleSidebar)
         v.button_styled("terminal", "Terminal", button, .ToggleTerminal)
+        let (errors, warnings) = s.language.counts()
+        if s.language.phase != .Off { v.button_styled("problems", "Errors: ${errors}   Warnings: ${warnings}", button, .ToggleProblems) }
         v.text("message", s.status_text(), text)
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
@@ -334,9 +338,19 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     v.key(.Char { ch: 'f' }, ctrl, .Find { act: .Open { replace: false } })
     // Cmd+H hides the app on macOS.
     if std.os.target() is .MacOs { v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Find { act: .Open { replace: true } }) } else { v.key(.Char { ch: 'h' }, ctrl, .Find { act: .Open { replace: true } }) }
+    v.key(.F { n: 12u8 }, ui.Mods {}, .GoToDefinition)
+    v.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .ToggleProblems)
+    // As in VS Code, where Option+Left moves by word on macOS.
+    if std.os.target() is .MacOs {
+        v.key(.Char { ch: '-' }, ui.Mods { ctrl: true }, .Travel { back: true })
+        v.key(.Char { ch: '-' }, ui.Mods { ctrl: true, shift: true }, .Travel { back: false })
+    } else {
+        v.key(.Left, ui.Mods { opt: true }, .Travel { back: true })
+        v.key(.Right, ui.Mods { opt: true }, .Travel { back: false })
+    }
     v.key(.F { n: 3u8 }, ui.Mods {}, .Find { act: .Next })
     v.key(.F { n: 3u8 }, ui.Mods { shift: true }, .Find { act: .Previous })
-    if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
+    if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
     let root = v.style(ui.Style { bg: .Some(color(t.canvas)) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
@@ -354,16 +368,22 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
                         // The keyboard is always here while tabs are chosen, and only its owner hears this.
                         if s.cycle is .Some(_) && e.kind is .Mods && !(e.mods.cmd || e.mods.ctrl) { return .Send(.EndCycle) }
                         // A captured pointer moving is a drag; an uncaptured one is only passing over.
+                        if e.kind is .Move && !s.dragging {
+                            // Told only when it is on another name, because every message draws the window again.
+                            return if s.name_under(e.x, e.y) != s.help.over { .Send(.EditorHover { x: e.x, y: e.y }) } else { .Pass }
+                        }
+                        if e.kind is .Leave && s.help.over is .None { return .Pass }
                         if e.kind is .Move && s.dragging { .Send(.EditorDrag { x: e.x, y: e.y }) } else { editor_reply(move e) }
                     })
-                    if s.terminal_open {
-                        let head = v.style(ui.Style { bg: .Some(color(t.surface)) })
-                        let title = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_primary)) })
+                    if s.problems_open {
                         v.col("panel", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_H } }) { mut v =>
-                            v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_HEAD_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: head }) { mut v =>
-                                v.text("title", "TERMINAL  ${s.terminal_name}", title)
-                            }
-                            v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+                            draw_panel_head(s, t, mut v)
+                            draw_problems(s, t, mut v)
+                        }
+                    }
+                    if s.terminal_open {
+                        v.col("panel", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_H } }) { mut v =>
+                            draw_panel_head(s, t, mut v)
                             v.stack(TERMINAL_KEY, ui.Box { w: .Fill, h: .Fill }) { mut v =>
                                 terminal(mut v)
                                 if s.terminal_asks {
@@ -380,6 +400,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
             draw_status(s, t, mut v)
         }
         if s.find.open { draw_find(s, t, mut v) }
+        if s.help.shown is .Some(h) { draw_help(s, h, t, mut v) }
         if s.tree.menu is .Some(m) { draw_menu(m, t, mut v) }
         if s.pick is .Some(p) { draw_pick(s, p, t, mut v) }
         if s.question is .Some(q) { draw_question(s, q, t, mut v) }

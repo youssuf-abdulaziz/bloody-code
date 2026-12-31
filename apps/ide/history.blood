@@ -1,0 +1,71 @@
+namespace ide
+
+// Going back to where the caret was, and forward again.
+
+/// Moving further than this many lines is worth going back from.
+const FAR_LINES: u64 = 10u64
+const MAX_STOPS: u64 = 50u64
+
+struct Stop {
+    doc: u64
+    path: str
+    at: ide_text.Position
+}
+
+struct Trail {
+    back: Vec<Stop> = []
+    ahead: Vec<Stop> = []
+    now: Option<Stop> = .None
+    /// The caret was sent somewhere, so that even a short way counts.
+    jumped: bool = false
+}
+
+fn App.here(s: App) -> Stop { let d = s.docs[s.active]; Stop { doc: d.id, path: d.path.clone(), at: d.caret } }
+
+fn is_near(a: Stop, b: Stop) -> bool { a.doc == b.doc && (if a.at.line > b.at.line { a.at.line - b.at.line } else { b.at.line - a.at.line }) <= FAR_LINES }
+
+fn is_same_line(a: Stop, b: Stop) -> bool { a.doc == b.doc && a.at.line == b.at.line }
+
+/// Remembers the place the caret left, when it went to another file or far away.
+fn App.note_place(mut s: App) {
+    // A tab that is only passed on the way to another does not count.
+    if s.cycle is .Some(_) { return }
+    let here = s.here()
+    let jumped = std.mem.replace(mut s.trail.jumped, false)
+    if std.mem.take(mut s.trail.now) is .Some(last) {
+        // The blank tab at the start is no place to go back to.
+        if (if jumped { !is_same_line(last, here) } else { !is_near(last, here) }) && (last.path.len() > 0u64 || s.index_of(last.doc) is .Some(_)) {
+            s.trail.ahead.clear()
+            s.trail.back.push(move last)
+            if s.trail.back.len() > MAX_STOPS { let _ = s.trail.back.remove(0u64) ?? s.here() }
+        }
+    }
+    s.trail.now = .Some(move here)
+}
+
+fn take_last(mut list: Vec<Stop>) -> Option<Stop> { try { .Some(list.pop()?) } catch { std.NotFound { .. } => .None } }
+
+/// Goes to the place before this one, or forward again. Files that were closed open again.
+fn App.travel(mut s: App, back: bool) needs { std.sys.Fs } {
+    let from = s.here()
+    loop {
+        let .Some(stop) = (if back { take_last(mut s.trail.back) } else { take_last(mut s.trail.ahead) }) else { return }
+        if is_same_line(stop, from) { continue }
+        if s.index_of(stop.doc) is .Some(i) { s.select_tab(i) } else {
+            // It is gone, or it never was a file.
+            if stop.path.len() == 0u64 || !(std.sys.Fs.exists(stop.path) ?? false) { continue }
+            s.open_path(stop.path)
+            if s.docs[s.active].path != stop.path { continue }
+        }
+        let i = s.active
+        let line = std.num.min<u64>(stop.at.line, s.docs[i].buffer.line_count() - 1u64)
+        s.show_line(line, 0u64)
+        s.docs[i].move_to(pos(line, std.num.min<u64>(stop.at.col, s.docs[i].buffer.line_len(line))), false)
+        s.reveal_caret()
+        if back { s.trail.ahead.push(move from) } else { s.trail.back.push(move from) }
+        s.trail.now = .Some(s.here())
+        s.focus = .Editor
+        s.refocus = true
+        return
+    }
+}

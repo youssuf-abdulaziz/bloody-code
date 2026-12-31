@@ -1,0 +1,203 @@
+namespace ide
+
+const TEXT: str = "fn one() {}\n\nfn two() {\n    one()\n    let é = wrong\n}\n"
+
+/// A window with a Blood project open and a server that is ready.
+fn blood_project() -> Bench needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/w/app")?
+    std.sys.Fs.make_dir_all("/other")?
+    std.sys.Fs.write("/w/workspace.blood", std.bytes.of_str("Workspace {}\n"))?
+    std.sys.Fs.write("/w/app/package.blood", std.bytes.of_str("Package {}\n"))?
+    std.sys.Fs.write("/w/app/m.blood", std.bytes.of_str(TEXT))?
+    std.sys.Fs.write("/w/app/n.blood", std.bytes.of_str("\n".repeat(60u64)))?
+    std.sys.Fs.write("/other/x.blood", std.bytes.of_str("fn x() {}\n"))?
+    let b = started(["/w/app/m.blood"])
+    b.s.language.phase = .Starting
+    b.s.language.run = 1u64
+    b.s.language.program = "blood"
+    b.s.language.root = "/w"
+    b.hear(.Ready { utf8: true })
+    b
+}
+
+fn Bench.hear(mut b: Bench, move event: ide_lsp.Event) {
+    b.s.hear_server(ide_lsp.Answer { run: b.s.language.run, event: move event })
+    b.s.settle()
+}
+
+/// What was sent since the last time.
+fn Bench.sent(mut b: Bench) -> str {
+    let out = ""
+    for ask in move std.mem.take(mut b.s.language.out) { if ask is .Say { body, .. } { out.push(body); out.push("\n") } }
+    out
+}
+
+fn problem(line: u64, from: u64, to: u64, message: str) -> ide_lsp.Problem {
+    ide_lsp.Problem { start: ide_lsp.Spot { line, character: from }, end: ide_lsp.Spot { line, character: to }, severity: 1, message: message.clone(), code: "" }
+}
+
+fn Bench.marks(b: Bench) -> Vec<ide_editor.Range> {
+    let out: Vec<ide_editor.Range> = []
+    for d in b.s.docs[b.s.active].decorations.diagnostics { out.push(d.range) }
+    out
+}
+
+fn on_line(line: u64, from: u64, to: u64) -> ide_editor.Range { ide_editor.Range { start: pos(line, from), end: pos(line, to) } }
+
+test "a file belongs to the workspace above it, or else to its package" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let _ = blood_project()?
+        assert blood_root("/w/app/m.blood") == .Some("/w")
+        assert blood_root("/other/x.blood") is .None
+        std.sys.Fs.write("/other/package.blood", [])?
+        assert blood_root("/other/x.blood") == .Some("/other")
+    }
+}
+
+test "problems are underlined, and stay at their lines until the server has looked again" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        assert b.sent().contains("didOpen")
+        let uri = "file:///w/app/m.blood"
+        b.hear(.Problems { uri: uri.clone(), version: .Some(1u64), problems: [problem(4, 13, 18, "unknown name"), problem(3, 4, 7, "why")] })
+        assert b.marks() == [on_line(3, 4, 7), on_line(4, 13, 18)]
+        assert b.s.language.counts() == (2u64, 0u64)
+        // New lines above move them, and one that is edited is not shown.
+        b.key(.Enter, ui.Mods {})
+        b.key(.Enter, ui.Mods {})
+        assert b.marks() == [on_line(5, 4, 7), on_line(6, 13, 18)]
+        b.key(.Backspace, ui.Mods {})
+        assert b.marks() == [on_line(4, 4, 7), on_line(5, 13, 18)]
+        for _ in 0u64..3u64 { b.key(.Down, ui.Mods {}) }
+        b.key(.Space, ui.Mods {})
+        assert b.marks() == [on_line(5, 13, 18)]
+        // An answer about older text is of no use.
+        b.hear(.Problems { uri: uri.clone(), version: .Some(1u64), problems: [] })
+        assert b.marks().len() == 1u64
+        // Text goes out once typing pauses.
+        b.s.tell_files()
+        b.s.tell_files()
+        assert b.sent() == ""
+        b.s.language.told[0].latest_at = 0u64
+        b.s.tell_files()
+        assert b.sent().contains("didChange")
+        b.hear(.Problems { uri: uri.clone(), version: .Some(2u64), problems: [] })
+        assert b.marks().len() == 0u64 && b.s.problem_count() == 0u64
+    }
+}
+
+test "F12 goes to a definition in another file, and Alt+Left comes back" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.click(5.0, 3.0, false)
+        let _ = b.sent()
+        b.key(.F { n: 12u8 }, ui.Mods {})
+        assert b.sent().contains("\"position\":{\"line\":3,\"character\":4}")
+        let id = b.s.language.last_id
+        // An older question does not count.
+        b.hear(.Places { id: id - 1u64, places: [] })
+        assert b.s.status.contains("Looking")
+        b.hear(.Places { id, places: [ide_lsp.Place { uri: "file:///w/app/n.blood", start: ide_lsp.Spot { line: 40, character: 9 } }] })
+        for q in move std.mem.take(mut b.s.requests) { serve_file(mut b.s, q) }
+        b.s.settle()
+        assert b.s.docs[b.s.active].path == "/w/app/n.blood" && b.caret() == (40u64, 0u64) && b.s.status == ""
+        b.key(.Left, ui.Mods { opt: true })
+        for q in move std.mem.take(mut b.s.requests) { serve_file(mut b.s, q) }
+        b.s.settle()
+        assert b.s.docs[b.s.active].path == "/w/app/m.blood" && b.caret().0 == 3u64
+        b.key(.Right, ui.Mods { opt: true })
+        for q in move std.mem.take(mut b.s.requests) { serve_file(mut b.s, q) }
+        assert b.s.docs[b.s.active].path == "/w/app/n.blood" && b.caret() == (40u64, 0u64)
+    }
+}
+
+test "a short jump to a definition can be undone too, and a short walk does not count" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        for _ in 0u64..3u64 { b.key(.Down, ui.Mods {}) }
+        b.s.go_to("/w/app/m.blood", 0u64, 3u64)
+        b.s.settle()
+        b.s.travel(true)
+        b.s.settle()
+        assert b.caret().0 == 3u64
+        b.s.travel(true)
+        assert b.caret().0 == 3u64
+        b.s.travel(false)
+        assert b.caret() == (0u64, 3u64)
+    }
+}
+
+test "help shows after the mouse rests on a name, and goes away" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.hear(.Problems { uri: "file:///w/app/m.blood", version: .Some(1u64), problems: [problem(4, 13, 18, "unknown name")] })
+        let (x, y) = b.at_cell(14.0, 4.0)
+        b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+        // `é` takes two bytes.
+        assert b.s.help.over == .Some(pos(4, 13))
+        assert !b.s.want_help()
+        b.s.help.since = 0u64
+        assert b.s.want_help()
+        b.hear(.Hover { id: b.s.language.last_id, text: "```blood\nlet wrong\n```\nText **`x`**." })
+        let .Some(h) = b.s.help.shown else { assert false; return }
+        assert h.problems == ["unknown name"] && help_parts(h.text) == [.Code { text: "let wrong" }, .Text { text: "Text x." }]
+        b.frame()
+        b.key(.Escape, ui.Mods {})
+        assert b.s.help.shown is .None
+        // The same place asks again only after moving away. Empty space has no help.
+        let (x, y) = b.at_cell(60.0, 4.0)
+        b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+        assert b.s.help.over is .None
+    }
+}
+
+test "the list of problems goes to one with the keyboard" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.hear(.Problems { uri: "file:///w/app/m.blood", version: .Some(1u64), problems: [problem(4, 13, 18, "unknown name"), problem(3, 4, 7, "why")] })
+        b.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
+        assert b.s.problems_open && b.s.focus == .Problems
+        b.key(.Down, ui.Mods {})
+        b.key(.Down, ui.Mods {})
+        assert b.s.problems.at == 1u64
+        b.key(.Enter, ui.Mods {})
+        for q in move std.mem.take(mut b.s.requests) { serve_file(mut b.s, q) }
+        assert b.caret() == (4u64, 13u64) && b.s.focus == .Editor
+        // The terminal takes the same place.
+        toggle(mut b)
+        assert b.s.terminal_open && !b.s.problems_open
+    }
+}
+
+test "a server that stops is started again when it ran for a while" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.hear(.Problems { uri: "file:///w/app/m.blood", version: .None, problems: [problem(3, 4, 7, "why")] })
+        b.s.language.started = 0u64
+        b.hear(.Stopped { why: "it stopped" })
+        assert b.s.language.phase == .Off && b.marks().len() == 0u64
+        // Nothing is installed here, which is said once.
+        b.s.choose_language()
+        assert b.s.language.phase == .Failed && b.s.status.contains("was not found")
+        b.s.language.started = now()
+        b.hear(.Stopped { why: "it stopped" })
+        assert b.s.status.contains("Restart Language Server")
+        b.s.choose_language()
+        assert b.s.language.phase == .Failed
+    }
+}
+
+test "columns from a server that counts in UTF-16 are turned into ours" {
+    let text = "é😀x"
+    for (col, units) in [(0u64, 0u64), (2u64, 1u64), (6u64, 3u64), (7u64, 4u64)] {
+        assert units_before(text, col) == units && column_after(text, units) == col
+    }
+    assert column_after(text, 99u64) == 7u64
+}
+
+test "long help is cut" {
+    let lines = 2u64
+    assert cut_text("aaaa\nbbbb\ncccc", 10u64, mut lines) == "aaaa\nbbbb…" && lines == 0u64
+    let more = 5u64
+    assert cut_text("abc", 10u64, mut more) == "abc" && more == 4u64
+}
