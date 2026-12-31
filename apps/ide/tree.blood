@@ -74,6 +74,8 @@ struct Tree {
     /// The start of a name that is being typed to go to it, and when its last letter came.
     typed: str = ""
     typed_at: u64 = 0
+    /// One letter is pressed again and again, to go through all rows that begin with it.
+    cycling: bool = false
 }
 
 /// A name typed to go to it ends after this pause.
@@ -320,18 +322,20 @@ fn tree_takes(key: ui.KeyIn, mods: ui.Mods) -> bool {
 fn App.tree_type(mut s: App, text: str) {
     let n = s.tree.rows.len()
     if n == 0u64 || s.tree.edit is .Some(_) { return }
-    if !s.is_naming() { s.tree.typed = "" }
+    if !s.is_naming() { s.tree.typed = ""; s.tree.cycling = false }
     // Space opens the selected file, and only belongs to a name that has begun.
     if s.tree.typed.len() == 0u64 && text.trim().len() == 0u64 { return }
     s.tree.typed_at = now()
     let letter = text.lower()
-    s.tree.typed.push(letter)
+    s.tree.cycling = s.tree.cycling && letter == s.tree.typed
+    if !s.tree.cycling { s.tree.typed.push(letter) }
     let want = s.tree.typed.clone()
     let from = s.tree.row_of(s.tree.selected) ?? (n - 1u64)
     // A longer beginning can still be that of the selected row.
     let found = s.tree.row_named(want, if want == letter { from + 1u64 } else { from })
     if found is .None && want == letter.repeat(want.len() / letter.len()) {
         s.tree.typed = letter.clone()
+        s.tree.cycling = true
         found = s.tree.row_named(letter, from + 1u64)
     }
     if found is .Some(i) { s.tree.select(i, std.num.max<u64>(s.tree_rows(), 1u64)) }
@@ -369,7 +373,8 @@ fn App.next_region(mut s: App, back: bool) {
 }
 
 fn App.tree_key(mut s: App, key: ui.KeyIn) {
-    if key is .Space && s.is_naming() { s.tree_type(" "); return }
+    // Without a name that goes on with a space, it opens the row as always.
+    if key is .Space && s.is_naming() && s.tree.row_named("${s.tree.typed} ", 0u64) is .Some(_) { s.tree_type(" "); return }
     s.tree.typed = ""
     let n = s.tree.rows.len()
     if n == 0u64 { return }

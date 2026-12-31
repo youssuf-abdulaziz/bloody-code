@@ -338,7 +338,7 @@ test "opening another folder drops the questions about the first" {
 test "typing in the tree goes to the row with that name" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.make_dir_all("/w") ?? ()
-        for name in ["apple", "Banana", "berry", "beta", "my apple", "my file", "__init", "__main", "_one"] { put("/w/${name}", "") }
+        for name in ["apple", "Banana", "berry", "beta", "my apple", "my file", "__init", "__main", "_one", "lib", "llm", "log"] { put("/w/${name}", "") }
         let b = opened(["/w"])
         b.read_tree()
         b.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true })
@@ -364,6 +364,15 @@ test "typing in the tree goes to the row with that name" {
         b.key(.Down, ui.Mods {})
         b.key(.Space, ui.Mods {})
         assert b.s.requests.len() == 1u64
+        b.serve()
+        b.type_tree("b")
+        b.key(.Space, ui.Mods {})
+        assert b.s.requests.len() == 1u64
+        b.serve()
+        // A name that begins with the letter twice is only one of those it goes through.
+        let seen: Vec<str> = []
+        for _ in 0u64..5u64 { b.type_tree("l"); seen.push(b.s.tree.rows[b.s.tree.row_of(b.s.tree.selected) ?? 0u64].name.clone()) }
+        assert seen == ["lib", "llm", "log", "lib", "llm"]
     }
 }
 
