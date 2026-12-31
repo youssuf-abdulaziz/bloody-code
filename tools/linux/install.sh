@@ -4,6 +4,7 @@
 #
 #   ./install.sh [--prefix FOLDER]
 set -eu
+unset CDPATH
 prefix=$HOME/.local
 if [ $# -eq 2 ] && [ "$1" = --prefix ]; then prefix=$2; elif [ $# -ne 0 ]; then echo "usage: $0 [--prefix FOLDER]" >&2; exit 2; fi
 mkdir -p "$prefix"
@@ -11,6 +12,7 @@ prefix=$(cd "$prefix" && pwd)
 from=$(cd "$(dirname "$0")" && pwd)
 to=$prefix/lib/bloody-code
 [ -x "$from/bloody-code" ] || { echo "bloody-code is missing. Unpack the whole archive first." >&2; exit 1; }
+[ "$from" != "$to" ] || { echo "This is the place to install to. Unpack the archive somewhere else first. Nothing was changed." >&2; exit 1; }
 if [ -e "$prefix/bin/bloody-code" ] && [ ! -L "$prefix/bin/bloody-code" ]; then
     echo "$prefix/bin/bloody-code is there already and is not from this installer. Nothing was changed." >&2; exit 1
 fi
