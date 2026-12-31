@@ -170,7 +170,7 @@ fn App.open_files(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
 
 /// Opens what was dropped on the window. One folder becomes the open folder, and among files a folder
 /// does nothing. Returns whether there was anything.
-fn App.take_dropped(mut s: App) -> bool needs { std.sys.Fs, ide_dialogs.Dialogs } {
+fn App.take_dropped(mut s: App) -> bool needs { ide_dialogs.Dialogs } {
     let paths = ide_dialogs.Dialogs.dropped()
     // A question comes first.
     if paths.len() == 0u64 || s.question is .Some(_) { return false }
@@ -180,14 +180,24 @@ fn App.take_dropped(mut s: App) -> bool needs { std.sys.Fs, ide_dialogs.Dialogs 
     s.prefs = .None
     s.bar = .None
     s.keys_shown = false
+    s.tree.menu = .None
+    // After a new name in the tree, which is on its way too.
+    s.requests.push(.OpenDropped { paths: move paths })
+    true
+}
+
+fn App.open_dropped(mut s: App, paths: Vec<str>) needs { std.sys.Fs } {
     s.refocus = true
     s.status = ""
     if paths.len() == 1u64 && is_folder(paths[0u64]) { s.switch_folder(paths[0u64]) } else {
         s.focus = .Editor
-        for path in paths { if !is_folder(path) { s.open_path(path) } }
+        for path in paths {
+            if is_folder(path) { continue }
+            // Some programs hand out a file and remove it right away.
+            let there = try { look_up(path)?.1 is .Some(_) } catch { std.sys.IoError { .. } => true }
+            if there { s.open_path(path) } else { s.status = "Could not open ${path}: it is gone" }
+        }
     }
-    s.settle()
-    true
 }
 
 /// Opens a tab at the end and shows it. An untouched empty one makes way for it.
@@ -327,6 +337,7 @@ fn serve_file(mut s: App, q: Request) needs { std.sys.Fs, ide_dialogs.Dialogs } 
         .WriteSetting { key, to } => s.write_setting(key, to)
         .OpenSettings { project } => s.open_settings(project)
         .SwitchFolder { path } => s.switch_folder(path)
+        .OpenDropped { paths } => s.open_dropped(paths)
         .OpenFromTree { path, keep } => s.open_from_tree(path, keep, Accept {})
         .OpenAnyway { file } => s.open_anyway(file)
         .Save { id, how, closing } => {

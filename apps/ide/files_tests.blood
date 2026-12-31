@@ -303,8 +303,19 @@ test "files dropped on the window open, and one folder becomes the open folder" 
         b.s.open_pick("")
         ide_dialogs.DialogScript.drop(["/w/a.txt", "/w/sub", "/w/b.txt"])
         assert b.s.take_dropped() && !b.s.take_dropped()
+        b.serve()
         assert b.s.docs.len() == 3u64 && b.s.docs[b.s.active].path == "/w/b.txt" && b.s.pick is .None && b.s.tree.root == ""
+        ide_dialogs.DialogScript.drop(["/w/gone.txt"])
+        assert b.s.take_dropped()
+        b.serve()
+        assert b.s.docs.len() == 3u64 && b.s.status == "Could not open /w/gone.txt: it is gone"
         ide_dialogs.DialogScript.drop(["/w"])
-        assert b.s.take_dropped() && b.s.tree.root == "/w"
+        assert b.s.take_dropped()
+        b.serve()
+        assert b.s.tree.root == "/w"
+        // A menu of the tree does not stay in front.
+        b.s.tree.menu = .Some(TreeMenu { x: 1.0, y: 1.0, acts: [], path: "", folder: false })
+        ide_dialogs.DialogScript.drop(["/w/a.txt"])
+        assert b.s.take_dropped() && b.s.tree.menu is .None
     }
 }
