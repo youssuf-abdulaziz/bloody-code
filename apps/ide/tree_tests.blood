@@ -338,7 +338,7 @@ test "opening another folder drops the questions about the first" {
 test "typing in the tree goes to the row with that name" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         std.sys.Fs.make_dir_all("/w") ?? ()
-        for name in ["apple", "Banana", "berry", "beta", "my file"] { put("/w/${name}", "") }
+        for name in ["apple", "Banana", "berry", "beta", "my apple", "my file", "__init", "__main", "_one"] { put("/w/${name}", "") }
         let b = opened(["/w"])
         b.read_tree()
         b.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true })
@@ -350,10 +350,20 @@ test "typing in the tree goes to the row with that name" {
         b.type_tree("t")
         assert b.s.tree.selected == "/w/beta"
         b.s.tree.typed_at = 0u64
-        b.type_tree(" ")
-        assert b.s.tree.selected == "/w/beta" && b.s.tree.typed == ""
-        for c in ["m", "y", " ", "f"] { b.type_tree(c) }
-        assert b.s.tree.selected == "/w/my file" && b.s.docs[0].buffer.byte_len() == 0u64
+        for c in ["m", "y"] { b.type_tree(c) }
+        assert b.s.tree.selected == "/w/my apple"
+        b.key(.Space, ui.Mods {})
+        b.type_tree("f")
+        assert b.s.tree.selected == "/w/my file" && b.s.requests.len() == 0u64
+        // Another key ends the name, and Space opens the file then.
+        b.key(.Up, ui.Mods {})
+        b.type_tree("_")
+        b.type_tree("_")
+        b.type_tree("i")
+        assert b.s.tree.selected == "/w/__init"
+        b.key(.Down, ui.Mods {})
+        b.key(.Space, ui.Mods {})
+        assert b.s.requests.len() == 1u64
     }
 }
 

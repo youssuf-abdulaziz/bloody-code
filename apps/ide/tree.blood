@@ -320,25 +320,31 @@ fn tree_takes(key: ui.KeyIn, mods: ui.Mods) -> bool {
 fn App.tree_type(mut s: App, text: str) {
     let n = s.tree.rows.len()
     if n == 0u64 || s.tree.edit is .Some(_) { return }
-    let time = now()
-    if time - s.tree.typed_at > TYPE_AHEAD_NS { s.tree.typed = "" }
+    if !s.is_naming() { s.tree.typed = "" }
     // Space opens the selected file, and only belongs to a name that has begun.
     if s.tree.typed.len() == 0u64 && text.trim().len() == 0u64 { return }
-    s.tree.typed_at = time
+    s.tree.typed_at = now()
     let letter = text.lower()
-    let again = s.tree.typed == letter
-    if !again { s.tree.typed.push(letter) }
+    s.tree.typed.push(letter)
     let want = s.tree.typed.clone()
     let from = s.tree.row_of(s.tree.selected) ?? (n - 1u64)
     // A longer beginning can still be that of the selected row.
-    let skip = if want == letter { 1u64 } else { 0u64 }
-    for k in skip..n + skip {
-        let i = (from + k) % n
-        if s.tree.rows[i].name.lower().starts_with(want) {
-            s.tree.select(i, std.num.max<u64>(s.tree_rows(), 1u64))
-            return
-        }
+    let found = s.tree.row_named(want, if want == letter { from + 1u64 } else { from })
+    if found is .None && want == letter.repeat(want.len() / letter.len()) {
+        s.tree.typed = letter.clone()
+        found = s.tree.row_named(letter, from + 1u64)
     }
+    if found is .Some(i) { s.tree.select(i, std.num.max<u64>(s.tree_rows(), 1u64)) }
+}
+
+/// Whether the next letter belongs to the name that is being typed.
+fn App.is_naming(s: App) -> bool { s.tree.typed.len() > 0u64 && now() - s.tree.typed_at <= TYPE_AHEAD_NS }
+
+/// The first row from `from` on, and then from the top, whose name begins with `start` in small letters.
+fn Tree.row_named(t: Tree, start: str, from: u64) -> Option<u64> {
+    let n = t.rows.len()
+    for k in 0u64..n { if t.rows[(from + k) % n].name.lower().starts_with(start) { return .Some((from + k) % n) } }
+    .None
 }
 
 /// Moves the keyboard to the next part of the window that is open, or the one before.
@@ -363,6 +369,8 @@ fn App.next_region(mut s: App, back: bool) {
 }
 
 fn App.tree_key(mut s: App, key: ui.KeyIn) {
+    if key is .Space && s.is_naming() { s.tree_type(" "); return }
+    s.tree.typed = ""
     let n = s.tree.rows.len()
     if n == 0u64 { return }
     let page = std.num.max<u64>(s.tree_rows(), 1u64)
