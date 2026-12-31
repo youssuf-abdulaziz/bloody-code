@@ -42,6 +42,7 @@ $bin = Join-Path $Target 'bin'
 if ((Get-Item -LiteralPath $Target).FullName.TrimEnd('\', '/') -ne (Get-Item -LiteralPath $PSScriptRoot).FullName.TrimEnd('\', '/')) {
     Copy-Program $from $exe
     Copy-Program (Join-Path $PSScriptRoot 'bin\bloody-code.exe') (Join-Path $bin 'bloody-code.exe')
+    Copy-Program (Join-Path $PSScriptRoot 'bin\bloody-code.exe') (Join-Path $bin 'bcode.exe')
     foreach ($file in 'uninstall.ps1', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $Target -Force }
 }
 
