@@ -16,6 +16,8 @@ pub service Dialogs {
     fn trash(path: str) fails { DialogError }
     /// Shows a file or a folder in the system's file manager.
     fn reveal(path: str) fails { DialogError }
+    /// Whether the user chose light windows for the whole system. `.None` when the system does not say.
+    fn prefers_light() -> Option<bool>
 }
 
 @derive(Copy, Eq, Show)
@@ -34,6 +36,7 @@ pub extern service DialogSys {
     fn save(dir: [u8], name: [u8], mut out: [u8]) -> i64 = "ide_dialog_save"
     fn trash(path: [u8]) -> i64 = "ide_dialog_trash"
     fn reveal(path: [u8]) -> i64 = "ide_dialog_reveal"
+    fn light() -> i64 = "ide_dialog_light"
 }
 
 /// Room for thousands of files at once. Every path carries its whole folder.
@@ -79,4 +82,8 @@ pub layer Dialogs.Live: Dialogs needs { DialogSys } {
     }
     fn trash(path: str) fails { DialogError } { check(DialogSys.trash(path))? }
     fn reveal(path: str) fails { DialogError } { check(DialogSys.reveal(path))? }
+    fn prefers_light() -> Option<bool> {
+        let code = DialogSys.light()
+        if code < 0i64 { .None } else { .Some(code == 1i64) }
+    }
 }

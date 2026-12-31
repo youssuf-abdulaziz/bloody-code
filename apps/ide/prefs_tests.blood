@@ -63,7 +63,7 @@ test "the settings page writes the user's file and shows what the project says" 
         b.set("editor.tabSize", "2")
         assert b.s.settings.tab_size == 2u64 && std.sys.Fs.read_text("/me/User/settings.json")?.contains("// \"editor.fontSize\": 14,")
         b.set("workbench.colorTheme", "\"Blood Light\"")
-        assert b.s.settings.light && b.s.settings.tab_size == 2u64
+        assert b.s.is_light() && b.s.settings.tab_size == 2u64
         // Escape closes the page only.
         b.key(.Escape, ui.Mods {})
         assert b.s.prefs is .None && b.text() == "a"

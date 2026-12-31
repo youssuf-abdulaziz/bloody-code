@@ -236,3 +236,15 @@ int64_t ide_dialog_reveal(const uint8_t *path, uint64_t path_len) {
     free(wide);
     return result;
 }
+
+/* 1 when the user chose light windows, 0 for dark ones, -1 when Windows does not say. */
+int64_t ide_dialog_light(void) {
+    DWORD light = 0;
+    DWORD size = sizeof light;
+    LSTATUS got = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                               L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
+    /* Windows shows light apps when nobody ever chose. */
+    if (got == ERROR_FILE_NOT_FOUND) return 1;
+    if (got != ERROR_SUCCESS) return -1;
+    return light != 0 ? 1 : 0;
+}

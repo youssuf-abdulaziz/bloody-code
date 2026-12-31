@@ -35,7 +35,8 @@ struct Settings {
     skipped: Vec<Pattern> = patterns(["**/node_modules", "**/bower_components", "**/*.code-search"])
     /// Languages of files, by glob.
     languages: Vec<(str, str)> = []
-    light: bool = false
+    /// `.None` follows the system.
+    light: Option<bool> = .None
     /// The terminal's shell. Empty takes the first one there is.
     shell: str = ""
     /// The program with the Blood language server. Empty finds the one that is installed.
@@ -172,7 +173,7 @@ fn Settings.read(mut s: Settings, text: str) -> str fails { std.json.Bad } {
                 } else { want = "a list in { }" }
             }
             // The themes of VS Code say in their names whether they are light.
-            "workbench.colorTheme" => { if text_in(v) is .Some(t) { s.light = has_word(t.lower(), "light") } else { want = "\"Blood Dark\" or \"Blood Light\"" } }
+            "workbench.colorTheme" => { if text_in(v) is .Some(t) { s.light = if t == "auto" { .None } else { .Some(has_word(t.lower(), "light")) } } else { want = "\"auto\", \"Blood Dark\" or \"Blood Light\"" } }
             "blood.lsp.path" => { if text_in(v) is .Some(t) { s.server = t } else { want = "the path of a program" } }
             _ => { if key == shell_key() { if text_in(v) is .Some(t) { s.shell = t } else if !is_null(v) { want = "a name" } } }
         }
@@ -413,7 +414,28 @@ fn settings_path() -> Option<str> needs { std.sys.Env } {
     }
 }
 
-fn App.theme(s: App) -> ide_theme.Theme { ide_theme.Theme.from_dark(!s.settings.light) }
+fn App.theme(s: App) -> ide_theme.Theme { ide_theme.Theme.from_dark(!s.is_light()) }
+
+fn App.is_light(s: App) -> bool { s.settings.light ?? s.system_light }
+
+const LOOK_FOR_LIGHT_NS: u64 = 1_000_000_000u64
+
+/// Looks about once a second whether the system went over to light or dark windows. Returns true when that changes the colors.
+fn App.follow_system(mut s: App) -> bool needs { ide_dialogs.Dialogs } {
+    let time = now()
+    if time < s.next_light_look { return false }
+    s.next_light_look = time + LOOK_FOR_LIGHT_NS
+    let before = s.is_light()
+    s.system_light = ide_dialogs.Dialogs.prefers_light() ?? false
+    if s.is_light() == before { return false }
+    // The window and the terminal get the colors when the font is measured.
+    if s.scale != 0.0 { s.recolored = true }
+    s.scale = 0.0
+    true
+}
+
+/// The theme of what the window library draws itself, such as the title bar.
+fn App.ui_theme(s: App) -> ui.tokens.Theme { if s.is_light() { .Light } else { .Dark } }
 
 fn App.font_points(s: App) -> f32 { s.settings.font_size.to_f32() }
 

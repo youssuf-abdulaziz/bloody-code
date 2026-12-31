@@ -61,7 +61,7 @@ fn all_prefs() -> Vec<Pref> {
     let names = if std.os.target() is .Windows { ["PowerShell", "Windows PowerShell", "Command Prompt"] } else { ["bash", "zsh", "fish"] }
     for n in names { shells.push((n.clone(), "\"${n}\"")) }
     [
-        Pref { key: "workbench.colorTheme", group: "Appearance", name: "Color Theme", about: "The colors of the whole window.", control: .Choice { options: [("Dark", "\"Blood Dark\""), ("Light", "\"Blood Light\"")] } }
+        Pref { key: "workbench.colorTheme", group: "Appearance", name: "Color Theme", about: "The colors of the whole window. Automatic follows the system.", control: .Choice { options: [("Automatic", "\"auto\""), ("Dark", "\"Blood Dark\""), ("Light", "\"Blood Light\"")] } }
         Pref { key: "editor.fontSize", group: "Editor", name: "Font Size", about: "In points, from 8 to 40.", control: .Number { least: 8.0, most: 40.0 } }
         Pref { key: "editor.lineHeight", group: "Editor", name: "Line Height", about: "In points. Automatic follows the font size.", control: .Number { least: 8.0, most: 150.0 } }
         Pref { key: "editor.tabSize", group: "Editor", name: "Tab Size", about: "How many spaces a tab is as wide as.", control: .Number { least: 1.0, most: 16.0 } }
@@ -82,7 +82,7 @@ fn all_prefs() -> Vec<Pref> {
 /// The value of a setting as it would stand in the file. Empty for those without a control.
 fn Settings.value_of(s: Settings, key: str) -> str {
     match key {
-        "workbench.colorTheme" => if s.light { "\"Blood Light\"" } else { "\"Blood Dark\"" }
+        "workbench.colorTheme" => match s.light { .None => "\"auto\"", .Some(light) => if light { "\"Blood Light\"" } else { "\"Blood Dark\"" } }
         "editor.fontSize" => plain_number(s.font_size)
         "editor.lineHeight" => plain_number(s.line_height)
         "editor.tabSize" => "${s.tab_size}"
