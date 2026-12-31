@@ -183,6 +183,6 @@ fn start(paths: Vec<str>, place: Option<str>, plan: Plan, shot: str) -> u8 needs
     // Nothing to work on yet, so show where to start.
     if paths.len() == 0u64 { s.sidebar_open = true }
     s.reopen_last()
-    s.note(.Info, "app", "${s.docs.len()} files open after ${since_ms(began)} ms")
+    s.note(.Info, "app", "files open: ${s.docs.len()}, after ${since_ms(began)} ms")
     run_app(move s, backups, plan, shot)
 }

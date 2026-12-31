@@ -36,6 +36,9 @@ struct Diary {
     next_slow: u64 = 0
     /// What the turn of the window has taken so far, without waiting for input and drawing.
     busy: u64 = 0
+    /// When a dialog of the system opened, or 0. The user takes that time, not the app.
+    asked: u64 = 0
+    aside: u64 = 0
 }
 
 /// Where the logs go, beside the copies of unsaved text.
@@ -58,6 +61,12 @@ fn App.note_turn(mut s: App, ns: u64) {
     s.diary.next_slow = time + SLOW_TURN_EVERY_NS
     s.note(.Warning, "window", "did not look at input for ${ns / 1_000_000u64} ms")
 }
+
+fn App.note_opened(mut s: App, d: Document, began: u64) { s.note(.Info, "files", "opened ${d.path}, ${d.buffer.line_count()} lines, in ${since_ms(began)} ms") }
+
+fn App.dialog_opens(mut s: App) { s.diary.asked = now() }
+
+fn App.dialog_closed(mut s: App) { if s.diary.asked > 0u64 { s.diary.aside += now() - s.diary.asked; s.diary.asked = 0u64 } }
 
 /// Names settings that nothing is done with, once each.
 fn App.note_unknown(mut s: App, path: str, keys: Vec<str>) {
@@ -93,12 +102,26 @@ fn App.send_diary(mut s: App) needs { std.sys.Clock } {
     s.jobs.push(.Note { path: s.diary.path.clone(), text })
 }
 
+fn diary_len(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { if std.sys.Fs.exists(path)? { std.sys.Fs.stat(path)?.len } else { 0u64 } }
+
 /// Adds to the end of the file. Several windows write to the same one.
 fn append_to_diary(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(folder_of(path))?
-    let len = if std.sys.Fs.exists(path)? { std.sys.Fs.stat(path)?.len } else { 0u64 }
-    // Another window may have it open or do the same. Then it goes on growing until the next time.
-    if len > DIARY_LIMIT { std.sys.Fs.rename(path, "${path}.old") ?? () }
+    let folder = folder_of(path)
+    if !std.sys.Fs.exists(folder)? {
+        std.sys.Fs.make_dir_all(folder_of(folder))?
+        // Only for this user, because it names their files. Another window may have made it just now.
+        std.sys.Fs.create_dir_mode(folder, 448u32) ?? ()
+    }
+    if diary_len(path)? > DIARY_LIMIT {
+        // One window at a time, and only while it is still large. Otherwise the second one would put the new
+        // file in place of the old one.
+        if take_lock(folder, .Exclusive) is .Some(fd) {
+            if (diary_len(path) ?? 0u64) > DIARY_LIMIT { std.sys.Fs.rename(path, "${path}.old") ?? () }
+            std.sys.Fs.close(move fd) ?? ()
+        }
+        // Another program keeps it from being moved. It must not fill the disk.
+        if diary_len(path)? > DIARY_LIMIT * 10u64 { return }
+    }
     let fd = std.sys.Fs.open(path, .Append)?
     let done: Result<(), std.sys.IoError> = try { std.sys.Fs.write_all(fd, std.bytes.of_str(text))? }
     std.sys.Fs.close(move fd) ?? ()

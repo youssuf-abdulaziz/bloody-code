@@ -117,7 +117,7 @@ Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel,
 | Saved state has a version and is never overwritten when it can't be read ([§11.2](../architecture.md#112-state-files)) | Met | `session_tests`. A file that is damaged or from a newer app is set aside as `.bak` with a message, and a window that is open leaves the file of a newer app alone |
 | Places of settings and state ([§11.1](../architecture.md#111-data-locations)) | **Differs** | The folder is `Bloody Code` and not `BloodIDE`, with one `session.json` for all projects |
 | The version of `blood` is reported, with a warning if it is another one | Met | `language_tests`. It is in Output, and the status bar tells when the project asks for another one |
-| Log files, and times for each step ([§15](../architecture.md#15-errors-logging-and-diagnostics)) | Partly | `diary_tests`. One file for the app, with failures, settings that are not known and every wait over 50 ms, and an older one beside it. No levels, no times for each step and no report of a crash |
+| Log files, and times for each step ([§15](../architecture.md#15-errors-logging-and-diagnostics)) | Partly | `diary_tests`. One file for the app, with failures, settings that are not known or wrong, and turns of the window over 50 ms (one in 10 seconds at most, without drawing), and an older one beside it. The level of a line can not be chosen, and there are no times for each step and no report of a crash |
 | Pictures to compare with ([§16](../architecture.md#16-testing-architecture)) | Met | `pictures_tests` compares nine views with `fixtures/pictures`. They hold letters, icons and colors by place, not pixels |
 
 What to do about the rows that differ:

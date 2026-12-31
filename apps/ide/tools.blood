@@ -564,13 +564,14 @@ fn App.want_tool(mut s: App, act: ToolAct) {
     s.tool_acts.push(act)
 }
 
-/// The program that knows Blood: `blood`, or the one from the user's own settings. Says so when there is none.
-fn App.find_blood(mut s: App) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+/// The program that knows Blood: `blood`, or the one from the user's own settings. Says so when there is none,
+/// unless `quiet`.
+fn App.find_blood(mut s: App, quiet: bool) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     let name = s.server_name()
     // A path from the project's folder would let the project choose the program.
-    if !is_whole(name) && (name.contains("/") || name.contains("\\")) { s.warn_with("blood.lsp.path must be a name or a full path, not \"${name}\"", .OpenSettings); return .None }
+    if !is_whole(name) && (name.contains("/") || name.contains("\\")) { if !quiet { s.warn_with("blood.lsp.path must be a name or a full path, not \"${name}\"", .OpenSettings) }; return .None }
     let found = std.sys.which(name, .BinaryOnly)
-    if found is .None { s.warn_with("\"${name}\" was not found. Install Blood, or set blood.lsp.path in the settings.", .OpenSettings) }
+    if found is .None && !quiet { s.warn_with("\"${name}\" was not found. Install Blood, or set blood.lsp.path in the settings.", .OpenSettings) }
     found
 }
 
@@ -612,7 +613,7 @@ fn program_name(text: str) -> Option<str> {
 
 fn App.start_tool(mut s: App, log: Log) needs { std.sys.Fs, std.sys.Env } {
     let .Some(folder) = s.blood_folder() else { s.status = "Open a Blood project first: a folder with workspace.blood or package.blood"; return }
-    let .Some(program) = s.find_blood() else { return }
+    let .Some(program) = s.find_blood(false) else { return }
     if !s.save_for_tools(.Start { log }) { return }
     // Edits from before the run are no edits during it.
     for i in 0u64..s.docs.len() { s.follow_document(i) }
@@ -639,7 +640,7 @@ fn package_folder(path: str) -> Option<str> needs { std.sys.Fs } {
 fn App.run_file(mut s: App, path: str, act: ToolAct) needs { std.sys.Fs, std.sys.Env } {
     if path.len() == 0u64 { s.status = "Save the file before running it"; return }
     if !path.ends_with(".blood") { s.status = "Only Blood files can be run"; return }
-    let .Some(program) = s.find_blood() else { return }
+    let .Some(program) = s.find_blood(false) else { return }
     if !s.save_for_tools(act) { return }
     let entry = path.clone()
     let folder = folder_of(path)

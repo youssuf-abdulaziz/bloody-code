@@ -145,10 +145,12 @@ fn Bench.picture(mut b: Bench) -> str {
 fn differs(name: str, got: str) -> str needs { std.sys.Fs, std.sys.Env } {
     let sample = sample_project()
     let path = join_path(join_path(folder_of(sample), "pictures"), "${name}.txt")
-    if std.sys.Env.var("BLESS_PICTURES") is .Some(_) {
-        std.sys.Fs.make_dir_all(folder_of(path)) ?? ()
-        std.sys.Fs.write(path, std.bytes.of_str(got)) ?? ()
-        return ""
+    if std.sys.Env.var("BLESS_PICTURES") == .Some("1") {
+        return try {
+            std.sys.Fs.make_dir_all(folder_of(path))?
+            std.sys.Fs.write(path, std.bytes.of_str(got))?
+            ""
+        } catch { std.sys.IoError { kind, .. } => "${name} could not be written: ${kind.message()}" }
     }
     // Git may give the file the line ends of Windows.
     let want = (std.sys.Fs.read_text(path) ?? "").replace("\r", "")
@@ -158,6 +160,13 @@ fn differs(name: str, got: str) -> str needs { std.sys.Fs, std.sys.Env } {
     let at = 0u64
     while at < old.len() && at < new.len() && old[at] == new[at] { at += 1u64 }
     "${name}, line ${at + 1u64}: ${if at < new.len() { new[at] } else { "" }} instead of ${if at < old.len() { old[at] } else { "" }}"
+}
+
+/// Fails with the pictures and lines that differ, because `assert` does not show a list.
+fn all_same(wrong: Vec<str>) needs { std.test.Asserts } {
+    let all = ""
+    for w in wrong { all.push("${w}\n") }
+    std.test.assert_eq_str("pictures that differ", all, "")
 }
 
 const SHOWN_TEXT: str = "namespace app\n\n/// Greets.\nfn greet(name: str) -> str {\n    let words = \"Hello\"\n    words\n}\n\nfn main() { greet(\"you\") }\n"
@@ -207,13 +216,15 @@ test "the editor, its panels and what lies over them look as they did" {
     }
     let wrong: Vec<str> = []
     provide { std.sys.Host } { for (name, got) in shots { let d = differs(name, got); if d.len() > 0u64 { wrong.push(d) } } }
-    assert wrong == []
+    all_same(wrong)
 }
 
 test "the welcome screen, the settings and the light theme look as they did" {
     let shots: Vec<(str, str)> = []
     provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
         let start = opened([])
+        // A new file gets the line ends of the system, and the status bar names them.
+        start.s.docs[0].format.crlf = false
         shots.push(("welcome", start.picture()))
         update_one(mut start, .Prefs { act: .Open })
         shots.push(("settings", start.picture()))
@@ -225,7 +236,7 @@ test "the welcome screen, the settings and the light theme look as they did" {
     }
     let wrong: Vec<str> = []
     provide { std.sys.Host } { for (name, got) in shots { let d = differs(name, got); if d.len() > 0u64 { wrong.push(d) } } }
-    assert wrong == []
+    all_same(wrong)
 }
 
 fn update_one(mut b: Bench, move msg: Msg) { let _ = on(mut b.s, move msg, ui.Cmds.new<Msg>()) }

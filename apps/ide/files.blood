@@ -114,6 +114,7 @@ fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.s
 }
 
 fn dialog_failed(mut s: App, e: ide_dialogs.DialogError) {
+    s.dialog_closed()
     s.warn(if e is .Unsupported { "Choosing files is not supported on this system yet" } else { "The file dialog failed" })
 }
 
@@ -125,7 +126,10 @@ fn App.save(mut s: App, i: u64, how: SaveHow) -> bool needs { std.sys.Fs, ide_di
     let folder = old[..old.len() - (if old.len() > 0u64 { name.len() } else { 0u64 })].clone()
     s.refocus = true
     try {
-        let .Some(path) = ide_dialogs.Dialogs.save_file(folder, if old.len() > 0u64 { name } else { "Untitled.txt" })? else { return false }
+        s.dialog_opens()
+        let chosen = ide_dialogs.Dialogs.save_file(folder, if old.len() > 0u64 { name } else { "Untitled.txt" })?
+        s.dialog_closed()
+        let .Some(path) = move chosen else { return false }
         if s.tab_of(path) is .Some(other) && other != i {
             s.warn("${file_name(path)} is open in another tab. Close that tab first, or choose another name.")
             return false
@@ -158,7 +162,7 @@ fn App.open_path(mut s: App, path: str) needs { std.sys.Fs } { s.open_accepted(p
 fn App.open_accepted(mut s: App, path: str, accept: Accept) needs { std.sys.Fs } {
     if s.tab_of(path) is .Some(i) { s.select_tab(i); return }
     let began = now()
-    try { if s.load(Waiting { path: path.clone(), accept })? is .Some(d) { s.note(.Info, "files", "opened ${path}, ${d.buffer.line_count()} lines, in ${since_ms(began)} ms"); s.add_document(move d) } } catch {
+    try { if s.load(Waiting { path: path.clone(), accept })? is .Some(d) { s.note_opened(d, began); s.add_document(move d) } } catch {
         std.sys.IoError { kind, .. } => { s.warn("Could not open ${path}: ${kind.message()}") }
     }
 }
@@ -168,7 +172,10 @@ fn App.open_files(mut s: App) needs { std.sys.Fs, ide_dialogs.Dialogs } {
     try {
         let shown = s.docs[s.active]
         let folder = shown.path[..shown.path.len() - file_name(shown.path).len()].clone()
-        for path in ide_dialogs.Dialogs.open_files(folder)? { s.open_path(path) }
+        s.dialog_opens()
+        let chosen = ide_dialogs.Dialogs.open_files(folder)?
+        s.dialog_closed()
+        for path in chosen { s.open_path(path) }
     } catch { e => dialog_failed(mut s, e) }
 }
 

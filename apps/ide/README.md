@@ -134,8 +134,8 @@ keeps the new line endings, and a file that is rewritten very often loses its un
 Unsaved text is copied about once a second to a private folder: `%LOCALAPPDATA%\Bloody Code\Backups` on Windows,
 `~/Library/Application Support/Bloody Code/Backups` on macOS and `~/.local/state/bloody-code/backups` on Linux.
 After a crash the next start offers to restore it. Windows may not wait for an answer when you sign out or shut
-down; the text is then offered at the next start too. The log is `Logs\bloody-code.log` beside that folder (`logs/bloody-code.log` on Linux): when the app started, how long files took, settings it does not know, failures and
-turns of the window over 50 ms. It has names of files, but never their text or what you type. "Developer: Open Log File" shows it. The file dialogs work on Windows only. There is no search
+down; the text is then offered at the next start too. The log is `Logs\bloody-code.log` beside that folder (`logs/bloody-code.log` on Linux): when the app started, how long files took to open and save, settings it does not know or that are wrong, failures and
+turns of the window over 50 ms (one in 10 seconds at most, without drawing). It has names of files, but never their text or what you type. "Developer: Open Log File" shows it. The file dialogs work on Windows only. There is no search
 across files yet, and a screen reader gets the text line by line, not as one document:
 it says the line, letter or word the caret moves to, the chosen row of a list, what was selected or deleted, a problem at the caret, the count of a search and the messages of the app.
 
