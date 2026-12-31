@@ -71,7 +71,13 @@ struct Tree {
     /// The last click ended a name.
     ended: bool = false
     menu: Option<TreeMenu> = .None
+    /// The start of a name that is being typed to go to it, and when its last letter came.
+    typed: str = ""
+    typed_at: u64 = 0
 }
+
+/// A name typed to go to it ends after this pause.
+const TYPE_AHEAD_NS: u64 = 800_000_000u64
 
 /// Asks to read a folder unless it still has the `known` time of change.
 struct Look {
@@ -308,6 +314,52 @@ fn Tree.clamp(mut t: Tree, page: u64) {
 fn tree_takes(key: ui.KeyIn, mods: ui.Mods) -> bool {
     if mods.cmd || mods.ctrl || mods.opt { return false }
     match key { .Up | .Down | .Left | .Right | .Home | .End | .PageUp | .PageDown | .Enter | .Space => true, _ => false }
+}
+
+/// Goes to the next row that begins with what was typed. The same letter again goes on to the one after.
+fn App.tree_type(mut s: App, text: str) {
+    let n = s.tree.rows.len()
+    if n == 0u64 || s.tree.edit is .Some(_) { return }
+    let time = now()
+    if time - s.tree.typed_at > TYPE_AHEAD_NS { s.tree.typed = "" }
+    // Space opens the selected file, and only belongs to a name that has begun.
+    if s.tree.typed.len() == 0u64 && text.trim().len() == 0u64 { return }
+    s.tree.typed_at = time
+    let letter = text.lower()
+    let again = s.tree.typed == letter
+    if !again { s.tree.typed.push(letter) }
+    let want = s.tree.typed.clone()
+    let from = s.tree.row_of(s.tree.selected) ?? (n - 1u64)
+    // A longer beginning can still be that of the selected row.
+    let skip = if want == letter { 1u64 } else { 0u64 }
+    for k in skip..n + skip {
+        let i = (from + k) % n
+        if s.tree.rows[i].name.lower().starts_with(want) {
+            s.tree.select(i, std.num.max<u64>(s.tree_rows(), 1u64))
+            return
+        }
+    }
+}
+
+/// Moves the keyboard to the next part of the window that is open, or the one before.
+fn App.next_region(mut s: App, back: bool) {
+    s.finish_composing()
+    s.end_edit(false)
+    let parts: Vec<Pane> = []
+    if s.sidebar_open { parts.push(.Tree); if s.outline.open { parts.push(.Outline) } }
+    parts.push(.Editor)
+    match s.panel {
+        .Closed => {}
+        .Terminal | .Program => parts.push(.Terminal)
+        .Problems => parts.push(.Problems)
+        .Output => parts.push(.Output)
+    }
+    let here = if s.focus == .Find { Pane.Editor } else { s.focus }
+    let n = parts.len()
+    let at = 0u64
+    for i in 0u64..n { if parts[i] == here { at = i } }
+    s.focus = parts[(at + (if back { n - 1u64 } else { 1u64 })) % n]
+    s.refocus = true
 }
 
 fn App.tree_key(mut s: App, key: ui.KeyIn) {

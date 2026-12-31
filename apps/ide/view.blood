@@ -25,7 +25,7 @@ fn editor_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
 
 fn terminal_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
     if e.kind is .Key { key, .. } {
-        if is_toggle(key, e.mods) || is_pick(key, e.mods) || is_problems(key, e.mods) || is_tool(key, e.mods) || is_cycle(key, e.mods) { return .Pass }
+        if is_toggle(key, e.mods) || is_pick(key, e.mods) || is_problems(key, e.mods) || is_tool(key, e.mods) || is_cycle(key, e.mods) || is_region(key, e.mods) { return .Pass }
     }
     if terminal_takes(e.kind) { .Send(.TerminalEvent { event: move e }) } else { .Pass }
 }
@@ -69,6 +69,7 @@ fn tree_reply(s: App, e: ui.InputEvent) -> ui.Reply<Msg> {
             if tree_takes(key, e.mods) { .Send(.TreeKey { key }) } else { .Pass }
         }
         .Down { button, clicks } => if button is .Left { .Send(.TreeDown { y: e.y, clicks }) } else if button is .Right { .Send(.TreeMenu { x: e.x, y: e.y }) } else { .Take }
+        .Text { text } => if s.tree.edit is .Some(_) || e.mods.opt || e.mods.cmd || e.mods.ctrl { .Pass } else { .Send(.TreeType { text: text.clone() }) }
         .Focus => .Send(.TookFocus { pane: .Tree })
         .Wheel { dy, precise, .. } => .Send(.TreeWheel { dy, precise })
         _ => .Pass
@@ -367,6 +368,8 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     v.key(.Char { ch: 'u' }, ui.Mods { cmd: true, shift: true }, .ToggleOutput)
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, shift: true }, .Tool { act: .Start { log: .Check } })
     v.key(.F { n: 5u8 }, ctrl, .Tool { act: .RunFile })
+    v.key(.F { n: 6u8 }, ui.Mods {}, .NextRegion { back: false })
+    v.key(.F { n: 6u8 }, ui.Mods { shift: true }, .NextRegion { back: true })
     v.key(.F { n: 8u8 }, ui.Mods {}, .NextProblem { back: false })
     v.key(.F { n: 8u8 }, ui.Mods { shift: true }, .NextProblem { back: true })
     // As in VS Code, where Option+Left moves by word on macOS.

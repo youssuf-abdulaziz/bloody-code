@@ -334,3 +334,44 @@ test "opening another folder drops the questions about the first" {
         std.sync.Channel.release(move answers)
     }
 }
+
+test "typing in the tree goes to the row with that name" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/w") ?? ()
+        for name in ["apple", "Banana", "berry", "beta", "my file"] { put("/w/${name}", "") }
+        let b = opened(["/w"])
+        b.read_tree()
+        b.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true })
+        b.type_tree("b")
+        assert b.s.tree.selected == "/w/Banana"
+        b.type_tree("b")
+        assert b.s.tree.selected == "/w/berry"
+        b.type_tree("e")
+        b.type_tree("t")
+        assert b.s.tree.selected == "/w/beta"
+        b.s.tree.typed_at = 0u64
+        b.type_tree(" ")
+        assert b.s.tree.selected == "/w/beta" && b.s.tree.typed == ""
+        for c in ["m", "y", " ", "f"] { b.type_tree(c) }
+        assert b.s.tree.selected == "/w/my file" && b.s.docs[0].buffer.byte_len() == 0u64
+    }
+}
+
+fn Bench.type_tree(mut b: Bench, text: str) { b.w.input_with(mut b.s, .Commit { text: text.clone() }, no_terminal, on) }
+
+test "F6 goes round the parts of the window that are open" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        std.sys.Fs.make_dir_all("/w") ?? ()
+        put("/w/a", "")
+        let b = opened(["/w", "/w/a"])
+        b.read_tree()
+        b.s.focus = .Editor
+        b.s.toggle_panel(.Problems)
+        let seen: Vec<Pane> = []
+        b.s.focus = .Editor
+        for _ in 0u64..3u64 { b.key(.F { n: 6u8 }, ui.Mods {}); seen.push(b.s.focus) }
+        assert seen == [.Problems, .Tree, .Editor]
+        b.key(.F { n: 6u8 }, ui.Mods { shift: true })
+        assert b.s.focus == .Tree
+    }
+}
