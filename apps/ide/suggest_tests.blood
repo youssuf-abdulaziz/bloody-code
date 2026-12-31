@@ -95,3 +95,72 @@ test "a long list scrolls with the keys" {
     b.key(.PageUp, ui.Mods {})
     assert b.s.suggest.at == 21u64 && b.s.suggest.first == 21u64
 }
+
+test "Ctrl+Space in the find field gives the editor the keyboard back" {
+    let b = typing("apple apply\nap|", "")
+    b.key(.Char { ch: 102u32 }, CTRL)
+    assert b.s.find.open
+    b.key(.Space, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { CTRL })
+    assert b.s.suggest.open && b.w.focused() == pane_id(.Editor)
+}
+
+test "the wheel, other buttons and double clicks on the list" {
+    let text = ""
+    for i in 0u64..40u64 { text.push("word${i} ") }
+    let b = typing("${text}\n|\nlast line of it", "wo")
+    assert b.pause()
+    let x = b.s.sidebar_width() + b.s.gutter().to_f32() + 40.0
+    let y = b.s.suggest_place().0 + 4.0 + SUGGEST_ROW_H * 1.5
+    b.w.input_with(mut b.s, .Wheel { x, y, dy: 400.0 }, no_terminal, on)
+    b.frame()
+    assert b.s.suggest.open && b.s.suggest.first > 0u64
+    // The edge of the list takes nothing, and keeps it open.
+    b.w.input_with(mut b.s, .Down { x, y: y - SUGGEST_ROW_H * 1.5 - 2.0 }, no_terminal, on)
+    b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+    b.frame()
+    assert b.s.suggest.open && b.w.focused() == pane_id(.Editor)
+    let want = b.s.suggest.list[b.s.suggest.first + 1u64].clone()
+    for _ in 0u64..2u64 {
+        b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
+        b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+        b.frame()
+    }
+    assert b.s.docs[0].buffer.line(1u64) == want
+    assert b.caret() == (1, want.len())
+}
+
+test "the list is only as long as there is room" {
+    let text = ""
+    for i in 0u64..40u64 { text.push("word${i} ") }
+    let b = typing("\n\n\n\n${text}\n|", "wo")
+    let _ = b.s.resize(800.0, 300.0)
+    b.frame()
+    assert b.pause()
+    let (top, rows) = b.s.suggest_place()
+    assert rows < SUGGEST_ROWS && rows > 0u64 && top >= 0.0 && top + suggest_height(rows) <= 300.0 - STATUS_H
+    for _ in 0u64..rows { b.key(.Down, ui.Mods {}) }
+    assert b.s.suggest.at == rows && b.s.suggest.first == 1u64
+}
+
+test "words end at quotes, dashes and spaces beyond ASCII" {
+    let b = typing("“hello” größe—then 「名前」　人々\nhe|", "")
+    b.s.suggest_act(.Show)
+    assert b.s.suggest.list == ["hello", "then"]
+    assert b.s.docs[0].words_near() == ["hello", "größe", "then", "名前", "人々"]
+    let q = typing("hello\n“|", "he")
+    assert q.pause() && q.s.suggest.start == pos(1, 3)
+}
+
+test "Escape calls the list off before it opens, and composing does not" {
+    let b = typing("apple\n|", "ap")
+    b.key(.Escape, ui.Mods {})
+    assert !b.pause()
+    b.keys("p")
+    b.w.input_with(mut b.s, .Preedit { text: "", cursor_start: 0, cursor_end: 0 }, no_terminal, on)
+    assert b.pause()
+    let none = typing("|", "")
+    none.s.suggest_act(.Show)
+    assert none.s.status == NO_WORDS
+    none.keys("a")
+    assert none.s.status == ""
+}

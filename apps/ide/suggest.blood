@@ -11,6 +11,7 @@ const SUGGEST_ROW_H: f32 = 22.0
 /// Words are read from this many lines above and below the caret, and this many bytes in all.
 const SUGGEST_LINES: u64 = 20_000u64
 const SUGGEST_BYTES: u64 = 2_000_000u64
+const NO_WORDS: str = "No other words in this file fit here"
 const SUGGEST_KEY: str = "suggest"
 
 @derive(Copy)
@@ -40,6 +41,35 @@ struct Suggest {
     first: u64 = 0
 }
 
+fn after_char(text: str, i: u64) -> u64 {
+    let end = i + 1u64
+    while end < text.len() && is_inside_char(text.byte(end)) { end += 1u64 }
+    end
+}
+
+/// Bytes of the character at `i` when it belongs to a word, or else 0. Quotes, dashes and spaces beyond
+/// ASCII do not, as in “word” and 「word」.
+fn word_step(text: str, i: u64) -> u64 {
+    if i >= text.len() || !is_word_byte(text.byte(i)) { return 0u64 }
+    let a = text.byte(i)
+    if a < 128u8 { return 1u64 }
+    let n = after_char(text, i) - i
+    let b = if n > 1u64 { text.byte(i + 1u64) } else { 0u8 }
+    let c = if n > 2u64 { text.byte(i + 2u64) } else { 0u8 }
+    let mark = match a {
+        // Up to U+00BF, but not the letters among them.
+        0xC2u8 => b != 0xAAu8 && b != 0xB5u8 && b != 0xBAu8
+        // U+2000 to U+207F.
+        0xE2u8 => b == 0x80u8 || b == 0x81u8
+        // U+3000 to U+303F, but not the marks that repeat a letter.
+        0xE3u8 => b == 0x80u8 && !(c >= 0x85u8 && c <= 0x87u8)
+        // Wide punctuation from U+FF01.
+        0xEFu8 => (b == 0xBCu8 && (c <= 0x8Fu8 || (c >= 0x9Au8 && c <= 0xA0u8))) || (b == 0xBDu8 && c >= 0x9Bu8 && c <= 0xA5u8)
+        _ => false
+    }
+    if mark { 0u64 } else { n }
+}
+
 /// The words around the caret without the one it is in, each once and the nearest first.
 fn Document.words_near(d: Document) -> Vec<str> {
     let out: Vec<str> = []
@@ -58,9 +88,10 @@ fn Document.words_near(d: Document) -> Vec<str> {
             read += text.len() + 1u64
             let i = 0u64
             while i < text.len() && i < SUGGEST_BYTES {
-                if !is_word_byte(text.byte(i)) { i += 1u64; continue }
+                let n = word_step(text, i)
+                if n == 0u64 { i = after_char(text, i); continue }
                 let from = i
-                while i < text.len() && is_word_byte(text.byte(i)) { i += 1u64 }
+                while n > 0u64 { i += n; n = word_step(text, i) }
                 if i - from < 2u64 || is_digit(text.byte(from)) || (line == at.line && from <= at.col && at.col <= i) { continue }
                 let word = text[from..i]
                 if !seen.contains(word) { seen.insert(word.clone()); out.push(word.clone()) }
@@ -105,7 +136,13 @@ fn App.suggest_is_old(s: App) -> bool {
 }
 
 /// What was typed of the word at the caret.
-fn Document.typed_word(d: Document) -> ide_editor.Range { ide_editor.Range { start: d.word_at(d.caret).start, end: d.caret } }
+fn Document.typed_word(d: Document) -> ide_editor.Range {
+    let start = d.word_at(d.caret).start
+    let text = d.buffer.line(d.caret.line)
+    let i = start.col
+    while i < d.caret.col { let n = word_step(text, i); if n == 0u64 { i = after_char(text, i); start.col = i } else { i += n } }
+    ide_editor.Range { start, end: d.caret }
+}
 
 /// Follows the text after a letter was typed or deleted.
 fn App.follow_suggest(mut s: App, typed: bool) {
@@ -161,18 +198,20 @@ fn App.suggest_act(mut s: App, act: SuggestAct) {
     match act {
         .Show => {
             s.finish_composing()
+            s.end_edit(false)
             s.focus = .Editor
+            s.refocus = true
             let i = s.active
             if s.docs[i].anchor != s.docs[i].caret { let to = s.docs[i].caret; s.docs[i].move_to(to, false) }
             s.reveal_caret()
             s.open_suggest(true)
-            if !s.suggest.open { s.status = "No other words in this file fit here" }
+            if !s.suggest.open { s.status = NO_WORDS } else if s.status == NO_WORDS { s.status = "" }
         }
         .Close => s.close_suggest()
-        .Take { index } => { s.take_suggested(index); s.refocus = true }
+        .Take { index } => { s.take_suggested(index); s.word_clicked = now(); s.refocus = true }
         .Wheel { dy, precise } => {
-            let by = s.wheel_lines(dy, precise, SUGGEST_ROW_H, SUGGEST_ROWS)
-            let top = s.suggest.list.len() - std.num.min<u64>(s.suggest.list.len(), SUGGEST_ROWS)
+            let by = s.wheel_lines(dy, precise, SUGGEST_ROW_H, s.suggest_place().1)
+            let top = s.suggest.list.len() - std.num.min<u64>(s.suggest.list.len(), s.suggest_place().1)
             let want = std.num.max<i64>(s.suggest.first.to_i64() + by, 0i64).to_u64()
             s.suggest.first = std.num.min<u64>(want, top)
         }
@@ -199,39 +238,56 @@ fn App.suggest_key(mut s: App, key: ui.KeyIn, mods: ui.Mods) -> bool {
     if !s.suggest.open || mods.cmd || mods.ctrl || mods.shift || mods.opt { return false }
     let n = s.suggest.list.len()
     let at = s.suggest.at
+    let rows = s.suggest_place().1
     match key {
         .Enter | .Tab => { s.take_suggested(at); return true }
         .Up => { s.suggest.at = if at == 0u64 { n - 1u64 } else { at - 1u64 } }
         .Down => { s.suggest.at = (at + 1u64) % n }
-        .PageUp => { s.suggest.at = at - std.num.min<u64>(at, SUGGEST_ROWS - 1u64) }
-        .PageDown => { s.suggest.at = std.num.min<u64>(at + SUGGEST_ROWS - 1u64, n - 1u64) }
+        .PageUp => { s.suggest.at = at - std.num.min<u64>(at, rows - 1u64) }
+        .PageDown => { s.suggest.at = std.num.min<u64>(at + rows - 1u64, n - 1u64) }
         _ => return false
     }
     let now_at = s.suggest.at
     if now_at < s.suggest.first { s.suggest.first = now_at }
-    if now_at >= s.suggest.first + SUGGEST_ROWS { s.suggest.first = now_at + 1u64 - SUGGEST_ROWS }
+    if now_at >= s.suggest.first + rows { s.suggest.first = now_at + 1u64 - rows }
     true
 }
 
 /// Whether the list stays open for this message. The keys and letters among them decide for themselves.
 /// The editor also loses the keyboard to a click on the list.
 fn keeps_suggest(msg: Msg) -> bool {
+    // Some systems end composing with empty text after what was composed.
+    if msg is .EditorComposing { text } { return text.len() == 0u64 }
     msg is .EditorKey { .. } || msg is .EditorText { .. } || msg is .Suggest { .. } || msg is .EditorHover { .. } || msg is .EditorLeave || msg is .EditorUp || msg is .EditorBlur || msg is .TookFocus { .. } || msg is .FocusPane { .. }
 }
 
-/// The list, below the line of the caret or above it.
+/// Where the top of the list is, below the line of the caret or above it, and how many rows fit there.
+fn App.suggest_place(s: App) -> (f32, u64) {
+    let d = s.docs[s.active]
+    let y = TAB_BAR_H + s.banner_height() + ide_editor.row_y(d.vp, d.row_of(s.suggest.start.line), s.metrics).to_f32()
+    let under = y + s.metrics.line_height.to_f32() + 2.0
+    let rows = std.num.min<u64>(s.suggest.list.len(), SUGGEST_ROWS)
+    let below = rows_in(s.height - STATUS_H - under)
+    let above = rows_in(y - 2.0)
+    if below >= rows || below >= above { return (under, std.num.max<u64>(std.num.min<u64>(rows, below), 1u64)) }
+    let n = std.num.max<u64>(std.num.min<u64>(rows, above), 1u64)
+    (y - 2.0 - suggest_height(n), n)
+}
+
+fn suggest_height(rows: u64) -> f32 { rows.to_f32() * SUGGEST_ROW_H + 8.0 }
+
+fn rows_in(space: f32) -> u64 { if space < 8.0 { 0u64 } else { ((space - 8.0) / SUGGEST_ROW_H).to_u64() } }
+
+/// The list. It is only as long as there is room.
 fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let d = s.docs[s.active]
     let row = d.row_of(s.suggest.start.line)
     if s.suggest_is_old() || row < d.vp.first_line { return }
-    let end = std.num.min<u64>(s.suggest.first + SUGGEST_ROWS, s.suggest.list.len())
+    let (top, rows) = s.suggest_place()
+    let end = std.num.min<u64>(s.suggest.first + rows, s.suggest.list.len())
     let widest = 0u64
     for i in s.suggest.first..end { widest = std.num.max<u64>(widest, ide_editor.cell_at(s.suggest.list[i], s.suggest.list[i].len(), 4u64)) }
     let w = std.f32.min(std.f32.max(widest.to_f32() * 7.8 + 28.0, 180.0), std.f32.min(480.0, s.width))
-    let h = (end - s.suggest.first).to_f32() * SUGGEST_ROW_H + 8.0
-    let y = TAB_BAR_H + s.banner_height() + ide_editor.row_y(d.vp, row, s.metrics).to_f32()
-    let under = y + s.metrics.line_height.to_f32() + 2.0
-    let top = if under + h > s.height - STATUS_H && y - h - 2.0 >= 0.0 { y - h - 2.0 } else { under }
     let cell = ide_editor.cell_at(d.buffer.line(s.suggest.start.line), s.suggest.start.col, d.tab_size)
     let x = s.sidebar_width() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32() - 13.0, 0.0)
     x = std.f32.max(std.f32.min(x, s.width - w - 8.0), 0.0)
@@ -239,19 +295,32 @@ fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     // Blocking would keep clicks from everything else in the window too.
     let panel = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.all(4.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
     v.col(SUGGEST_KEY, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top, right: 0.0, bottom: 0.0 }, style: place }) { mut v =>
-        v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: panel }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: suggest_height(rows) }, style: panel }) { mut v =>
             for i in s.suggest.first..end { draw_suggested(s.suggest.list[i], i, i == s.suggest.at, t, mut v) }
         }
         v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
-            match e.kind { .Wheel { dy, precise, .. } => .Send(.Suggest { act: .Wheel { dy, precise } }), .Down { .. } => .Take, _ => .Pass }
+            suggest_reply(e, .None)
         })
     }
 }
 
+/// The start of the character at `i`.
+fn char_start(text: str, i: u64) -> u64 { let at = i; while at > 0u64 && is_inside_char(text.byte(at)) { at -= 1u64 }; at }
+
 fn draw_suggested(word: str, i: u64, on: bool, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let row = v.style(ui.Style { bg: .Some(if on { color(t.accent_bg) } else { ui.Color.clear() }), hover_bg: .Some(color(if on { t.accent_bg } else { t.active })), radius: 3.0, clip_children: true })
     let text = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(color(if on { t.text_on_accent } else { t.text_primary })), pad: ui.Insets.xy(0.0, 3.0) })
-    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: SUGGEST_ROW_H }, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v => v.text_box("word", word, .Fill, .Fill, text) }
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: SUGGEST_ROW_H }, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v => v.text_box("word", if word.len() > 100u64 { "${word[..char_start(word, 100u64)]}…" } else { word }, .Fill, .Fill, text) }
     // On the press, because the editor loses the keyboard before the release.
-    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { if e.kind is .Down { button, .. } && button is .Left { .Send(.Suggest { act: .Take { index: i } }) } else { .Pass } })
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { suggest_reply(e, .Some(i)) })
+}
+
+/// What the mouse does on the list, or on one of its words. Only the front part under it is asked.
+fn suggest_reply(e: ui.InputEvent, index: Option<u64>) -> ui.Reply<Msg> {
+    match e.kind {
+        .Wheel { dy, precise, .. } => .Send(.Suggest { act: .Wheel { dy, precise } })
+        // Any press takes the keyboard from the editor, so it has to go back.
+        .Down { button, .. } => if button is .Left && index is .Some(i) { .Send(.Suggest { act: .Take { index: i } }) } else { .Send(.FocusPane { pane: .Editor }) }
+        _ => .Pass
+    }
 }

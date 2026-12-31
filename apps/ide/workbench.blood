@@ -148,6 +148,8 @@ struct App {
     language: Language = Language {}
     help: Help = Help {}
     suggest: Suggest = Suggest {}
+    /// When a word of that list was clicked.
+    word_clicked: u64 = 0
     trail: Trail = Trail {}
     sidebar_open: bool = false
     tree: Tree = Tree {}
@@ -672,17 +674,21 @@ fn editor_input(mut s: App, msg: Msg) {
         .Resolve { .. } if now() - s.bar_answered < DOUBLE_CLICK_NS => {}
         .Resolve { id, revert } => { s.finish_composing(); s.bar_answered = now(); s.requests.push(.Resolve { id, revert }) }
         .EditorKey { key, mods } => {
+            if s.status == NO_WORDS { s.status = "" }
             if s.suggest_key(key, mods) { return }
             editor_key(mut s, key, mods)
             if key is .Backspace { s.follow_suggest(false) } else { s.close_suggest() }
         }
         .EditorText { text } => {
+            if s.status == NO_WORDS { s.status = "" }
             s.type_keys(text)
             if text.len() > 0u64 && is_word_byte(text.byte(text.len() - 1u64)) { s.follow_suggest(true) } else { s.close_suggest() }
         }
         .EditorComposing { text } => { let i = s.active; s.docs[i].decorations.preedit = text.clone() }
         .EditorBlur => s.finish_composing()
         .SelectTab { index } => { s.select_tab(index); s.refocus = true }
+        // The second click of a double click on a word of the list, which is gone by then.
+        .EditorDown { .. } if now() - s.word_clicked < DOUBLE_CLICK_NS => { s.focus = .Editor }
         .EditorDown { x, y, clicks, extend } => {
             s.finish_composing()
             if s.fold_mark_at(x, y) is .Some(line) {
