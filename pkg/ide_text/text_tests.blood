@@ -236,6 +236,13 @@ test "edits tell which lines they left alone" {
     assert b.text() == "\ny\nb\nc!\nd\ne"
     assert b.take_touched() == .Some(TouchedLines { first: 0, rest: 2, count: 7 })
     assert b.take_touched() is .None
+    // Only who asked at the revision named gets an answer.
+    let c = TextBuffer.from_text("a\nb\nc")
+    assert c.insert(0u64, 0u64, "x") && c.take_changed(0u64) is .None
+    let seen = c.revision()
+    assert c.insert(1u64, 0u64, "\n") && c.insert(1u64, 0u64, "z") && c.take_touched() is .Some(_)
+    assert c.take_changed(seen) == .Some(TouchedLines { first: 1, rest: 2, count: 3 })
+    assert c.take_changed(c.revision()) is .None && c.insert(0u64, 0u64, "y") && c.take_changed(seen) is .None
 }
 
 test "the history forgets its oldest edits, and which text was saved with them" {

@@ -198,10 +198,18 @@ fn App.drop_copies(mut s: App) {
     s.jobs = move rest
 }
 
-/// Backs up about once a second, less often when the text is so large that copying it takes long.
+/// Turns in a row that may put off a copy because the text changed in them.
+const MOST_PUT_OFF: u64 = 20
+
+/// Backs up about once a second, less often when the text is so large that copying it takes long. A key that
+/// was just typed shows first.
 fn App.back_up_if_due(mut s: App) needs { std.sys.Fs } {
+    let d = s.docs[s.active]
+    let shown = (d.id, d.buffer.revision())
+    s.put_off = if s.last_text == .Some(shown) { 0u64 } else { s.put_off + 1u64 }
+    s.last_text = .Some(shown)
     let start = now()
-    if start < s.next_backup || s.jobs.len() > 0u64 { return }
+    if start < s.next_backup || s.jobs.len() > 0u64 || (s.put_off > 0u64 && s.put_off <= MOST_PUT_OFF) { return }
     s.back_up()
     s.next_backup = start + BACKUP_EVERY_NS + (now() - start) * 20u64
 }

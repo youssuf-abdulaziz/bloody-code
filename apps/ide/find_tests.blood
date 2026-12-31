@@ -339,3 +339,70 @@ test "replacing everything in a long line brings the caret back into view" {
     b.find(.ReplaceAll)
     assert b.text() == "" && b.s.docs[0].vp.scroll_x == 0.0
 }
+
+/// The matches are those that a new search finds, and nothing is left to do.
+fn Bench.has_all_matches(mut b: Bench) -> bool {
+    while b.s.find.search is .Some(_) { b.s.settle() }
+    let want = try { ide_search.find_all(b.s.find.query, b.s.docs[0].buffer)? } catch { ide_search.SearchError { .. } => [] }
+    let have = b.s.docs[0].decorations.matches
+    if want.len() != have.len() || b.s.find_due() { return false }
+    for i in 0u64..want.len() { if want[i].start != have[i].start || want[i].end != have[i].end { return false } }
+    true
+}
+
+test "matches follow edits as if everything was searched again" {
+    let lines = ""
+    for i in 0u64..40u64 { lines.push(if i % 3u64 == 0u64 { "ab x ab\n" } else { "xa\n" }) }
+    for (term, regex) in [("ab", false), ("^x?a", true), ("$", true), ("b\\n", true)] {
+        let b = finding(lines, "")
+        b.s.find.regex = regex
+        b.write_name(term)
+        assert b.has_all_matches() && b.s.docs[0].decorations.matches.len() > 10u64
+        let seed = 7u64
+        for step in 0u64..150u64 {
+            // Sometimes several edits, and a search that is still going, come before the next look.
+            for _ in 0u64..step % 3u64 + 1u64 {
+                seed = (seed * 1103515245u64 + 12345u64) % 2147483648u64
+                let d = b.s.docs[0]
+                let line = seed / 7u64 % d.buffer.line_count()
+                let col = seed / 512u64 % (d.buffer.line_len(line) + 1u64)
+                let _ = match seed / 65536u64 % 8u64 {
+                    0 => b.s.docs[0].buffer.insert(line, col, "\n")
+                    1 => b.s.docs[0].buffer.insert(line, 0u64, "ab ab\nxab\n")
+                    2 => b.s.docs[0].buffer.insert(line, col, "ab\n".repeat(9u64))
+                    3 => b.s.docs[0].buffer.delete(line, col, 1u64)
+                    4 => b.s.docs[0].buffer.delete(line, 0u64, d.buffer.line_len(line) + 1u64)
+                    5 => b.s.docs[0].buffer.undo()
+                    6 => b.s.docs[0].buffer.redo()
+                    _ => b.s.docs[0].buffer.insert(line, col, "ab")
+                }
+            }
+            b.s.docs[0].move_to(pos(0, 0), false)
+            if step % 10u64 == 0u64 {
+                // As if another text had been shown meanwhile, so that everything is searched again.
+                b.s.find.revision = 0u64
+            }
+            b.s.settle()
+            assert b.has_all_matches()
+        }
+    }
+}
+
+test "a search that is still going follows edits" {
+    let b = finding("ab\nab\nab\nab\nab\nab", "ab")
+    for at in 0u64..6u64 {
+        // The search stands at the third line.
+        let search = try { ide_search.Search.new(b.s.find.query)? } catch { ide_search.SearchError { .. } => return () }
+        let found: Vec<ide_search.Found> = []
+        while found.len() < 3u64 { let _ = try search.step(b.s.docs[0].buffer, 0u64, mut found) }
+        b.s.docs[0].decorations.matches = b.s.docs[0].decorations.matches[..found.len()].to_vec()
+        b.s.find.search = .Some(move search)
+        let _ = b.s.docs[0].buffer.insert(at, 1u64, "ab\nab")
+        assert b.s.find_due()
+        b.s.settle()
+        assert b.has_all_matches()
+        let _ = b.s.docs[0].buffer.undo()
+        b.s.settle()
+        assert b.has_all_matches()
+    }
+}

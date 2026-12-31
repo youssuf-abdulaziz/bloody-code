@@ -74,6 +74,35 @@ pub fn Decorations.first_match_from(d: Decorations, line: u64) -> u64 {
     lo
 }
 
+/// Up to this many matches are put in or taken out one by one. Each moves all that follow.
+const FEW_MATCHES: u64 = 4
+
+/// Puts `new` in place of the matches in the lines `first..old_end`, which now end before `new_end`. The
+/// matches below move with their lines. For matches that end on the line they start on.
+pub fn Decorations.renew_matches(mut d: Decorations, first: u64, old_end: u64, new_end: u64, new: Vec<Range>) {
+    let lo = d.first_match_from(first)
+    let hi = std.num.max<u64>(d.first_match_from(old_end), lo)
+    let had = hi - lo
+    if old_end != new_end {
+        for i in hi..d.matches.len() {
+            d.matches[i].start.line = d.matches[i].start.line - old_end + new_end
+            d.matches[i].end.line = d.matches[i].end.line - old_end + new_end
+        }
+    }
+    let same = std.num.min<u64>(had, new.len())
+    for i in 0u64..same { d.matches[lo + i] = new[i] }
+    if had + new.len() - same - same <= FEW_MATCHES {
+        for i in same..new.len() { d.matches.insert(lo + i, new[i]) ?? () }
+        for _ in same..had { let _ = d.matches.remove(lo + same) ?? d.matches[lo] }
+        return
+    }
+    let below: Vec<Range> = Vec.with_capacity<Range>(d.matches.len() - hi)
+    for i in hi..d.matches.len() { below.push(d.matches[i]) }
+    d.matches.truncate(lo + same)
+    for i in same..new.len() { d.matches.push(new[i]) }
+    for m in below { d.matches.push(m) }
+}
+
 /// Screen cell where byte `col` of `text` starts. Tabs run to the next multiple of `tab_size` and
 /// wide characters take two cells.
 pub fn cell_at(text: str, col: u64, tab_size: u64) -> u64 {

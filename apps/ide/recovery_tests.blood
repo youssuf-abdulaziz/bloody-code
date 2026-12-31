@@ -298,3 +298,23 @@ test "old copies go once a failed write worked later, and saved ones never come 
         assert opened_backups() == 0u64
     }
 }
+
+test "a copy waits until what was typed is shown, but not for long" {
+    provide { std.sys.MemFs } {
+        let s = App.new([])
+        s.backup_dir = "/b"
+        let _ = s.docs[0].buffer.insert(0u64, 0u64, "a")
+        s.back_up_if_due()
+        assert s.jobs.len() == 0u64
+        s.back_up_if_due()
+        assert s.jobs.len() == 1u64
+        s.jobs = []
+        s.next_backup = 0u64
+        for n in 1u64..MOST_PUT_OFF + 2u64 {
+            assert s.jobs.len() == 0u64
+            let _ = s.docs[0].buffer.insert(0u64, 0u64, "b")
+            s.back_up_if_due()
+        }
+        assert s.jobs.len() == 1u64
+    }
+}
