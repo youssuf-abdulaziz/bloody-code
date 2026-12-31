@@ -1,0 +1,40 @@
+namespace ide_editor
+
+const NESTED: str = "fn a() {\n    if x {\n        y\n\n        z\n    }\n}\n\nfn b() {\n\n    w\n}\nend"
+
+test "what is indented further can be folded" {
+    let b = ide_text.TextBuffer.from_text(NESTED)
+    assert fold_end(b, 0, 4) == .Some(5u64) && fold_end(b, 1, 4) == .Some(4u64) && fold_end(b, 8, 4) == .Some(10u64)
+    for line in [2u64, 3u64, 5u64, 6u64, 7u64, 12u64, 50u64] { assert fold_end(b, line, 4) is .None }
+    assert fold_around(b, 3, 4) == .Some(Fold { line: 1, last: 4 }) && fold_around(b, 5, 4) == .Some(Fold { line: 0, last: 5 })
+    assert fold_around(b, 6, 4) is .None && fold_around(b, 7, 4) is .None && fold_around(b, 9, 4) == .Some(Fold { line: 8, last: 10 })
+    assert Folds.of(all_folds(b, 4)).list() == [Fold { line: 0, last: 5 }, Fold { line: 1, last: 4 }, Fold { line: 8, last: 10 }]
+    let tabs = ide_text.TextBuffer.from_text("a\n\tb\n  \tc\n    d\n")
+    assert Folds.of(all_folds(tabs, 4)).list() == [Fold { line: 0, last: 3 }]
+}
+
+test "rows skip what is hidden" {
+    let f = Folds.of([Fold { line: 8, last: 10 }, Fold { line: 1, last: 4 }, Fold { line: 0, last: 5 }])
+    assert f.rows(13) == 6u64
+    let lines: Vec<u64> = []
+    for row in 0u64..6u64 { lines.push(f.line_at(row)); assert f.row_of(f.line_at(row)) == row }
+    assert lines == [0u64, 6u64, 7u64, 8u64, 11u64, 12u64]
+    assert f.row_of(4) == 0u64 && f.shown_line(4) == 0u64 && f.next_line(4) == 6u64 && f.row_of(10) == 3u64 && f.next_line(10) == 11u64
+    assert f.has(1) && f.has(8) && !f.has(2) && f.shown_line(8) == 8u64
+    let none = Folds {}
+    assert none.rows(7) == 7u64 && none.line_at(3) == 3u64 && none.row_of(3) == 3u64
+}
+
+test "folds move with edits, and go when their text does" {
+    let b = ide_text.TextBuffer.from_text(NESTED)
+    let f = Folds.of([Fold { line: 0, last: 5 }, Fold { line: 8, last: 10 }])
+    assert b.insert(7, 0, "x\ny\n")
+    let next = f.after(b.take_touched() ?? ide_text.TouchedLines { first: 0, rest: 0, count: 0 }, b, 4)
+    assert next.list() == [Fold { line: 0, last: 5 }, Fold { line: 10, last: 12 }]
+    // More text inside belongs to it.
+    assert b.insert(2, 0, "        q\n")
+    next = next.after(b.take_touched() ?? ide_text.TouchedLines { first: 0, rest: 0, count: 0 }, b, 4)
+    assert next.list() == [Fold { line: 0, last: 6 }, Fold { line: 11, last: 13 }]
+    assert b.replace(0, 0, b.byte_len(), "one\ntwo")
+    assert next.after(b.take_touched() ?? ide_text.TouchedLines { first: 0, rest: 0, count: 0 }, b, 4).is_empty()
+}

@@ -19,6 +19,8 @@ struct OpenFile {
     /// The first line on screen.
     top: u64
     preview: bool
+    /// Lines below which something is folded.
+    folds: Vec<u64> = []
 }
 
 /// What was open in one folder, or without one when `folder` is empty.
@@ -82,7 +84,9 @@ fn App.space(s: App) -> Space {
     let files: Vec<OpenFile> = []
     for d in s.docs {
         if d.path.len() == 0u64 || d.gone { continue }
-        files.push(OpenFile { path: d.path.clone(), line: d.caret.line, col: d.caret.col, anchor_line: d.anchor.line, anchor_col: d.anchor.col, top: d.vp.first_line, preview: d.preview })
+        let folds: Vec<u64> = []
+        for f in d.decorations.folds.list() { folds.push(f.line) }
+        files.push(OpenFile { path: d.path.clone(), line: d.caret.line, col: d.caret.col, anchor_line: d.anchor.line, anchor_col: d.anchor.col, top: d.top_line(), preview: d.preview, folds })
     }
     for f in s.absent {
         let open = false
@@ -125,7 +129,11 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
         }
         d.caret = d.clamped(pos(f.line, f.col))
         d.anchor = d.clamped(pos(f.anchor_line, f.anchor_col))
-        d.vp.first_line = std.num.min<u64>(f.top, d.buffer.line_count() - 1u64)
+        let folds: Vec<ide_editor.Fold> = []
+        for line in f.folds { if ide_editor.fold_end(d.buffer, line, d.tab_size) is .Some(last) { folds.push(ide_editor.Fold { line, last }) } }
+        d.set_folds(move folds)
+        d.unfold_to(d.caret.line)
+        d.vp.first_line = d.row_of(std.num.min<u64>(f.top, d.buffer.line_count() - 1u64))
         d.preview = f.preview
         s.add_document(move d)
     }

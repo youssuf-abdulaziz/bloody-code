@@ -291,12 +291,12 @@ fn App.replace_every(mut s: App) {
     if query.text.len() == 0u64 || s.find.error.len() > 0u64 { return }
     s.find.remember()
     let i = s.active
-    let vp = s.docs[i].vp
+    let top = s.docs[i].top_line()
     let caret = s.docs[i].caret
     let anchor = s.docs[i].anchor
     let result = ide_search.Replaced { text: "", count: 0u64, kept: [] }
     let ok = true
-    try { result = ide_search.replace_all(query, s.docs[i].buffer, s.find.with.value, [caret, pos(vp.first_line, 0)])? } catch { ide_search.SearchError { why } => { s.find.error = "Nothing was replaced: ${why}"; ok = false } }
+    try { result = ide_search.replace_all(query, s.docs[i].buffer, s.find.with.value, [caret, pos(top, 0)])? } catch { ide_search.SearchError { why } => { s.find.error = "Nothing was replaced: ${why}"; ok = false } }
     if !ok { return }
     if result.count > 0u64 {
         // Only reloads count towards the limit on them.
@@ -308,7 +308,9 @@ fn App.replace_every(mut s: App) {
         let after = whole_char(s.docs[i].buffer, at)
         s.docs[i].caret = after
         s.docs[i].anchor = after
-        s.docs[i].vp.first_line = s.docs[i].buffer.position_of(result.kept[1u64]).line
+        let top = s.docs[i].buffer.position_of(result.kept[1u64]).line
+        s.docs[i].vp.first_line = s.docs[i].row_of(top)
+        s.docs[i].unfold_to(after.line)
         // The line can be much shorter now.
         s.reveal_caret()
         if s.docs[i].buffer.revision() != s.find.revision {

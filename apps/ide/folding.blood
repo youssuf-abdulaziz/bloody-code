@@ -1,0 +1,158 @@
+namespace ide
+
+// Folding: which parts of the text are hidden, and moving around them. What can be folded comes from the
+// indentation, so it works in every language and while the text has mistakes.
+
+@derive(Copy, Eq, Show)
+enum FoldAct {
+    /// The innermost part around the caret that is still open.
+    Fold
+    Unfold
+    FoldAll
+    UnfoldAll
+}
+
+/// Two edits as one. `later` counts from the text after `sooner`.
+fn joined(sooner: Option<ide_text.TouchedLines>, later: Option<ide_text.TouchedLines>) -> Option<ide_text.TouchedLines> {
+    let .Some(a) = sooner else { return later }
+    let .Some(b) = later else { return sooner }
+    .Some(ide_text.TouchedLines { first: std.num.min<u64>(a.first, b.first), rest: std.num.min<u64>(a.rest, b.rest), count: a.count })
+}
+
+/// Rows that show.
+fn Document.rows(d: Document) -> u64 { d.decorations.folds.rows(d.buffer.line_count()) }
+
+fn Document.row_of(d: Document, line: u64) -> u64 { d.decorations.folds.row_of(line) }
+
+/// The line in a row, or the last one that shows.
+fn Document.line_in(d: Document, row: u64) -> u64 { d.decorations.folds.line_at(std.num.min<u64>(row, d.rows() - 1u64)) }
+
+/// The line at the top of the window.
+fn Document.top_line(d: Document) -> u64 { d.line_in(d.vp.first_line) }
+
+/// Folds these parts and no others. The line at the top stays there.
+fn Document.set_folds(mut d: Document, move list: Vec<ide_editor.Fold>) {
+    let top = d.top_line()
+    // The new ones are of the text as it is now, so edits from before must not move them.
+    d.touched = joined(d.touched, d.buffer.take_touched())
+    d.decorations.folds = ide_editor.Folds.of(move list)
+    d.vp.first_line = d.row_of(top)
+    d.colored = false
+}
+
+/// Brings the folds in line with the text. What was edited stays known for `take_touched`.
+fn Document.sync_folds(mut d: Document) {
+    if d.decorations.folds.is_empty() { return }
+    let .Some(edits) = d.buffer.take_touched() else { return }
+    let lines = d.buffer.line_count()
+    let top = moved_line(d.decorations.folds.line_at(d.vp.first_line), edits, lines)
+    d.touched = joined(d.touched, .Some(edits))
+    d.decorations.folds = d.decorations.folds.after(edits, d.buffer, d.tab_size)
+    d.vp.first_line = d.row_of(top)
+}
+
+/// Where edits were since the last call.
+fn Document.take_touched(mut d: Document) -> Option<ide_text.TouchedLines> {
+    d.sync_folds()
+    let before = d.touched
+    d.touched = .None
+    joined(before, d.buffer.take_touched())
+}
+
+/// Opens everything that hides a line.
+fn Document.unfold_to(mut d: Document, line: u64) {
+    if d.decorations.folds.shown_line(line) == line { return }
+    let kept: Vec<ide_editor.Fold> = []
+    for f in d.decorations.folds.list() { if line <= f.line || line > f.last { kept.push(f) } }
+    d.set_folds(move kept)
+}
+
+/// Shows a line, and scrolls as little as that takes.
+fn Document.scroll_to(mut d: Document, line: u64) {
+    d.unfold_to(line)
+    let row = d.row_of(line)
+    d.vp.scroll_to_line(row, d.rows())
+}
+
+/// Where a step of the caret ends: a folded part is passed as if it was not there.
+fn Document.past_folds(d: Document, to: ide_text.Position) -> ide_text.Position {
+    let folds = d.decorations.folds
+    if folds.shown_line(to.line) == to.line { return to }
+    if before(to, d.caret) { let line = folds.shown_line(to.line); return pos(line, d.buffer.line_len(line)) }
+    let next = folds.next_line(to.line)
+    if next < d.buffer.line_count() { pos(next, 0u64) } else { d.caret }
+}
+
+/// Folds the part below a line, or opens it. False when there is none.
+fn Document.toggle_fold(mut d: Document, line: u64) -> bool {
+    if d.decorations.folds.has(line) { d.open_fold(line); return true }
+    let .Some(last) = ide_editor.fold_end(d.buffer, line, d.tab_size) else { return false }
+    d.close_folds([ide_editor.Fold { line, last }])
+    true
+}
+
+fn Document.open_fold(mut d: Document, line: u64) {
+    let kept: Vec<ide_editor.Fold> = []
+    for f in d.decorations.folds.list() { if f.line != line { kept.push(f) } }
+    d.set_folds(move kept)
+}
+
+/// Folds these parts too. The caret goes where it can be seen.
+fn Document.close_folds(mut d: Document, more: Vec<ide_editor.Fold>) {
+    let list = d.decorations.folds.list()
+    for f in more { list.push(f) }
+    d.set_folds(move list)
+    let folds = d.decorations.folds
+    let caret = folds.shown_line(d.caret.line)
+    let anchor = folds.shown_line(d.anchor.line)
+    if caret == d.caret.line && anchor == d.anchor.line { return }
+    let to = if caret == d.caret.line { d.caret } else { pos(caret, d.buffer.line_len(caret)) }
+    d.select(to, to)
+}
+
+fn App.fold_act(mut s: App, act: FoldAct) {
+    s.finish_composing()
+    let i = s.active
+    let line = s.docs[i].caret.line
+    match act {
+        .Fold => {
+            let at = line
+            loop {
+                let .Some(f) = ide_editor.fold_around(s.docs[i].buffer, at, s.docs[i].tab_size) else { break }
+                if !s.docs[i].decorations.folds.has(f.line) { s.docs[i].close_folds([f]); break }
+                // It is folded already, so the one around it is next.
+                let .Some(up) = s.docs[i].outer_line(f.line) else { break }
+                at = up
+            }
+        }
+        .Unfold => s.docs[i].open_fold(line)
+        .FoldAll => { let all = ide_editor.all_folds(s.docs[i].buffer, s.docs[i].tab_size); s.docs[i].close_folds(all) }
+        .UnfoldAll => s.docs[i].set_folds([])
+    }
+    s.docs[i].scroll_to(s.docs[i].caret.line)
+}
+
+/// The line whose part holds `line`, when it is not that line itself.
+fn Document.outer_line(d: Document, line: u64) -> Option<u64> {
+    let i = line
+    let .Some(own) = ide_editor.indent_of(d.buffer.line(line), d.tab_size) else { return .None }
+    while i > 0u64 {
+        i -= 1u64
+        if ide_editor.indent_of(d.buffer.line(i), d.tab_size) is .Some(n) && n < own { return .Some(i) }
+    }
+    .None
+}
+
+/// The line whose arrow or box is at a point in the editor.
+fn App.fold_mark_at(s: App, x: f32, y: f32) -> Option<u64> {
+    let d = s.docs[s.active]
+    let row = ide_editor.line_at_y(d.vp, std.f64.max(y.to_f64(), 0.0), s.metrics)
+    if s.welcome() || y < 0.0 || row >= d.rows() { return .None }
+    let line = d.line_in(row)
+    let at = x.to_f64()
+    if at < s.gutter() { return if at >= s.gutter() - ide_editor.FOLD_W { .Some(line) } else { .None } }
+    if !d.decorations.folds.has(line) { return .None }
+    let text = d.buffer.line(line)
+    let start = ide_editor.caret_x(d.vp, s.gutter(), ide_editor.cell_at(text, text.len(), d.tab_size), s.metrics) + ide_editor.ELLIPSIS_GAP * s.metrics.char_width
+    if at >= start && at < start + ide_editor.ELLIPSIS_CELLS * s.metrics.char_width { .Some(line) } else { .None }
+}

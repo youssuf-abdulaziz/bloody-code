@@ -91,6 +91,8 @@ struct Document {
     /// Cell the caret returns to when it moves up or down past shorter lines.
     goal_cell: Option<u64> = .None
     decorations: ide_editor.Decorations = ide_editor.Decorations {}
+    /// Edits that the folds know of and others do not.
+    touched: Option<ide_text.TouchedLines> = .None
     /// Brackets need matching again, because the text, the caret or the colors changed.
     stale: bool = true
     /// The path that a Blood project was looked for, the folder it was found in, and when that was.
@@ -222,7 +224,7 @@ fn Document.place(mut d: Document, to: ide_text.Position, extend: bool) {
     d.caret = to
     if !extend { d.anchor = to }
     d.goal_cell = .None
-    d.vp.scroll_to_line(to.line, d.buffer.line_count())
+    d.scroll_to(to.line)
     d.stale = true
 }
 
@@ -236,6 +238,7 @@ fn Document.edited(mut d: Document, caret: ide_text.Position) {
 /// `edited` after a step of typing, which the next step may continue.
 fn Document.typed(mut d: Document, caret: ide_text.Position) {
     d.cache.sync(mut d.buffer)
+    d.sync_folds()
     d.decorations.brackets = .None
     d.closers.clear()
     d.place(caret, false)
@@ -321,9 +324,8 @@ fn Document.erase(mut d: Document, to: ide_text.Position) {
 }
 
 fn Document.move_lines(mut d: Document, delta: i64, extend: bool) {
-    let last = d.buffer.line_count() - 1u64
-    let want = d.caret.line.to_i64() + delta
-    let line = if want < 0i64 { 0u64 } else { std.num.min<u64>(want.to_u64(), last) }
+    let want = d.row_of(d.caret.line).to_i64() + delta
+    let line = d.line_in(if want < 0i64 { 0u64 } else { want.to_u64() })
     let cell = match d.goal_cell {
         .Some(c) => c
         .None => ide_editor.cell_at(d.buffer.line(d.caret.line), d.caret.col, d.tab_size)
@@ -360,7 +362,10 @@ fn Document.history(mut d: Document, redo: bool) {
 /// Finishes the work a frame needs. Leaves `colored` false while a far jump is still being colored:
 /// draw anyway and call again on the next frame.
 fn Document.prepare(mut d: Document) {
-    d.colored = d.cache.advance(mut d.buffer, d.vp, LEX_BUDGET_NS)
+    d.sync_folds()
+    let (_, end) = ide_editor.visible_range(d.rows(), d.vp)
+    let lines = if end > 0u64 { d.line_in(end - 1u64) + 1u64 } else { 0u64 }
+    d.colored = d.cache.advance_to(mut d.buffer, lines, LEX_BUDGET_NS)
     d.mark_match()
     // The selected match has its own color.
     d.decorations.selection = if d.decorations.current_match is .Some(_) { .None } else { d.selection() }

@@ -1,0 +1,130 @@
+namespace ide
+
+const FOLDING: str = "fn a() {\n    if x {\n        y\n    }\n}\nfn b() {\n    z\n}\nend"
+
+fn Bench.folded(b: Bench) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for f in b.s.docs[b.s.active].decorations.folds.list() { out.push(f.line) }
+    out
+}
+
+fn Bench.fold(mut b: Bench) { b.key(.Char { ch: 91u32 }, CTRL_SHIFT) }
+fn Bench.unfold(mut b: Bench) { b.key(.Char { ch: 93u32 }, CTRL_SHIFT) }
+
+/// Presses the arrow in a row.
+fn Bench.click_arrow(mut b: Bench, row: f64) {
+    let y = TAB_BAR_H + ((row + 0.5) * b.s.metrics.line_height).to_f32()
+    let x = b.s.sidebar_width() + (b.s.gutter() - ide_editor.FOLD_W / 2.0).to_f32()
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Down { x, y }, no_terminal, on)
+    b.w.input_with(mut b.s, .Up { x, y }, no_terminal, on)
+    b.frame()
+}
+
+test "keys fold outwards around the caret, and unfold" {
+    let b = typing(FOLDING.replace("y", "y|"), "")
+    b.fold()
+    assert b.folded() == [1u64] && b.caret() == (1, 10)
+    b.fold()
+    assert b.folded() == [0u64, 1u64] && b.caret() == (0, 8)
+    b.fold()
+    assert b.folded() == [0u64, 1u64]
+    b.unfold()
+    assert b.folded() == [1u64] && b.caret() == (0, 8)
+    b.key(.Down, ui.Mods {})
+    b.unfold()
+    assert b.folded().len() == 0u64 && b.text() == FOLDING
+}
+
+test "arrows, the box behind a folded line, and clicks below it" {
+    let b = typing("|${FOLDING}", "")
+    b.click_arrow(0.0)
+    assert b.folded() == [0u64] && b.caret() == (0, 0)
+    // fn a, }, fn b
+    b.click(1.0, 2.0, false)
+    assert b.caret() == (5, 1)
+    b.click_arrow(1.0)
+    assert b.folded() == [0u64]
+    b.click_arrow(2.0)
+    assert b.folded() == [0u64, 5u64]
+    b.click(1.0, 12.0, false)
+    assert b.caret() == (8, 1)
+    b.click(10.0, 0.0, false)
+    assert b.folded() == [5u64] && b.caret() == (8, 1)
+    b.click_arrow(5.0)
+    assert b.folded().len() == 0u64
+}
+
+test "the caret steps over what is folded" {
+    let b = typing("|${FOLDING}", "")
+    b.fold()
+    b.key(.Down, ui.Mods {})
+    assert b.caret() == (4, 0)
+    b.key(.Left, ui.Mods {})
+    assert b.caret() == (0, 8)
+    b.key(.Right, ui.Mods {})
+    assert b.caret() == (4, 0)
+    b.key(.Up, SHIFT)
+    b.key(.Down, SHIFT)
+    b.key(.Down, SHIFT)
+    assert b.caret() == (5, 0) && b.folded() == [0u64]
+    // At the end there is nothing after it to step to.
+    let end = typing("|a\n  b", "")
+    end.fold()
+    end.key(.End, ui.Mods {})
+    end.key(.Right, ui.Mods {})
+    end.key(.Down, ui.Mods {})
+    assert end.caret() == (0, 1) && end.folded() == [0u64]
+}
+
+test "typing keeps folds at their text, and going inside opens them" {
+    let b = typing(FOLDING.replace("fn b", "|fn b"), "")
+    b.fold()
+    b.key(.Up, CTRL)
+    b.s.docs[0].move_to(pos(0, 0), false)
+    b.keys("x\n\n")
+    assert b.folded() == [7u64]
+    for _ in 0u64..3u64 { b.key(.Char { ch: 122u32 }, CTRL) }
+    assert b.text() == FOLDING && b.folded() == [5u64]
+    // Enter at the end of a folded line goes inside.
+    b.s.docs[0].move_to(pos(5, 8), false)
+    b.keys("\n")
+    assert b.folded().len() == 0u64 && b.caret() == (6, 4)
+    b.s.fold_act(.FoldAll)
+    assert b.folded() == [0u64, 1u64, 5u64]
+    b.s.show_line(3u64, 0u64)
+    assert b.folded() == [1u64, 5u64]
+    b.s.fold_act(.UnfoldAll)
+    assert b.folded().len() == 0u64
+}
+
+test "folding does not move the lines at the top, and the end of the file stays in reach" {
+    let text = ""
+    for i in 0u64..200u64 { text.push("fn f${i}() {\n    a\n    b\n}\n") }
+    let b = typing("|${text}", "")
+    b.s.docs[0].vp.first_line = 400u64
+    b.s.docs[0].move_to(pos(404, 0), false)
+    b.s.fold_act(.FoldAll)
+    b.frame()
+    assert b.s.docs[0].top_line() == 400u64 && b.s.docs[0].vp.first_line == 200u64 && b.s.docs[0].rows() == 401u64
+    b.key(.End, CTRL)
+    assert b.caret() == (800, 0) && b.s.docs[0].top_line() > 700u64
+    b.s.fold_act(.UnfoldAll)
+    b.frame()
+    assert b.caret() == (800, 0) && b.s.docs[0].row_of(800) < b.s.docs[0].vp.first_line + b.s.docs[0].vp.rows + 1u64
+}
+
+test "folds come back with the session" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        files()?
+        std.sys.Fs.write("/p/f", std.bytes.of_str(FOLDING))?
+        let b = started([])
+        b.s.switch_folder("/p")
+        b.s.open_path("/p/f")
+        b.frame()
+        b.s.docs[b.s.active].move_to(pos(8, 0), false)
+        assert b.s.docs[b.s.active].toggle_fold(0u64) && b.s.docs[b.s.active].toggle_fold(5u64)
+        let again = reopened(mut b, [])
+        assert again.folded() == [0u64, 5u64] && again.caret() == (8, 0)
+    }
+}
