@@ -31,6 +31,7 @@ if (-not $Target) {
 # The program itself can be gone, for example into the quarantine of a virus scanner.
 $bin = Join-Path $Target 'bin'
 $programs = @(Get-ChildItem -LiteralPath $Target, $bin -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'bloody-code.exe*' })
+$programs = @(Get-ChildItem -LiteralPath $Target, $bin -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'bloody-code.exe*' -or $_.Name -like 'bcode.exe*' })
 foreach ($program in $programs) {
     try { [IO.File]::Open($program.FullName, 'Open', 'ReadWrite', 'None').Dispose() } catch {
         $why = $_.Exception.GetBaseException()
