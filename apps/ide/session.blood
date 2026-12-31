@@ -133,6 +133,7 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
         for line in f.folds { if ide_editor.fold_end(d.buffer, line, d.tab_size) is .Some(last) { folds.push(ide_editor.Fold { line, last }) } }
         d.set_folds(move folds)
         d.unfold_to(d.caret.line)
+        d.unfold_to(d.anchor.line)
         d.vp.first_line = d.row_of(std.num.min<u64>(f.top, d.buffer.line_count() - 1u64))
         d.preview = f.preview
         s.add_document(move d)

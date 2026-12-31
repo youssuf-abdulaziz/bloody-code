@@ -356,6 +356,7 @@ fn Document.history(mut d: Document, redo: bool) {
         d.edited(d.buffer.history_caret())
         d.closers = move rest
         d.anchor = d.buffer.history_anchor()
+        d.unfold_to(d.anchor.line)
     }
 }
 

@@ -141,7 +141,7 @@ pub fn all_folds(b: ide_text.TextBuffer, tab_size: u64) -> Vec<Fold> {
         let n = if end { 0u64 } else if indent_of(b.line(i), tab_size) is .Some(k) { k } else { continue }
         while open.len() > 0u64 && open[open.len() - 1u64].1 >= n {
             let line = open[open.len() - 1u64].0
-            if last > line { out.push(Fold { line, last }) }
+            if last > line && can_fold(b, line, tab_size) { out.push(Fold { line, last }) }
             open.truncate(open.len() - 1u64)
         }
         if !end { open.push((i, n)); last = i }
@@ -149,14 +149,23 @@ pub fn all_folds(b: ide_text.TextBuffer, tab_size: u64) -> Vec<Fold> {
     out
 }
 
+/// Whether there is nothing in the lines from `first` to before `end`. Many are not looked through.
+priv fn only_empty(b: ide_text.TextBuffer, first: u64, end: u64) -> bool {
+    if end > first + MAX_EMPTY { return false }
+    for i in first..end { if indent_of(b.line(i), 1u64) is .Some(_) { return false } }
+    true
+}
+
 /// The same folds after an edit. One whose text was touched is measured again, and goes when there is
-/// nothing to fold anymore.
+/// nothing to fold anymore, or when its line can be another one now.
 pub fn Folds.after(f: Folds, edits: ide_text.TouchedLines, b: ide_text.TextBuffer, tab_size: u64) -> Folds {
     let lines = b.line_count()
     let kept: Vec<Fold> = []
     for one in f.folded {
-        if one.last < edits.first { kept.push(one); continue }
+        // Text right after it can belong to it now.
+        if one.last < edits.first && !only_empty(b, one.last + 1u64, edits.first) { kept.push(one); continue }
         if one.line + edits.rest >= edits.count { kept.push(Fold { line: one.line + lines - edits.count, last: one.last + lines - edits.count }); continue }
+        if one.line >= edits.first && lines != edits.count { continue }
         if fold_end(b, one.line, tab_size) is .Some(last) { kept.push(Fold { line: one.line, last }) }
     }
     Folds.of(kept)

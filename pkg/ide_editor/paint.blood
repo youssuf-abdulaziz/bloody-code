@@ -276,7 +276,7 @@ pub fn draw_document<Msg>(
                 }
                 paint_line_text(mut v, p, c, line, y, text, look)
                 if line == caret.line && composing { paint_preedit(mut v, p, p.x(text, caret.col), y, d.preedit, look) }
-                if d.folds.has(line) { paint_ellipsis(mut v, p, text, y, look) }
+                if d.folds.has(line) && !(line == caret.line && composing) { paint_ellipsis(mut v, p, text, y, look) }
                 line = d.folds.next_line(line + 1u64)
             }
         }

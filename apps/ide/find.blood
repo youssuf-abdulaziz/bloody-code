@@ -147,6 +147,7 @@ fn App.do_jump(mut s: App, done: bool) {
 fn App.show_match(mut s: App, at: u64) {
     let i = s.active
     let m = s.docs[i].decorations.matches[at]
+    s.docs[i].unfold_to(m.end.line)
     s.show_line(m.start.line, ((FIND_TOP + s.find_height()) / s.metrics.line_height.to_f32()).to_u64() + 1u64)
     s.docs[i].caret = m.start
     s.reveal_caret()
