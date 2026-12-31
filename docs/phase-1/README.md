@@ -35,15 +35,16 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 
 ## What is left
 
-In the order in which it is planned.
+In the order in which it is planned. Every single gap is in [conformance.md](conformance.md).
 
-1. **Small gaps in the app:** Save All, the setting `editor.wordWrap`, a line in the log for settings that are not known, a version number in the saved state, the IDs of VS Code for the commands, and drawn icons for folding and "Kill".
-2. **Measurements:** the budgets that nothing measures yet (start, a folder with 10,000 files, word completion, memory, the longest wait of the window), and the drill of killing the app 20 times.
+1. **Small gaps in the app:** Save All, the setting `editor.wordWrap`, a line in the log for settings that are not known, a version number in the saved state, the IDs of VS Code for the commands, drawn icons for folding and "Kill", a button to start the language server again, recent files that are remembered, the indentation of pasted lines, a limit for undo, the version of `blood`, and tests for the status bar, the shortcuts, running a program and renaming only capitals.
+2. **Measurements:** the budgets that nothing measures yet (start, a folder with 10,000 files, word completion, memory, the longest wait of the window), typing once more with everything on screen, and the drill of killing the app 20 times.
 3. **Pictures to compare with** (golden frames) for the main views.
-4. **Window size and position.** Blood's window library does not tell where the window is or whether it is maximized. The size alone may be possible; the rest needs a change in Blood or our own Windows code.
-5. **A package to install,** with instructions in the README for building and packaging from a fresh copy.
-6. **The whole acceptance script** by hand on Windows, steps 1 to 9 with the keyboard alone, with an input method for Japanese or Chinese.
-7. **The check** in [conformance.md](conformance.md) once more, on the version that is to be released.
+4. **Log files,** with times for each step, and notifications.
+5. **Window size and position.** Blood's window library does not tell where the window is or whether it is maximized. The size alone may be possible; the rest needs a change in Blood or our own Windows code.
+6. **A package to install,** with "Open with" in Windows and instructions in the README for building and packaging from a fresh copy.
+7. **The whole acceptance script** by hand on Windows, steps 1 to 9 with the keyboard alone, with an input method for Japanese or Chinese, a screen reader, and pasting into PowerShell.
+8. **The check** in [conformance.md](conformance.md) once more, on the version that is to be released.
 
 Three things need Youssef, not code: a license for the repository, agreement to the three [architecture decisions](../adr/), and people who use the app for two weeks.
 
@@ -52,7 +53,7 @@ Three things need Youssef, not code: a license for the repository, agreement to 
 - Folding goes by indentation, not by `blood lsp`, whose answers are about the last text without mistakes.
 - Several targets of a definition need no list, because `blood lsp` 0.0.26 always answers with one.
 - File dialogs are our own package (`pkg/ide_dialogs`), because `ui.desktop` does not compile on Windows with Blood 0.0.26.
-- The app looks at open files and folders about once a second instead of using `pkg/watch`.
+- The app looks at open files about once a second and at folders every two seconds instead of using `pkg/watch`.
 - `Blood: Run Active File` runs `<namespace>.main` in its package, because Blood runs a file path without the rest of its package.
 - Since 2026-12-31 GitHub's own checks are not used. Every pull request is reviewed and tested on Linux and Windows before it is merged. macOS was last checked with #32.
 - Where the app differs from the architecture, and what is to be done about it, is in [conformance.md](conformance.md#3-the-architecture).
