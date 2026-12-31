@@ -95,6 +95,8 @@ test "a server runs beside us, and its end is told" {
             for run in 3u64..5u64 {
                 let _ = asks.send(.Start { run, program: "/bin/sh", args: ["-c", "sleep 60"], folder: "/" })
                 let _ = asks.send(.Say { run, body: "x".repeat(300_000u64) })
+                // Time to get stuck in writing.
+                assert answers.recv_timeout(300_000_000u64) is .Err(_)
                 let _ = asks.send(.Say { run, body: "{}" })
             }
             asks.close()

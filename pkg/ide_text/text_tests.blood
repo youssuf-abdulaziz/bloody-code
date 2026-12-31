@@ -228,7 +228,10 @@ test "edits tell which lines they left alone" {
     let b = TextBuffer.from_text("a\nb\nc\nd\ne")
     assert b.take_touched() is .None
     assert b.insert(1u64, 0u64, "x\ny\n")
-    assert b.take_touched() == .Some(TouchedLines { first: 1, rest: 3, count: 5 })
+    assert b.take_touched() == .Some(TouchedLines { first: 1, rest: 4, count: 5 })
+    assert b.replace(2u64, 0u64, 2u64, "")
+    assert b.take_touched() == .Some(TouchedLines { first: 2, rest: 4, count: 7 })
+    assert b.insert(2u64, 0u64, "y\n") && b.take_touched() is .Some(_)
     assert b.replace(0u64, 0u64, 3u64, "") && b.insert(3u64, 1u64, "!")
     assert b.text() == "\ny\nb\nc!\nd\ne"
     assert b.take_touched() == .Some(TouchedLines { first: 0, rest: 2, count: 7 })

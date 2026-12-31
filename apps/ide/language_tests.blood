@@ -223,15 +223,15 @@ test "a file that is clean again loses its errors, also when typing went on" {
         b.s.language.told[0].latest_at = 0u64
         b.hear(.Problems { uri: M, version: .Some(1u64), problems: [] })
         assert b.s.problem_count() == 0u64
-        // One that had none before says nothing at all.
-        b.hear(.Problems { uri: M, version: .None, problems: [problem(4, 13, 18, "unknown name")] })
+        // One that could not look says nothing at all, and the problems stay.
         b.s.language.told[0].latest = b.s.docs[0].buffer.revision()
         b.s.language.told[0].latest_at = 0u64
         b.s.language.told[0].sent_at = 0u64
         b.s.tell_files()
         assert b.sent().contains("foldingRange") && b.s.language.told[0].version == 2u64
+        b.hear(.Problems { uri: M, version: .Some(2u64), problems: [problem(4, 13, 18, "unknown name")] })
         b.hear(.Nothing { id: b.fence() })
-        assert b.s.problem_count() == 0u64 && b.s.language.told[0].sent_at == 0u64
+        assert b.s.problem_count() == 1u64 && b.s.language.told[0].sent_at == 0u64
     }
 }
 
@@ -335,9 +335,28 @@ test "restarting ends the server that runs" {
         let _ = b.sent()
         b.s.restart_language()
         assert b.s.language.out.len() == 1u64 && b.s.language.out[0] is .Stop
+        // Its last words come too late.
+        b.s.hear_server(ide_lsp.Answer { run: 1, event: .Stopped { why: "gone" } })
+        assert b.s.language.phase == .Off
+        b.s.hear_server(ide_lsp.Answer { run: 1, event: .Ready { utf8: true } })
+        assert b.s.language.phase == .Off
     }
 }
 
 test "the shortcut for problems does not go to the shell" {
     assert is_problems(.Char { ch: 'M' }, ui.Mods { cmd: true, shift: true }) && !is_problems(.Char { ch: 'm' }, ui.Mods { cmd: true })
+}
+
+test "F12 works from the find bar" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.click(5.0, 3.0, false)
+        b.key(.Char { ch: 'f' }, CTRL)
+        b.refocus()
+        assert b.s.focus == .Find
+        b.key(.F { n: 12u8 }, ui.Mods {})
+        b.hear(.Places { id: b.s.language.last_id, places: [ide_lsp.Place { uri: M, start: ide_lsp.Spot { line: 0, character: 3 } }] })
+        for q in move std.mem.take(mut b.s.requests) { serve_file(mut b.s, q) }
+        assert b.caret() == (0u64, 3u64)
+    }
 }

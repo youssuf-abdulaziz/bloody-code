@@ -374,7 +374,9 @@ priv fn apply_replace(mut b: TextBuffer, line: u64, col: u64, removed_len: u64, 
         .Some(old) => .Some(DirtyLines { first: std.num.min<u64>(old.first, line), last: std.num.max<u64>(old.last + added, last) }),
         .None => .Some(DirtyLines { first: line, last }),
     }
-    let rest = b.lines.len() - 1 - line - added
+    // Whole lines that come or go leave the line behind them as it was.
+    let whole = col == 0 && (removed.len() == 0 || removed.ends_with("\n")) && (inserted.len() == 0 || inserted.ends_with("\n"))
+    let rest = b.lines.len() - line - added - (if whole { 0 } else { 1 })
     b.touched = match b.touched {
         .Some(old) => .Some(TouchedLines { first: std.num.min<u64>(old.first, line), rest: std.num.min<u64>(old.rest, rest), count: old.count }),
         .None => .Some(TouchedLines { first: line, rest, count }),

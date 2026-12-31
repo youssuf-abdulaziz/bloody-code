@@ -37,8 +37,6 @@ struct Told {
     sent_at: u64 = 0
     /// A question sent after the version. The server answers in order, so the answer means that it looked.
     fence: u64 = 0
-    /// Problems came for the version. A server says nothing about a file that still has none.
-    reported: bool = false
     disk: Digest
 }
 
@@ -276,6 +274,12 @@ fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
 fn App.restart_language(mut s: App) {
     let root = s.language.root.clone()
     s.language.phase = .Off
+    // What the old one still says does not count.
+    s.language.run += 1u64
+    s.language.told.clear()
+    s.language.help = .None
+    s.language.jump = .None
+    s.drop_marks(.None)
     s.language.out.push(.Stop)
     s.language.warned = false
     for i in 0u64..s.docs.len() { s.docs[i].rooted = "" }
@@ -287,7 +291,6 @@ fn App.await_check(mut s: App, k: u64) {
     s.language.last_id += 1u64
     s.language.told[k].sent_at = now()
     s.language.told[k].fence = s.language.last_id
-    s.language.told[k].reported = false
     s.language.say(ide_lsp.folding(s.language.last_id, s.language.told[k].uri))
 }
 
@@ -365,6 +368,9 @@ fn App.spot_of(s: App, at: ide_text.Position) -> ide_lsp.Spot {
 fn App.go_to_definition(mut s: App, at: ide_text.Position) {
     s.finish_composing()
     let i = s.active
+    // It may have been asked for from another place, such as the find bar.
+    s.focus = .Editor
+    s.refocus = true
     let word = s.docs[i].word_at(at)
     if word.start == word.end { return }
     if !s.docs[i].is_blood() { s.status = "Going to a definition works in Blood files so far"; return }
@@ -457,7 +463,6 @@ fn App.take_problems(mut s: App, uri: str, version: Option<u64>, move problems: 
     if shown is .Some(i) {
         if s.language.told_at(s.docs[i].id) is .Some(k) {
             let latest = !(version is .Some(n) && n != s.language.told[k].version)
-            if latest { s.language.told[k].reported = true }
             // The text went on, so these places are wrong by now. The next version brings new ones.
             // No problems are right in any case: the server does not say again that there are none.
             if problems.len() > 0u64 && (!latest || s.language.told[k].revision != s.docs[i].buffer.revision()) { return }
@@ -486,7 +491,7 @@ fn App.end_check(mut s: App, id: u64) {
         if s.language.told[k].fence != id { continue }
         s.language.told[k].fence = 0u64
         s.language.told[k].sent_at = 0u64
-        if !s.language.told[k].reported { s.take_problems(s.language.told[k].uri.clone(), .None, []) }
+        // Problems shown so far stay. The server says when they are gone, and nothing when it could not look.
         return
     }
 }
