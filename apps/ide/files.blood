@@ -74,12 +74,13 @@ fn holds(real: str, digest: Digest) -> bool needs { std.sys.Fs } {
 /// Writes a document to `path` and says so in the status bar. Returns false when it is still unsaved.
 fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.sys.Fs } {
     let name = file_name(path)
+    let began = now()
     try {
         let (real, now) = look_up(path)?
         if !replace && now is .Some(_) && now != s.docs[i].stamp && !holds(real, s.docs[i].disk) {
             // One question at a time: the first one stays.
             if s.question is .Some(.Replace { .. }) {
-                s.status = "${name} was not saved: another program changed it"
+                s.warn("${name} was not saved: another program changed it")
                 return false
             }
             s.question = .Some(.Replace { id: s.docs[i].id })
@@ -101,18 +102,19 @@ fn App.store(mut s: App, i: u64, path: str, replace: bool) -> bool needs { std.s
         s.status = ""
         s.saved = s.docs[i].id
         s.saves += 1u64
+        s.note(.Info, "files", "saved ${path}, ${text.len()} bytes, in ${since_ms(began)} ms")
         if path == s.yours.path || path == s.project.path { let _ = s.check_settings(path) }
         true
     } catch {
         std.sys.IoError { kind, .. } => {
-            s.status = "Could not save ${name}: ${kind.message()}"
+            s.warn("Could not save ${name}: ${kind.message()}")
             false
         }
     }
 }
 
 fn dialog_failed(mut s: App, e: ide_dialogs.DialogError) {
-    s.status = if e is .Unsupported { "Choosing files is not supported on this system yet" } else { "The file dialog failed" }
+    s.warn(if e is .Unsupported { "Choosing files is not supported on this system yet" } else { "The file dialog failed" })
 }
 
 /// Saves a document, asking for a name when it has none or is getting another.
@@ -125,7 +127,7 @@ fn App.save(mut s: App, i: u64, how: SaveHow) -> bool needs { std.sys.Fs, ide_di
     try {
         let .Some(path) = ide_dialogs.Dialogs.save_file(folder, if old.len() > 0u64 { name } else { "Untitled.txt" })? else { return false }
         if s.tab_of(path) is .Some(other) && other != i {
-            s.status = "${file_name(path)} is open in another tab. Close that tab first, or choose another name."
+            s.warn("${file_name(path)} is open in another tab. Close that tab first, or choose another name.")
             return false
         }
         // The dialog has already asked about replacing an existing file.
@@ -155,8 +157,9 @@ fn App.open_path(mut s: App, path: str) needs { std.sys.Fs } { s.open_accepted(p
 
 fn App.open_accepted(mut s: App, path: str, accept: Accept) needs { std.sys.Fs } {
     if s.tab_of(path) is .Some(i) { s.select_tab(i); return }
-    try { if s.load(Waiting { path: path.clone(), accept })? is .Some(d) { s.add_document(move d) } } catch {
-        std.sys.IoError { kind, .. } => { s.status = "Could not open ${path}: ${kind.message()}" }
+    let began = now()
+    try { if s.load(Waiting { path: path.clone(), accept })? is .Some(d) { s.note(.Info, "files", "opened ${path}, ${d.buffer.line_count()} lines, in ${since_ms(began)} ms"); s.add_document(move d) } } catch {
+        std.sys.IoError { kind, .. } => { s.warn("Could not open ${path}: ${kind.message()}") }
     }
 }
 
@@ -197,7 +200,7 @@ fn App.open_dropped(mut s: App, paths: Vec<str>) needs { std.sys.Fs } {
             if is_folder(path) { continue }
             // Some programs hand out a file and remove it right away.
             let there = try { look_up(path)?.1 is .Some(_) } catch { std.sys.IoError { .. } => true }
-            if there { s.open_path(path) } else { s.status = "Could not open ${path}: it is gone" }
+            if there { s.open_path(path) } else { s.warn("Could not open ${path}: it is gone") }
         }
     }
 }

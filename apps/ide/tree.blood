@@ -480,7 +480,7 @@ fn App.open_from_tree(mut s: App, path: str, keep: bool, accept: Accept) needs {
         } catch {
             std.sys.IoError { kind, .. } => {
                 if kind == .NotFound { let _ = s.forget_recent(path) }
-                s.status = "Could not open ${path}: ${kind.message()}"
+                s.warn("Could not open ${path}: ${kind.message()}")
             }
         }
     }
@@ -548,7 +548,7 @@ fn App.take_answer(mut s: App, move seen: Seen) -> bool {
         // A folder that was deleted disappears from its parent.
         if s.tree.folders[i].told || (s.tree.folders[i].known && seen.path != s.tree.root) { return false }
         s.tree.folders[i].told = true
-        s.status = "Could not read ${seen.path}: ${seen.problem}"
+        s.warn("Could not read ${seen.path}: ${seen.problem}")
         if seen.path != s.tree.root { s.tree.close_folder(seen.path) }
         return true
     }

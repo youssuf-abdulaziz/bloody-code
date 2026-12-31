@@ -1,0 +1,61 @@
+namespace ide
+
+fn with_diary(text: str) -> Bench {
+    let b = bench(text)
+    b.s.diary = Diary { path: "/logs/bloody-code.log", process: 7 }
+    b
+}
+
+test "a line has the time of day, the process, how bad it is and one line of text" {
+    let e = DiaryLine { at: 2_000_000_000u64, level: .Error, part: "files", text: "a\nb" }
+    let wall = std.time.parse_rfc3339("2026-12-31T13:00:10.04Z")?
+    assert e.line(7u64, wall, 5_000_000_000u64) == "2026-12-31T13:00:07.040Z 7 error files: a b\n"
+}
+
+test "the log goes beside the copies of unsaved text" {
+    assert diary_path(.Some("/s/bloody-code/backups")) == "/s/bloody-code/logs/bloody-code.log"
+    assert diary_path(.Some("/l/Bloody Code/Backups")) == "/l/Bloody Code/Logs/bloody-code.log" && diary_path(.None) == ""
+}
+
+test "lines are added to the file, and a large file makes room for a new one" {
+    provide { std.sys.MemFs } {
+        append_to_diary("/logs/a.log", "one\n")?
+        append_to_diary("/logs/a.log", "two\n")?
+        assert std.sys.Fs.read_text("/logs/a.log")? == "one\ntwo\n"
+        std.sys.Fs.write("/logs/a.log", std.bytes.of_str("x".repeat(DIARY_LIMIT + 1u64)))?
+        append_to_diary("/logs/a.log", "three\n")?
+        assert std.sys.Fs.read_text("/logs/a.log")? == "three\n" && std.sys.Fs.stat("/logs/a.log.old")?.len == DIARY_LIMIT + 1u64
+    }
+}
+
+test "an unknown setting is named once, without its value" {
+    provide { std.sys.MemFs } {
+        let b = with_diary("text")
+        b.s.yours.path = "/user/settings.json"
+        std.sys.Fs.make_dir_all("/user")?
+        std.sys.Fs.write(b.s.yours.path, std.bytes.of_str("{ \"editor.tabSize\": 2, \"my.token\": \"secret\" }"))?
+        assert b.s.check_settings(b.s.yours.path.clone()) && b.s.settings.tab_size == 2u64
+        assert b.s.diary.entries.len() == 1u64 && b.s.diary.entries[0].text == "/user/settings.json: \"my.token\" is not known and has no effect"
+        std.sys.Fs.write(b.s.yours.path, std.bytes.of_str("{ \"editor.tabSize\": 3, \"my.token\": \"other\" }"))?
+        assert b.s.check_settings(b.s.yours.path.clone()) && b.s.settings.tab_size == 3u64 && b.s.diary.entries.len() == 1u64
+    }
+}
+
+test "typed text is not in the log, but files and failures are" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory, std.sys.Clock.Live } {
+        let b = with_diary("")
+        std.sys.Fs.write("/a.txt", std.bytes.of_str("one"))?
+        b.s.open_path("/a.txt")
+        b.s.type_text("secret")
+        assert b.s.save(b.s.active, .Plain)
+        b.s.warn("Could not do it")
+        b.s.note_turn(SLOW_TURN_NS)
+        b.s.note_turn(SLOW_TURN_NS + 30_000_000u64)
+        b.s.note_turn(SLOW_TURN_NS * 2u64)
+        b.s.send_diary()
+        assert b.s.diary.entries.len() == 0u64 && b.s.do_jobs()
+        let text = std.sys.Fs.read_text("/logs/bloody-code.log")?
+        for part in ["info files: opened /a.txt, 1 lines", "info files: saved /a.txt, 9 bytes", "error app: Could not do it", "warning window: did not look at input for 80 ms"] { assert text.contains(part) }
+        assert !text.contains("secret") && !text.contains("100 ms")
+    }
+}

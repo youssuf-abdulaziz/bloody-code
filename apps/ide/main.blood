@@ -17,14 +17,12 @@ fn is_folder(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.stat(real)?.kind == .Dir } catch { std.sys.IoError { .. } => false }
 }
 
-/// Opens the files and the folder named on the command line. One that cannot be read is reported in the status bar.
-fn open_documents(paths: Vec<str>) -> App needs { std.sys.Fs } {
-    let s = App.new([])
+/// Opens the files and the folder named on the command line. One that cannot be read is reported.
+fn App.open_all(mut s: App, paths: Vec<str>) needs { std.sys.Fs } {
     for path in paths {
         if is_folder(path) { s.open_folder(path) } else { s.open_path(path) }
     }
     s.active = 0u64
-    s
 }
 
 /// The threads that work beside the window, seen from it.
@@ -70,12 +68,13 @@ fn Lines.release(move l: Lines) {
 
 /// One turn of the window, and what it has to say to the threads and they to it. False once it is closed.
 fn step(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals, mut b: Backups, l: Lines, wait_ms: u64) -> bool
-    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env }
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env }
 {
     if !turn(mut r, mut s, mut term, wait_ms) { return false }
     s.back_up_if_due()
     s.remember(false)
     b.forget_old(s)
+    s.send_diary()
     s.send_jobs(l.jobs, l.failed)
     if s.swap_folders(l.asks, l.answers) { r.invalidate(ui.app.MAIN) }
     if s.swap_language(l.sayings, l.replies) { r.invalidate(ui.app.MAIN) }
@@ -87,11 +86,13 @@ fn step(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
 /// Draws and handles input until the window closes, while other threads read, write and run programs.
 /// With a `plan` the app works through that first. Returns 1 when that missed a budget, and 2 without a window.
 fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups, plan: Plan, shot: str) -> u8
-    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
+    needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
     let term = Terminals {}
     let code = 0u8
+    let began = now()
     if open_window(mut r, mut s, mut term) {
+        s.note(.Info, "app", "the window took ${since_ms(began)} ms")
         s.opened_well()
         let l = Lines.new()
         scope {
@@ -108,6 +109,8 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
             if s.quit { s.drop_copies() } else { s.back_up() }
             b.forget_old(s)
             s.remember(true)
+            s.note(.Info, "app", if s.quit { "closed" } else { "closed by the system" })
+            s.send_diary()
             for job in move std.mem.take(mut s.jobs) { let _ = l.jobs.send(move job) }
             l.jobs.close()
             l.sayings.close()
@@ -133,7 +136,7 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
     code
 }
 
-fn run_app(move s: App, backups: Option<str>, plan: Plan, shot: str) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
+fn run_app(move s: App, backups: Option<str>, plan: Plan, shot: str) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let b = Backups.open(mut s, backups)
@@ -164,16 +167,21 @@ pub fn main() -> u8 {
 }
 
 /// Runs the app until its window closes. In `place` it keeps what it would keep in the user's own folders.
-fn start(paths: Vec<str>, place: Option<str>, plan: Plan, shot: str) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
-    let s = open_documents(paths)
+fn start(paths: Vec<str>, place: Option<str>, plan: Plan, shot: str) -> u8 needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
+    let began = now()
+    let s = App.new([])
     let backups: Option<str> = if place is .Some(dir) { .Some(join_path(dir, "Backups")) } else { backup_root() }
+    s.language.process = std.sys.Process.pid().to_u64()
+    s.diary = Diary { path: diary_path(backups), process: s.language.process }
+    s.note(.Info, "app", "Bloody Code ${APP_VERSION} started on ${match std.os.target() { .Windows => "Windows", .MacOs => "macOS", _ => "Linux" }}")
+    s.open_all(paths)
     s.yours.path = if place is .Some(dir) { join_path(dir, SETTINGS_NAME) } else { settings_path() ?? "" }
     s.for_files = s.docs[0].path.len() > 0u64 || s.docs.len() > 1u64 || s.waiting.len() > 0u64
-    s.language.process = std.sys.Process.pid().to_u64()
     s.session_file = session_path(backups)
     let _ = s.check_settings(s.yours.path.clone())
     // Nothing to work on yet, so show where to start.
     if paths.len() == 0u64 { s.sidebar_open = true }
     s.reopen_last()
+    s.note(.Info, "app", "${s.docs.len()} files open after ${since_ms(began)} ms")
     run_app(move s, backups, plan, shot)
 }

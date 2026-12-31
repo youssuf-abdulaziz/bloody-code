@@ -167,7 +167,7 @@ fn App.resolve_conflict(mut s: App, id: u64, revert: bool) needs { std.sys.Fs } 
             s.docs[i].disk = Digest.of(text)
             s.docs[i].stamp = now
         } catch {
-            std.sys.IoError { kind, .. } => { s.status = "Could not read ${s.docs[i].name()}: ${kind.message()}" }
+            std.sys.IoError { kind, .. } => { s.warn("Could not read ${s.docs[i].name()}: ${kind.message()}") }
             std.Malformed { .. } => { s.status = "${s.docs[i].name()} is binary, or not UTF-8 text" }
         }
     } else {

@@ -21,6 +21,8 @@ enum Job {
     RemoveOld { old: OldBackup, restored: bool }
     /// Writes down what is open.
     Remember { path: str, space: Space }
+    /// Adds lines to the app's log.
+    Note { path: str, text: str }
     /// The user saved or discarded everything, so no copy is needed any more.
     Finish
 }
@@ -79,13 +81,13 @@ fn Backups.open(mut s: App, place: Option<str>) -> Backups needs { std.sys.Fs } 
     std.sys.Fs.make_dir_all(root) ?? ()
     // Another app that starts or ends now would see a folder between two steps.
     let .Some(all) = take_lock(root, .Exclusive) else {
-        s.status = "Unsaved text will not survive a crash: the folder for it cannot be used"
+        s.warn("Unsaved text will not survive a crash: the folder for it cannot be used")
         return Backups { root: root.clone(), dir: "", own: .None, old: [] }
     }
     let dir = new_folder(root) ?? ""
     let own: Option<std.os.Fd> = if dir.len() > 0u64 { take_lock(dir, .ExclusiveNonBlocking) } else { .None }
     if own is .None {
-        s.status = "Unsaved text will not survive a crash: the folder for it cannot be used"
+        s.warn("Unsaved text will not survive a crash: the folder for it cannot be used")
         if dir.len() > 0u64 { std.sys.Fs.remove_tree(dir) ?? () }
         dir = ""
     }
@@ -193,7 +195,7 @@ fn App.drop_backup(mut s: App, i: u64) {
 /// Forgets copies that were not written yet.
 fn App.drop_copies(mut s: App) {
     let rest: Vec<Job> = []
-    for job in move std.mem.take(mut s.jobs) { if job is .RemoveOld { .. } || job is .Remember { .. } { rest.push(move job) } }
+    for job in move std.mem.take(mut s.jobs) { if job is .RemoveOld { .. } || job is .Remember { .. } || job is .Note { .. } { rest.push(move job) } }
     rest.push(.Finish)
     s.jobs = move rest
 }
@@ -293,6 +295,8 @@ fn Writer.run(mut w: Writer, move job: Job) -> bool needs { std.sys.Fs } {
         .RemoveOld { old, restored } => { if restored { w.waiting.push(move old) } else { remove_old(old) } }
         // The next change tries again.
         .Remember { path, space } => { let _ = write_space(path, move space) ?? () }
+        // Nothing else fails because of a log.
+        .Note { path, text } => append_to_diary(path, text) ?? ()
         .Finish => w.missing.clear()
     }
     if w.missing.len() == 0u64 { for old in move std.mem.take(mut w.waiting) { remove_old(old) } }
@@ -320,7 +324,7 @@ fn App.send_jobs(mut s: App, jobs: std.sync.Channel<Job>, failed: std.sync.Atomi
     if failed.load(.Acquire) {
         failed.store(false, .Release)
         for i in 0u64..s.docs.len() { s.docs[i].backed_up = .None }
-        s.status = "Unsaved text could not be copied for crash recovery"
+        s.warn("Unsaved text could not be copied for crash recovery")
         s.next_backup = now() + RETRY_BACKUP_NS
     }
     let rest: Vec<Job> = []

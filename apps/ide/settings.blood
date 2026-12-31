@@ -50,6 +50,8 @@ struct Settings {
     /// The program with the Blood language server. Empty finds the one that is installed.
     server: str = ""
     trace: Trace = .Off
+    /// Names in the files that mean nothing to this app.
+    unknown: Vec<str> = []
 }
 
 fn hidden_at_first() -> Vec<str> { globs_on(Settings {}.hidden) }
@@ -203,7 +205,7 @@ fn Settings.read(mut s: Settings, text: str) -> str fails { std.json.Bad } {
                     _ => { want = "\"off\", \"messages\" or \"verbose\"" }
                 }
             }
-            _ => { if key == shell_key() { if text_in(v) is .Some(t) { s.shell = t } else if !is_null(v) { want = "a name" } } }
+            _ => { if key == shell_key() { if text_in(v) is .Some(t) { s.shell = t } else if !is_null(v) { want = "a name" } } else { s.unknown.push(key.clone()) } }
         }
         if want.len() > 0u64 && wrong.len() == 0u64 { wrong = "${key} must be ${want}." }
     }
@@ -472,7 +474,7 @@ fn App.font_points(s: App) -> f32 { s.settings.font_size.to_f32() }
 fn App.check_settings(mut s: App, written: str) -> bool needs { std.sys.Fs } {
     let path = if s.tree.root.len() > 0u64 { join_path(join_path(s.tree.root, ".vscode"), SETTINGS_NAME) } else { "" }
     let moved = path != s.project.path
-    if moved { s.project = SettingsFile { path } }
+    if moved { s.project = SettingsFile { path: path.clone() } }
     let end = s.visible_end()
     let mine = s.yours.check(s.yours.path != written)
     let theirs = s.project.check(s.project.path != written && !moved)
@@ -480,9 +482,15 @@ fn App.check_settings(mut s: App, written: str) -> bool needs { std.sys.Fs } {
     let all = Settings {}
     // Both were read before without a mistake.
     let _ = all.read(s.yours.good) ?? ""
+    let known = s.yours.path.clone()
+    s.note_unknown(known, all.unknown)
+    all.unknown = []
     let shell = all.shell.clone()
     let server = all.server.clone()
     let _ = all.read(s.project.good) ?? ""
+    s.note_unknown(path, all.unknown)
+    // They change nothing.
+    all.unknown = []
     // A folder from someone else does not choose which program runs.
     all.shell = move shell
     all.server = move server
@@ -545,6 +553,6 @@ fn App.open_settings(mut s: App, project: bool) needs { std.sys.Fs } {
             std.sys.Fs.make_dir_all(folder_of(path))?
             std.sys.Fs.write_durable(path, STARTER, .Stable)?
         }
-    } catch { std.sys.IoError { kind, .. } => { s.status = "Could not make ${path}: ${kind.message()}"; return } }
+    } catch { std.sys.IoError { kind, .. } => { s.warn("Could not make ${path}: ${kind.message()}"); return } }
     s.open_path(path)
 }

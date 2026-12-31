@@ -1,0 +1,53 @@
+namespace ide
+
+fn texts(s: App) -> str {
+    let out = ""
+    for n in s.notices { out.push("${n.text}|") }
+    out
+}
+
+test "a notice shows what failed until its time is over, and the status bar does not repeat it" {
+    let b = bench("text")
+    b.s.warn("Could not save a.txt: denied")
+    b.frame()
+    assert texts(b.s) == "Could not save a.txt: denied|" && b.s.status_text() == ""
+    let since = b.s.notices[0].since
+    assert !b.s.drop_notices(since + NOTICE_STAYS_NS - 1u64) && b.s.notices.len() == 1u64
+    assert b.s.drop_notices(since + NOTICE_STAYS_NS) && b.s.notices.len() == 0u64 && b.s.status == ""
+    assert !b.s.drop_notices(since + NOTICE_STAYS_NS)
+}
+
+test "the same failure shows once, and the oldest of four goes" {
+    let b = bench("text")
+    for text in ["one", "two", "one"] { b.s.warn(text) }
+    assert texts(b.s) == "two|one|"
+    for text in ["three", "four"] { b.s.warn(text) }
+    assert texts(b.s) == "one|three|four|"
+    b.key(.F { n: 1u8 }, ui.Mods {})
+    b.s.notice_act(.CloseAll)
+    assert b.s.notices.len() == 0u64
+}
+
+test "the button in a notice restarts the server, and the cross only closes it" {
+    let b = bench("text")
+    b.s.language.phase = .Failed
+    b.s.warn_with("The server stopped.", .RestartLanguage)
+    b.s.warn("other")
+    assert !b.s.drop_notices(now() + NOTICE_STAYS_NS * 2u64) || texts(b.s) == "The server stopped.|"
+    b.frame()
+    let id = b.s.notices[0].id
+    let place = ui.key("window").child(NOTICES_KEY).index(id)
+    b.click_id(place.child("buttons").child("use"))
+    assert b.s.notices.len() == 0u64 && b.s.language.phase == .Off
+    b.s.warn_with("Not found", .OpenSettings)
+    b.frame()
+    b.click_id(ui.key("window").child(NOTICES_KEY).index(b.s.notices[0].id).child("top").child("close").child("button"))
+    assert b.s.notices.len() == 0u64 && b.s.requests.len() == 0u64
+}
+
+test "restarting the server by its command takes the notice away" {
+    let b = bench("text")
+    b.s.warn_with("The server stopped.", .RestartLanguage)
+    b.s.restart_language()
+    assert b.s.notices.len() == 0u64
+}

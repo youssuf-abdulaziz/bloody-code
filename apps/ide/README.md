@@ -134,7 +134,8 @@ keeps the new line endings, and a file that is rewritten very often loses its un
 Unsaved text is copied about once a second to a private folder: `%LOCALAPPDATA%\Bloody Code\Backups` on Windows,
 `~/Library/Application Support/Bloody Code/Backups` on macOS and `~/.local/state/bloody-code/backups` on Linux.
 After a crash the next start offers to restore it. Windows may not wait for an answer when you sign out or shut
-down; the text is then offered at the next start too. The file dialogs work on Windows only. There is no search
+down; the text is then offered at the next start too. The log is `Logs\bloody-code.log` beside that folder (`logs/bloody-code.log` on Linux): when the app started, how long files took, settings it does not know, failures and
+turns of the window over 50 ms. It has names of files, but never their text or what you type. "Developer: Open Log File" shows it. The file dialogs work on Windows only. There is no search
 across files yet, and a screen reader gets the text line by line, not as one document:
 it says the line, letter or word the caret moves to, the chosen row of a list, what was selected or deleted, a problem at the caret, the count of a search and the messages of the app.
 
@@ -167,6 +168,7 @@ window was busy at most without looking at new input. It writes about 70,000 sma
 - `language.blood`: what the Blood language server says about open files. The server itself is run by `pkg/ide_lsp`.
 - `problems.blood`: the list of problems and the help box. `history.blood`: going back and forward.
 - `tools.blood`: `blood check`, `blood test` and what they print. `output.blood`: the panel and the output in it.
+- `notices.blood`: messages in the corner about what did not work. `diary.blood`: the app's log file.
 - `disk.blood`: noticing files that other programs change.
 - `files.blood`: opening, saving and closing files.
 - `view.blood`: what is drawn. `terminal_input.blood`: window events as terminal input.

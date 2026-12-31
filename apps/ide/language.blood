@@ -301,6 +301,9 @@ fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
 
 /// Ends the server. The next Blood file that is shown starts one again.
 fn App.restart_language(mut s: App) {
+    let others: Vec<Notice> = []
+    for n in move std.mem.take(mut s.notices) { if n.remedy != .RestartLanguage { others.push(move n) } }
+    s.notices = move others
     let root = s.language.root.clone()
     s.language.phase = .Off
     s.language.forget_checks()
@@ -584,6 +587,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             s.language.note = ""
             s.language.utf8 = utf8
             s.language.phase = .Ready
+            s.note(.Info, "language server", "ready after ${since_ms(s.language.started)} ms, from Blood ${version}")
             s.language.say(ide_lsp.initialized())
             s.tell_files()
         }
@@ -628,6 +632,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
         .Stopped { why } => {
             let steady = now() - s.language.started > STEADY_NS
             s.log(.Server, ["The server stopped: ${why}"])
+            s.note(.Error, "language server", "stopped: ${why}")
             if s.language.jump is .Some(_) { s.status = "" }
             s.language.phase = .Failed
             // It may only have refused to work here.
@@ -640,7 +645,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             s.language.jump = .None
             s.language.symbols = .None
             s.drop_marks(.None)
-            if steady { s.restart_language() } else { s.status = "The Blood language server stopped: ${reason}. Run \"Blood: Restart Language Server\" to try again." }
+            if steady { s.restart_language() } else { s.warn_with("The Blood language server stopped: ${reason}.", .RestartLanguage) }
         }
     }
 }

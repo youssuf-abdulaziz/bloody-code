@@ -568,9 +568,9 @@ fn App.want_tool(mut s: App, act: ToolAct) {
 fn App.find_blood(mut s: App) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     let name = s.server_name()
     // A path from the project's folder would let the project choose the program.
-    if !is_whole(name) && (name.contains("/") || name.contains("\\")) { s.status = "blood.lsp.path must be a name or a full path, not \"${name}\""; return .None }
+    if !is_whole(name) && (name.contains("/") || name.contains("\\")) { s.warn_with("blood.lsp.path must be a name or a full path, not \"${name}\"", .OpenSettings); return .None }
     let found = std.sys.which(name, .BinaryOnly)
-    if found is .None { s.status = "\"${name}\" was not found. Install Blood, or set blood.lsp.path in the settings." }
+    if found is .None { s.warn_with("\"${name}\" was not found. Install Blood, or set blood.lsp.path in the settings.", .OpenSettings) }
     found
 }
 
@@ -646,7 +646,7 @@ fn App.run_file(mut s: App, path: str, act: ToolAct) needs { std.sys.Fs, std.sys
     // Given a file, Blood runs it without the other files of its package.
     if package_folder(path) is .Some(top) {
         folder = top
-        let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { kind, .. } => { s.status = "Could not run ${file_name(path)}: ${kind.message()}"; return }, std.Malformed { .. } => { s.status = "Could not run ${file_name(path)}: it is not text"; return } }
+        let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { kind, .. } => { s.warn("Could not run ${file_name(path)}: ${kind.message()}"); return }, std.Malformed { .. } => { s.status = "Could not run ${file_name(path)}: it is not text"; return } }
         if program_name(text) is .Some(name) { entry = name }
     }
     s.status = ""
@@ -735,6 +735,7 @@ fn App.hear_tool(mut s: App, move said: ToolSays) {
             let line = verdict(said.log, how, s.logs[k].lines, n)
             s.logs[k].running = false
             s.log(said.log, ["", "${line}. (${took / 10u64}.${took % 10u64} s)"])
+            s.note(.Info, "blood ${said.log.verb()}", "${line}. (${took / 10u64}.${took % 10u64} s)")
             s.status = line
             s.drop_known(k)
             s.clamp_problems()
