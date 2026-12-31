@@ -1,8 +1,20 @@
 # Phase 1 against the MVP, the roadmap and the architecture
 
-**First look:** 2026-12-31, at `bde2d96` (after #37). Every pull request since then keeps its rows up to date. **Result: not passed yet.** Phase 1 is not finished, and this page says what is missing.
+**Checked:** 2026-12-31, the code and its tests at `1aac674` (#44), and the whole acceptance script in the installed app on Windows at `8ce7578` (#43). **Result: what the app has to do works, but the phase is not finished.** The acceptance script passes with keys that a program sends. The [exit gate of the roadmap](#2-the-roadmap) still asks for things that need other people, another computer or real devices, and for the release.
 
-This is a check of the code and its tests against the documents, not yet the full run through the acceptance script. That run comes last, on the version that is to be released, and its result is added here. No later phase starts before that.
+What stands between this and the end of the phase, all of it explained below:
+
+| Missing | Who can do it |
+|---|---|
+| Release `0.1.0` | Work on it has started |
+| Ten people use it for two weeks | Youssef |
+| Someone new builds, tests and packages it with the README alone | Youssef, or one of the ten |
+| The script and the budgets on a clean computer like the one the MVP names | Whoever has such a computer |
+| A real keyboard for Japanese or Chinese, a screen reader, the clipboard, resizing at several scalings | A person at the computer |
+| Budgets measured on every change | Needs GitHub's checks, which are off since 2026-12-31 |
+| Gaps in the app that nobody has decided on yet | [Listed on the page of the phase](README.md#what-is-left) |
+
+The rows are checked again on the version that is released. No later phase starts before that.
 
 | Word | Meaning |
 |---|---|
@@ -19,7 +31,7 @@ This is a check of the code and its tests against the documents, not yet the ful
 | Section | State | What is missing or not checked |
 |---|---|---|
 | Layout of the window | Met | |
-| 1. Start, folder, files | Partly | Explorer, files and dialogs work on Windows. What is left is the whole step on a clean Windows |
+| 1. Start, folder, files | Partly | Everything works on Windows. A clean Windows is open |
 | 2. Tabs and editor model | Met | |
 | 3. Editing | Partly | Text dragged in from another program is not taken. An input method is tested with made-up input only |
 | 4. Find and replace | Met | |
@@ -35,22 +47,24 @@ This is a check of the code and its tests against the documents, not yet the ful
 
 ### Acceptance script
 
-| Step | State | Covered by |
-|---|---|---|
-| 1. Welcome, open the sample folder | Tried | `session_tests`; the real dialog was tried on Windows |
-| 2. Explorer, create, rename, delete | Tried | `tree_tests`, `file_ops_tests` |
-| 3. Quick open, status bar | Met | `acceptance_tests`, `pick_tests`; `commands_tests` for the status bar |
-| 4. Typing a function | Met | `typing_tests`, `suggest_tests` |
-| 5. An error comes and goes | Partly | `acceptance_tests`, with the real `blood`. The 2 seconds are not tested, and in a project as large as this one it takes 3 to 4 |
-| 6. Help, definition, back, symbols | Met | `acceptance_tests`, with the real `blood` |
-| 7. Find, replace, undo, go to line | Met | `find_tests`, `pick_tests` |
-| 8. Terminal, `blood test`, kill | Partly | `session_tests` in `pkg/ide_terminal`, `acceptance_tests`; `blood test` typed into the terminal is open |
-| 9. Check and run | Met | `acceptance_tests`, `tools_tests`, with the real `blood` |
-| 10. Changes on disk | Met | `disk_tests` |
-| 11. Killed while typing | Met | `recovery_tests`; `--measure-budgets` kills the app 20 times |
-| 12. Cancel, discard, start again | Met | `files_tests`, `session_tests`, `folding_tests` |
+Done from start to end on 2026-12-31 on Windows 11, in the app installed from its package (`8ce7578`), with an empty data folder and a copy of `fixtures/mvp-workspace`. A program sent the keys and clicks, to a window on a desktop that nobody sees. All 12 steps passed, and steps 1 to 9 passed with keys alone.
 
-Steps 1 to 9 with only the keyboard, in one go on a clean Windows, are open.
+| Step | State | What was seen | Automatic tests |
+|---|---|---|---|
+| 1. Welcome, open the sample folder | Tried | The folder was opened in the real dialog of Windows | `session_tests` |
+| 2. Explorer, create, rename, delete | Tried | The file went to the Recycle Bin | `tree_tests`, `file_ops_tests` |
+| 3. Quick open, status bar | Met | | `acceptance_tests`, `pick_tests`, `commands_tests` |
+| 4. Typing a function | Met | 25 steps back and forward gave the exact text. A selection that comes back was not looked at here | `typing_tests`, `suggest_tests` |
+| 5. An error comes and goes | Tried | Shown 1.0 to 1.1 s after the first key and at most 0.2 s after saving; gone at most 0.3 s after saving. In a project as large as this one it takes 3 to 4 s, more than the 2 s | `acceptance_tests`, without the time |
+| 6. Help, definition, back, symbols | Met | | `acceptance_tests` |
+| 7. Find, replace, undo, go to line | Met | One undo gave the exact file | `find_tests`, `pick_tests` |
+| 8. Terminal, `blood test`, kill | Tried | `blood test` was typed and passed. PowerShell, its console and a running `ping` all ended | `session_tests` in `pkg/ide_terminal`, `acceptance_tests` |
+| 9. Check and run | Met | The program took typed input | `acceptance_tests`, `tools_tests` |
+| 10. Changes on disk | Met | | `disk_tests` |
+| 11. Killed while typing | Met | The exact text came back, still unsaved, and its copy was gone after saving | `recovery_tests`; `--measure-budgets` kills the app 20 times |
+| 12. Cancel, discard, start again | Met | Tabs, cursors, folds and sizes came back. The panel itself starts closed | `files_tests`, `session_tests`, `folding_tests` |
+
+This does not show how a real keyboard, an input method, the clipboard or a screen reader behaves. The computer is one that is in use, not a clean one. In steps 10 to 12 the buttons were clicked, not reached with keys.
 
 ### Speed ([budgets](../mvp.md#performance-budgets))
 
@@ -64,7 +78,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Find: 100 ms / 50 ms p95 | Partly | 13 / 12 ms |
 | Quick open, 50,000 files: 100 ms | Partly | 10 ms p95 |
 | Word completion: 50 ms p95 | Partly | 13 ms |
-| Cold start 1.5 s, warm start 0.8 s | Partly | 237 ms at most, warm. A first start after switching the computer on is open |
+| Cold start 1.5 s, warm start 0.8 s | Partly | 228 ms p90 with 10 tabs, 168 ms p90 with nothing open. The installed app needed 134 ms at most in four starts. The MVP measures both with the file of the app already in memory; the first start after switching the computer on is not measured |
 | Folder with 10,000 files: 1 s | Partly | 25 ms |
 | Memory: 250 MB, 500 MB with terminal and server | Partly | 207 MB, 331 MB |
 | At most 2 s of typing lost, 20 of 20 | Partly | 1,261 ms at most, 20 of 20 |
@@ -77,7 +91,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Unit, random edits, damaged recovery files | Met | |
 | Language server and output of `blood` | Met | |
 | Views without a window | Met | |
-| Whole script against the packaged app | Partly | Parts are tried by hand on Windows for each change |
+| Whole script against the packaged app | Tried | On Windows, for `8ce7578`. It does not run by itself |
 | By hand: two weeks of use, 100 tabs, full disk, no permission | Open | |
 | All budgets on every change | Partly | `--measure-budgets` and `--measure-typing` measure all but the cold start and the memory with a terminal, with one command each, but nobody runs them for every change by itself |
 
@@ -88,14 +102,14 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 | Demand | State | |
 |---|---|---|
 | Live measurements on Windows | Partly | Typing passes. A real input method, clipboard and resizing at several scalings are open |
-| Acceptance script on a clean machine | Open | See above |
+| Acceptance script on a clean machine | Partly | [All steps passed](#acceptance-script), but not on a clean computer |
 | Budgets pass on every change | Partly | See above |
 | No known loss of data, 20 of 20 kills | Met | [20 of 20](measurements.md), nothing older than 1.3 s was lost |
 | 10 people use it for two weeks | Open | Needs Youssef |
 | A new contributor can build, test and package with the README alone | Open | The README tells how; nobody new has tried it |
-| Release `0.1.0` | Missing | |
+| Release `0.1.0` | Missing | There is a [package for Windows](https://github.com/youssuf-abdulaziz/bloody-code/pull/43); the release itself is being prepared |
 
-In the scope, but not in the app: settings for the font and for saving by itself on the settings page. The package to install is not signed.
+In the scope, but not in the app: a control for saving by itself on the settings page, because `"off"` is its only value. The package to install is not signed.
 
 Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel, preview tabs, the guard for binary files and the mode for large files are in the MVP, although the roadmap also names them in Phase 2.
 
