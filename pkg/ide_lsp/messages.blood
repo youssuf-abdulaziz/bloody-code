@@ -48,7 +48,7 @@ pub enum Event {
     Hover { id: u64, text: str }
     /// Where something is defined.
     Places { id: u64, places: Vec<Place> }
-    /// What a file declares, each before what is inside of it. A file with nothing gives no `Places`.
+    /// What a file declares, each before what is inside of it. A file with nothing gives an empty `Places`.
     Symbols { id: u64, symbols: Vec<Symbol> }
     /// The answer to a question it knows nothing about, or could not answer.
     Nothing { id: u64 }

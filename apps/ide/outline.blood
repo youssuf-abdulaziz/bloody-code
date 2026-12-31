@@ -17,9 +17,8 @@ struct Symbol {
     /// What follows its name, such as `(a: str) -> bool`.
     tail: str
     depth: u64
-    /// The first and the last line, and where its name is.
+    /// The first line, and where its name is.
     top: u64
-    end: u64
     at: ide_text.Position
 }
 
@@ -76,8 +75,9 @@ struct Outline {
     at: u64 = 0
     first: u64 = 0
     made_for: OutlineKey = OutlineKey {}
-    /// The symbol the caret was in.
-    here: u64 = 0
+    /// Name of the symbol in row `at`, and of the one the caret was in.
+    chosen: str = ""
+    here: Option<str> = .None
 }
 
 fn outline_field_id() -> ui.Id { ui.key("window").child("root").child("middle").child("sidebar").child(OUTLINE_KEY).child("field") }
@@ -93,7 +93,6 @@ fn moved_line(line: u64, edits: ide_text.TouchedLines, lines: u64) -> u64 {
 fn Symbols.follow(mut l: Symbols, edits: ide_text.TouchedLines, lines: u64) {
     for i in 0u64..l.list.len() {
         l.list[i].top = moved_line(l.list[i].top, edits, lines)
-        l.list[i].end = moved_line(l.list[i].end, edits, lines)
         l.list[i].at.line = moved_line(l.list[i].at.line, edits, lines)
     }
 }
@@ -116,10 +115,10 @@ fn symbol_tail(m: ide_lsp.Symbol) -> str {
     if n == 0u64 { return "" }
     let at = 0u64
     while at + n <= m.detail.len() {
-        if m.detail[at..].starts_with(m.name) {
-            // The namespace in front can have the same name.
+        // The namespace in front can hold the same letters.
+        if (at == 0u64 || m.detail.byte(at - 1u64) == '.' || m.detail.byte(at - 1u64) == ' ') && m.detail[at..].starts_with(m.name) {
             let rest = m.detail[at + n..].clone()
-            if !rest.starts_with(".") { return first_line(rest) }
+            if rest.len() == 0u64 || rest.starts_with("(") || rest.starts_with(":") || rest.starts_with("<") || rest.starts_with(" ") { return first_line(rest) }
         }
         at += 1u64
         while at < m.detail.len() && is_inside_char(m.detail.byte(at)) { at += 1u64 }
@@ -127,11 +126,62 @@ fn symbol_tail(m: ide_lsp.Symbol) -> str {
     ""
 }
 
+/// Where the first of `ends` is at or after `from`, or the end of the line.
+fn until(text: str, from: u64, ends: str) -> u64 {
+    for i in from..text.len() { for k in 0u64..ends.len() { if text.byte(i) == ends.byte(k) { return i } } }
+    text.len()
+}
+
+/// A signature without the rights that stand before the braces.
+fn signature(text: str) -> str {
+    let out = text.trim_end().clone()
+    for word in [" needs", " fails"] { if out.ends_with(word) { out = out[..out.len() - word.len()].clone() } }
+    out
+}
+
+/// What a line of Blood at the left edge declares.
+fn declaration(text: str, line: u64) -> Option<Symbol> {
+    let at = 0u64
+    let word = ""
+    loop {
+        let end = until(text, at, " ")
+        if end >= text.len() { return .None }
+        word = text[at..end].clone()
+        at = end + 1u64
+        if word != "pub" && word != "priv" { break }
+    }
+    if !WORDS.contains(word) { return .None }
+    if word == "test" {
+        if at >= text.len() || text.byte(at) != '"' { return .None }
+        let end = until(text, at + 1u64, "\"")
+        return .Some(Symbol { name: text[at + 1u64..end].clone(), word, tail: "", depth: 0, top: line, at: pos(line, at + 1u64) })
+    }
+    let end = until(text, at, " (<:{=,")
+    if end == at { return .None }
+    let tail = if word == "fn" { signature(text[end..until(text, end, "{")]) } else if word == "const" { text[end..until(text, end, "=")].trim_end().clone() } else { "" }
+    .Some(Symbol { name: text[at..end].clone(), word, tail, depth: 0, top: line, at: pos(line, at) })
+}
+
+/// Finds declarations in the text itself. The server only knows them from the last time that nothing in the
+/// project had a mistake.
+fn read_declarations(d: Document) -> Vec<Symbol> {
+    let out: Vec<Symbol> = []
+    for line in 0u64..d.buffer.line_count() {
+        let text = d.buffer.line(line)
+        // What is inside of something is indented.
+        if text.len() == 0u64 || text.byte(0u64) < 'a' || text.byte(0u64) > 'z' { continue }
+        if declaration(text, line) is .Some(m) { out.push(m) }
+    }
+    out
+}
+
 /// Asks what the shown file declares, once the server has looked at the text as it is.
 fn App.want_symbols(mut s: App) {
     let i = s.active
     if !s.docs[i].is_blood() { if s.docs[i].symbols.id != 0u64 { s.docs[i].symbols = Symbols {} }; return }
-    if s.language.symbols is .Some(_) || s.language.sent_at != 0u64 || !s.language.checked { return }
+    // An answer that never comes is not waited for for ever.
+    if s.language.symbols is .Some(q) { if now() - q.since < BUSY_NS { return } }
+    if s.language.sent_at != 0u64 || !s.language.checked { return }
     let .Some(k) = s.language.told_at(s.docs[i].id) else { return }
     let revision = s.docs[i].buffer.revision()
     let check = s.language.ended_at
@@ -145,13 +195,8 @@ fn App.want_symbols(mut s: App) {
 
 fn App.asked_symbols(s: App, id: u64) -> bool { if s.language.symbols is .Some(q) { q.id == id } else { false } }
 
-/// Whether the server knows less about a file than is in it: it leaves out what has a mistake.
-fn App.is_half_read(s: App, path: str) -> bool {
-    if s.language.trouble.len() > 0u64 { return true }
-    let .Some(k) = s.language.marks_of(path) else { return false }
-    for m in s.language.files[k].marks { if m.severity == .Error { return true } }
-    false
-}
+/// Whether the server knows less than what is in the files. With one mistake anywhere it answers from before it.
+fn App.is_half_read(s: App) -> bool { s.language.trouble.len() > 0u64 || s.language.counts().0 > 0u64 }
 
 /// Takes the answer to the question that waits.
 fn App.take_symbols(mut s: App, move found: Vec<ide_lsp.Symbol>) {
@@ -162,17 +207,9 @@ fn App.take_symbols(mut s: App, move found: Vec<ide_lsp.Symbol>) {
     let list: Vec<Symbol> = []
     for m in found {
         let at = s.language.place_in(s.docs[i], m.at)
-        list.push(Symbol { name: first_line(m.name), word: symbol_word(m), tail: symbol_tail(m), depth: m.depth, top: s.language.place_in(s.docs[i], m.start).line, end: s.language.place_in(s.docs[i], m.end).line, at })
+        list.push(Symbol { name: first_line(m.name), word: symbol_word(m), tail: symbol_tail(m), depth: m.depth, top: s.language.place_in(s.docs[i], m.start).line, at })
     }
-    // What the user is typing in does not disappear because it has a mistake for the moment.
-    if s.is_half_read(s.docs[i].path) {
-        let kept: Vec<Symbol> = []
-        for old in s.docs[i].symbols.list {
-            let known = for m in list { if m.name == old.name && m.word == old.word { break true } } else { false }
-            if !known && s.docs[i].buffer.line(old.at.line).contains(old.name) { kept.push(old.clone()) }
-        }
-        for m in move kept { list.push(move m) }
-    }
+    if s.is_half_read() { list = read_declarations(s.docs[i]) }
     list.sort_by(|a, b| if before(a.at, b.at) { .Less } else if before(b.at, a.at) { .Greater } else { .Equal })
     s.docs[i].symbols = Symbols { list, id: q.id, revision: q.revision, check: q.check }
     if i == s.active && s.pick is .Some(p) && p.field.value.starts_with("@") { s.refresh_pick() }
@@ -201,22 +238,34 @@ fn App.choose_symbol(mut s: App, to: i64) {
     s.outline.at = if to < 0i64 || n == 0u64 { 0u64 } else { std.num.min<u64>(to.to_u64(), n - 1u64) }
     if s.outline.at < s.outline.first { s.outline.first = s.outline.at }
     if s.outline.at >= s.outline.first + rows { s.outline.first = s.outline.at + 1u64 - rows }
+    s.clamp_outline()
+}
+
+fn App.outline_name(s: App, row: u64) -> str {
+    if row >= s.outline.rows.len() { return "" }
+    let i = s.outline.rows[row]
+    let list = s.docs[s.active].symbols.list
+    if i < list.len() { list[i].name.clone() } else { "" }
+}
+
+/// Keeps the list at its end when more of it fits.
+fn App.clamp_outline(mut s: App) {
+    let n = s.outline.rows.len()
+    let rows = s.outline_rows()
     s.outline.first = std.num.min<u64>(s.outline.first, if n > rows { n - rows } else { 0u64 })
 }
 
 /// Makes the rows again when the file, its symbols or the typed text changed, and follows the caret.
 fn App.fill_outline(mut s: App) {
     if !s.outline.open { return }
-    let d = s.docs[s.active]
-    let id = d.symbols.id
-    let doc = d.id
-    let text = s.outline.field.value.clone()
-    let words = pick_words(text.lower())
-    let here = s.symbol_here()
-    let old = s.outline.made_for
-    let same_text = old.doc == doc && old.text == text
-    let same = same_text && old.id == id
-    if !same {
+    let key = OutlineKey { doc: s.docs[s.active].id, id: s.docs[s.active].symbols.id, text: s.outline.field.value.clone() }
+    let words = pick_words(key.text.lower())
+    let row = s.symbol_here()
+    let list = s.docs[s.active].symbols.list
+    let here = if row < list.len() { list[row].name.clone() } else { "" }
+    let first = s.outline.made_for.doc != key.doc || s.outline.made_for.text != key.text || s.outline.made_for.id == 0u64
+    let follow = words.len() == 0u64 && s.focus != .Outline && s.outline.here != .Some(here.clone())
+    if s.outline.made_for != key {
         let rows: Vec<u64> = []
         for i in 0u64..s.docs[s.active].symbols.list.len() {
             let name = s.docs[s.active].symbols.list[i].name.lower()
@@ -225,13 +274,21 @@ fn App.fill_outline(mut s: App) {
             if fits { rows.push(i) }
         }
         s.outline.rows = move rows
-        s.outline.made_for = OutlineKey { doc, id, text }
-        // A new answer about the same file leaves the list where it was.
-        if same_text { s.choose_symbol(s.outline.at.to_i64()) } else { s.outline.first = 0u64; s.choose_symbol(0i64) }
+        s.outline.made_for = move key
+        if first {
+            s.outline.first = 0u64
+            s.choose_symbol(if words.len() == 0u64 { row.to_i64() } else { 0i64 })
+        } else {
+            // A new answer about the same file leaves the list and the choice where they were.
+            let at = std.num.min<u64>(s.outline.at, if s.outline.rows.len() > 0u64 { s.outline.rows.len() - 1u64 } else { 0u64 })
+            for r in 0u64..s.outline.rows.len() { if s.outline_name(r) == s.outline.chosen { at = r; break } }
+            if s.focus == .Outline { s.choose_symbol(at.to_i64()) } else { s.outline.at = at; s.clamp_outline() }
+        }
     }
-    // While something is searched the choice belongs to the keyboard.
-    if words.len() == 0u64 && s.focus != .Outline && (!same || here != s.outline.here) { s.choose_symbol(here.to_i64()) }
-    s.outline.here = here
+    if follow { s.choose_symbol(row.to_i64()) }
+    s.outline.chosen = s.outline_name(s.outline.at)
+    // After the keyboard was here the list goes back to the caret.
+    s.outline.here = if s.focus == .Outline { .None } else { .Some(here) }
 }
 
 /// Goes to a symbol of the shown file.
@@ -267,6 +324,7 @@ fn App.outline_act(mut s: App, act: OutlineAct) {
             if !s.outline.open { s.set_outline(true) }
             // It starts at the symbol that the caret is in.
             s.fill_outline()
+            if s.outline.field.value.len() == 0u64 { s.choose_symbol(s.symbol_here().to_i64()) }
             s.focus = .Outline
             s.refocus = true
         }

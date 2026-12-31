@@ -78,7 +78,7 @@ VSIX install from file and Open VSX; install/enable/disable/uninstall; themes, i
 | Surface | Target | Notes |
 |---|---|---|
 | Activity bar, sidebar, editor tabs, panel, status bar, in-window menu bar | D0 | MVP has one editor group and a single panel |
-| Command palette, quick open, go-to-line, go-to-symbol (`Mod+Shift+O`), workspace symbol search | D0 / D2 | D0 covers the palette, quick open, go-to-line, and document symbols via their own shortcuts; `>` and `:` switch modes in the same box, and `@` `#` and workspace symbols arrive in Phase 2 |
+| Command palette, quick open, go-to-line, go-to-symbol (`Mod+Shift+O`), workspace symbol search | D0 / D2 | D0 covers the palette, quick open, go-to-line, and document symbols via their own shortcuts; `>`, `:` and `@` switch modes in the same box, and `#` with workspace symbols arrives in Phase 2 |
 | Split editor groups, tab drag-and-drop, pinned/preview tabs, reopen closed editor | D1 | |
 | Zen mode, full screen, panel maximize, custom title bar layout | D1 | Window chrome starts as the OS title bar; a VS Code-style custom title bar is required by D2 |
 | Quick pick (multi-select), input box, modal dialogs, notifications with actions, progress | D0 / D4 | Progress notifications used by extensions arrive with the host |

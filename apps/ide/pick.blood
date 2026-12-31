@@ -281,13 +281,17 @@ fn App.refresh_pick(mut s: App) {
     if !is_for_files(p.field.value) && !p.field.value.starts_with("@") { return }
     let chosen: Option<PickTarget> = .None
     // Without a choice of the user the best one is chosen again.
-    if p.at > 0u64 && p.at < p.rows.len() { chosen = .Some(p.rows[p.at].target.clone()) }
+    let symbols = p.field.value.starts_with("@")
+    let filled = p.rows.len() > 0u64
+    if (p.at > 0u64 || symbols) && p.at < p.rows.len() { chosen = .Some(p.rows[p.at].target.clone()) }
     let first = p.first
     s.fill_pick()
     let rows = s.pick_height()
     let .Some(q) = std.mem.take(mut s.pick) else { return }
     // The list stays where it was scrolled to.
-    q.first = std.num.min<u64>(first, if q.rows.len() > rows { q.rows.len() - rows } else { 0u64 })
+    if filled { q.first = std.num.min<u64>(first, if q.rows.len() > rows { q.rows.len() - rows } else { 0u64 }) }
+    // Another symbol can be chosen now, when the one before is gone.
+    if symbols { q.move_to(q.at.to_i64(), rows) }
     if chosen is .Some(want) { for i in 0u64..q.rows.len() { if q.rows[i].target == want { q.move_to(i.to_i64(), rows); break } } }
     s.pick = .Some(move q)
 }

@@ -18,7 +18,7 @@ fn Bench.declares(mut b: Bench, move symbols: Vec<ide_lsp.Symbol>) {
 
 fn Bench.known(b: Bench) -> str {
     let out = ""
-    for m in b.s.docs[b.s.active].symbols.list { out.push("${m.word} ${m.name}${m.tail} ${m.top}-${m.end}; ") }
+    for m in b.s.docs[b.s.active].symbols.list { out.push("${m.word} ${m.name}${m.tail} ${m.top}; ") }
     out
 }
 
@@ -43,7 +43,7 @@ test "symbols are asked for after each look at the file, and only then" {
         assert b.sent() == "" && b.s.symbols_message().contains("reading")
         b.declares(one_and_two())
         assert b.sent().contains("documentSymbol")
-        assert b.known() == "fn one() 0-0; fn two(a: str) -> bool 2-5; "
+        assert b.known() == "fn one() 0; fn two(a: str) -> bool 2; "
         b.s.want_symbols()
         assert b.sent() == "" && b.s.language.symbols is .None
         // An answer about a text that has changed since is dropped.
@@ -52,22 +52,75 @@ test "symbols are asked for after each look at the file, and only then" {
         let id = b.s.language.last_id
         b.key(.Enter, ui.Mods {})
         b.hear(.Places { id, places: [] })
-        assert b.known() == "fn one() 1-1; fn two(a: str) -> bool 3-6; "
+        assert b.known() == "fn one() 1; fn two(a: str) -> bool 3; "
     }
 }
 
-test "a mistake does not take a symbol away, but deleting it does" {
+test "with a mistake anywhere in the project the symbols come from the text" {
     provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
         let b = blood_project()?
-        b.declares(one_and_two())
-        b.hear(.Problems { uri: "file:///w/app/m.blood", version: .None, problems: [problem(4, 4, 7, "wrong")] })
-        b.s.language.ended_at += 1u64
-        b.declares([declared("one", "fn m.one()", 12, 0, 0, 3)])
-        assert b.known() == "fn one() 0-0; fn two(a: str) -> bool 2-5; "
-        b.hear(.Problems { uri: "file:///w/app/m.blood", version: .None, problems: [] })
+        b.hear(.Problems { uri: "file:///w/app/n.blood", version: .None, problems: [problem(4, 4, 7, "wrong")] })
+        b.declares([])
+        assert b.known() == "fn one() 0; fn two() 2; "
+        b.hear(.Problems { uri: "file:///w/app/n.blood", version: .None, problems: [] })
         b.s.language.ended_at += 1u64
         b.declares([])
         assert b.known() == "" && b.s.symbols_message() == "No symbols in this file"
+    }
+}
+
+test "declarations are read from the text" {
+    let text = "namespace m\n\npub fn A.b(x: u64 = 1) -> str needs { Fs } {\n    fn no()\n}\nconst MAX: u64 = 5\n@derive(Eq)\npriv struct S<T> { a: T }\ntest \"it {works}\" {}\nenum\nenum E { A }\ntester x\nfn \ntype T = u8\ntest x\npub fn"
+    let out = ""
+    for m in read_declarations(Document.new("a.blood", text)) { out.push("${m.at.line}:${m.at.col} ${m.word} ${m.name}${m.tail}|") }
+    assert out == "2:7 fn A.b(x: u64 = 1) -> str|5:6 const MAX: u64|7:12 struct S|8:6 test it {works}|10:5 enum E|13:5 type T|"
+}
+
+fn many(n: u64) -> Vec<ide_lsp.Symbol> {
+    let out: Vec<ide_lsp.Symbol> = []
+    for i in 0u64..n { out.push(declared("f${i}", "fn m.f${i}()", 12, i, i, 0)) }
+    out
+}
+
+test "a new answer leaves the outline and the box where they were" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = blood_project()?
+        b.s.add_document(Document.new("/w/app/long.blood", "x\n".repeat(60u64)))
+        b.s.tell_files()
+        b.s.go_to_symbol(pos(50, 0))
+        b.s.settle()
+        // The box is open before the first answer, and shows the choice once it comes.
+        b.key(.Char { ch: 'o' }, CTRL_SHIFT)
+        b.refocus()
+        b.declares(many(60u64))
+        assert b.s.pick is .Some(p) && p.at == 50u64 && p.first <= 50u64 && p.first + b.s.pick_height() > 50u64
+        for _ in 0u64..50u64 { b.key(.Up, ui.Mods {}) }
+        b.s.language.ended_at += 1u64
+        b.declares(many(60u64))
+        assert b.s.pick is .Some(p) && p.at == 0u64 && p.first == 0u64
+        b.tap(.Escape)
+        b.s.set_sidebar(true)
+        b.s.set_outline(true)
+        b.s.settle()
+        assert b.s.outline.at == 50u64
+        b.s.outline.first = 3u64
+        b.s.language.ended_at += 1u64
+        b.declares(many(60u64))
+        assert b.s.outline.first == 3u64 && b.s.outline.at == 50u64
+        // With the keyboard there the choice stays on its symbol, and the caret counts again after.
+        b.s.outline_act(.Show)
+        b.act()
+        b.tap(.Up)
+        b.s.language.ended_at += 1u64
+        let more: Vec<ide_lsp.Symbol> = [declared("new", "fn m.new()", 12, 0, 0, 0)]
+        for m in move many(60u64) { more.push(m) }
+        b.declares(more)
+        assert b.s.outline_name(b.s.outline.at) == "f49"
+        b.tap(.Escape)
+        assert b.s.focus == .Editor && b.s.outline_name(b.s.outline.at) == "f50"
+        b.s.outline.first = 45u64
+        let _ = b.s.resize(800.0, 1200.0)
+        assert b.s.outline.first + b.s.outline_rows() == 61u64
     }
 }
 
@@ -121,8 +174,7 @@ test "the outline follows the caret, filters, and goes to a symbol" {
         b.write_name("tw")
         assert b.outlined() == "*two "
         b.tap(.Escape)
-        assert b.outlined() == "*one two " && b.s.focus == .Outline
-        b.tap(.Down)
+        assert b.outlined() == "one *two " && b.s.focus == .Outline
         b.tap(.Enter)
         assert b.s.focus == .Editor && b.caret() == (2u64, 3u64)
         b.click_id(outline_part("rows").index(0u64))
@@ -142,6 +194,7 @@ test "the outline follows the caret, filters, and goes to a symbol" {
 
 test "what follows a name is told apart from the namespace before it" {
     assert symbol_tail(declared("m", "fn m.m(a: str)", 12, 0, 0, 0)) == "(a: str)"
+    assert symbol_tail(declared("draw", "fn app.drawing.draw(a: u64)", 12, 0, 0, 0)) == "(a: u64)" && symbol_tail(declared("p", "pub fn app.p()", 12, 0, 0, 0)) == "()"
     assert symbol_tail(declared("MAX", "const s.MAX: u64", 14, 0, 0, 0)) == ": u64"
     assert symbol_tail(declared("x", "", 12, 0, 0, 0)) == "" && symbol_word(declared("x", "", 23, 0, 0, 0)) == "struct"
     assert symbol_word(declared("é a", "test s.é a", 12, 0, 0, 0)) == "test" && symbol_word(declared("S", "pub struct s.S", 23, 0, 0, 0)) == "struct"

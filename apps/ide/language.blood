@@ -541,7 +541,7 @@ fn App.take_problems(mut s: App, uri: str, version: Option<u64>, move problems: 
     kept.sort_by(|a, b| if a.path < b.path { .Less } else if b.path < a.path { .Greater } else { .Equal })
     s.language.files = move kept
     for k in 0u64..s.logs.len() { s.forget_errors(k, .Some(path.clone())) }
-    if shown is .Some(i) { let _ = s.docs[i].buffer.take_touched(); s.draw_marks(i) }
+    if shown is .Some(i) { let lines = s.docs[i].buffer.line_count(); if s.docs[i].buffer.take_touched() is .Some(edits) { s.docs[i].symbols.follow(edits, lines) }; s.draw_marks(i) }
     s.clamp_problems()
 }
 
