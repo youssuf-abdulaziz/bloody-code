@@ -31,7 +31,7 @@ fn open_documents(paths: Vec<str>) -> App needs { std.sys.Fs } {
 fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups) -> bool
     needs { ui.WindowHost, std.sys.Fs, ide_dialogs.Dialogs, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
-    let term: Vec<ide_terminal.Session> = []
+    let term = Terminals {}
     let opened = open_window(mut r, mut s, mut term)
     if opened {
         s.opened_well()
@@ -43,9 +43,14 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
         let lists: std.sync.Channel<Listing> = std.sync.Channel.new(0u64)
         let sayings: std.sync.Channel<ide_lsp.Ask> = std.sync.Channel.new(0u64)
         let replies: std.sync.Channel<ide_lsp.Answer> = std.sync.Channel.new(0u64)
+        let checks: std.sync.Channel<ToolAsk> = std.sync.Channel.new(0u64)
+        let tests: std.sync.Channel<ToolAsk> = std.sync.Channel.new(0u64)
+        let says: std.sync.Channel<ToolSays> = std.sync.Channel.new(0u64)
         let latest: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
         scope {
             let server = fork { ide_lsp.serve(sayings, replies) }
+            let checker = fork { run_tools(.Check, checks, says) }
+            let tester = fork { run_tools(.Tests, tests, says) }
             let lister = fork { read_lists(list_asks, lists, latest) }
             let reader = fork { read_folders(asks, answers) }
             let writer = fork { write_backups(jobs, failed) }
@@ -56,6 +61,7 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
                 s.send_jobs(jobs, failed)
                 if s.swap_folders(asks, answers) { r.invalidate(ui.app.MAIN) }
                 if s.swap_language(sayings, replies) { r.invalidate(ui.app.MAIN) }
+                if s.swap_tools(checks, tests, says) { r.invalidate(ui.app.MAIN) }
                 if s.swap_lists(list_asks, lists, latest) { r.invalidate(ui.app.MAIN) }
             }
             // The system can close the window without an answer about unsaved text.
@@ -66,6 +72,8 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
             for job in move std.mem.take(mut s.jobs) { let _ = jobs.send(move job) }
             jobs.close()
             sayings.close()
+            checks.close()
+            tests.close()
             // Nobody needs the folders that were not read yet.
             while asks.try_recv() is .Ok(_) {}
             asks.close()
@@ -77,6 +85,8 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
             reader.join_ok()
             lister.join_ok()
             server.join_ok()
+            checker.join_ok()
+            tester.join_ok()
         }
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move asks)
@@ -85,6 +95,9 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
         std.sync.Channel.release(move lists)
         std.sync.Channel.release(move sayings)
         std.sync.Channel.release(move replies)
+        std.sync.Channel.release(move checks)
+        std.sync.Channel.release(move tests)
+        std.sync.Channel.release(move says)
     } else { s.opened_well(); say("Could not open a window") }
     close_terminals(move term)
     opened

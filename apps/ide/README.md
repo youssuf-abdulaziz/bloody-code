@@ -71,6 +71,14 @@ the status bar says "Not checked", and the list says why. It is tried again ever
 say where names of the standard library are defined. A file is sent to it when its tab is first shown. It is started again when it stops after running for a while, and
 "Blood: Restart Language Server" in the list of commands does it at any time.
 
+`Ctrl+Shift+B` runs `blood check` for the project of the open file, and "Blood: Test" in the list of commands runs its
+tests. Both save changed files first, and their output shows in the Output panel (`Ctrl+Shift+U`), with "Stop" beside it. Errors
+and failed tests also go to the list of problems. `Enter` or a click on a blue line of the output goes to the place it
+names, `Ctrl+C` copies the chosen line, and `F8` and `Shift+F8` go to the next and the previous problem. The panel keeps at
+least the last 9,000 lines. `Ctrl+F5` runs the program of the open file, the `main` of its namespace, with `blood run` in a terminal of its own, so that it can ask for input. All of
+this uses the same `blood` as above, and ends when the app is closed. A test that fails without naming a line is
+only in the output.
+
 A save replaces the file in one step, so a crash leaves the old or the new version, never half of one.
 Line endings and the byte order mark stay as they were; when a file mixes line endings, the more
 common one is used throughout. A file that another program changed is only
@@ -109,6 +117,7 @@ keyboard, the operating system's input handling or the display. Leave the window
   names of all files on its own thread.
 - `language.blood`: what the Blood language server says about open files. The server itself is run by `pkg/ide_lsp`.
 - `problems.blood`: the list of problems and the help box. `history.blood`: going back and forward.
+- `tools.blood`: `blood check`, `blood test` and what they print. `output.blood`: the panel and the output in it.
 - `disk.blood`: noticing files that other programs change.
 - `files.blood`: opening, saving and closing files.
 - `view.blood`: what is drawn. `terminal_input.blood`: window events as terminal input.

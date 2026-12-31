@@ -25,24 +25,28 @@ struct ProblemList {
     first: u64 = 0
 }
 
-fn App.panel_open(s: App) -> bool { s.terminal_open || s.problems_open }
+fn App.panel_open(s: App) -> bool { s.panel != .Closed }
 
 fn App.problem_rows(s: App) -> u64 { ((PANEL_H - PANEL_HEAD_H) / PROBLEM_ROW_H).to_u64() }
 
 fn App.problem_count(s: App) -> u64 {
     let n = 0u64
     for f in s.language.files { n += f.marks.len() }
+    for l in s.logs { for f in l.found { n += f.marks.len() } }
     n
 }
 
-/// The file and the problem in row `row`, as indexes.
-fn App.problem_in(s: App, row: u64) -> Option<(u64, u64)> {
+/// The file and the problem in row `row`: first what the language server says, then what the commands found.
+fn App.problem_in(s: App, row: u64) -> Option<(str, Mark)> {
     let left = row
-    for f in 0u64..s.language.files.len() {
-        let n = s.language.files[f].marks.len()
-        if left < n { return .Some((f, left)) }
-        left -= n
+    for f in s.language.files {
+        if left < f.marks.len() { return .Some((f.path.clone(), f.marks[left].clone())) }
+        left -= f.marks.len()
     }
+    for l in s.logs { for f in l.found {
+        if left < f.marks.len() { return .Some((f.path.clone(), f.marks[left].clone())) }
+        left -= f.marks.len()
+    } }
     .None
 }
 
@@ -87,20 +91,35 @@ fn App.problem_act(mut s: App, act: ProblemAct) {
 
 /// Shows the chosen problem in its file.
 fn App.visit_problem(mut s: App) {
-    let .Some((f, m)) = s.problem_in(s.problems.at) else { return }
+    let .Some((path, m)) = s.problem_in(s.problems.at) else { return }
     s.finish_composing()
-    let path = s.language.files[f].path.clone()
-    let start = s.language.files[f].marks[m].range.start
-    s.requests.push(.GoToColumn { path, line: start.line, column: start.col })
+    let start = m.range.start
+    s.requests.push(.GoToColumn { path, line: start.line, column: start.col, chars: m.chars })
 }
 
-/// Shows or hides the list. The terminal keeps running behind it.
-fn App.toggle_problems(mut s: App) {
-    let end = s.visible_end()
-    s.problems_open = !s.problems_open
-    s.terminal_open = false
-    s.relayout_around_caret(end)
-    s.focus = if s.problems_open { .Problems } else { .Editor }
+/// Whether a place comes before another one: by file, then by position.
+fn comes_before(a: str, at: ide_text.Position, b: str, then: ide_text.Position) -> bool { if same_file(a, b) { before(at, then) } else { a < b } }
+
+/// Goes to the next problem after the caret, or the one before it, through all files and round at the end.
+fn App.next_problem(mut s: App, back: bool) {
+    let caret = s.docs[s.active].caret
+    let here = s.docs[s.active].path.clone()
+    // The nearest one, and the one to go on with when there is none.
+    let near: Option<(u64, str, ide_text.Position)> = .None
+    let far: Option<(u64, str, ide_text.Position)> = .None
+    for row in 0u64..s.problem_count() {
+        let .Some((path, m)) = s.problem_in(row) else { break }
+        // The caret only gets as far as the line goes.
+        let at = if same_file(path, here) { s.docs[s.active].landing(m.range.start.line, m.range.start.col, m.chars) } else { m.range.start }
+        let first = if far is .Some(f) { if back { comes_before(f.1, f.2, path, at) } else { comes_before(path, at, f.1, f.2) } } else { true }
+        if first { far = .Some((row, path.clone(), at)) }
+        if !(if back { comes_before(path, at, here, caret) } else { comes_before(here, caret, path, at) }) { continue }
+        let closer = if near is .Some(n) { if back { comes_before(n.1, n.2, path, at) } else { comes_before(path, at, n.1, n.2) } } else { true }
+        if closer { near = .Some((row, path, at)) }
+    }
+    let to = if near is .Some(n) { n.0 } else if far is .Some(f) { f.0 } else { s.status = "No problems found"; return }
+    s.choose_problem(to.to_i64())
+    s.visit_problem()
 }
 
 fn problems_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
@@ -147,15 +166,14 @@ fn draw_problems(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             }
         }
         for row in s.problems.first..std.num.min<u64>(s.problems.first + s.problem_rows() + 1u64, n) {
-            let .Some((f, k)) = s.problem_in(row) else { break }
-            let m = s.language.files[f].marks[k]
+            let .Some((path, m)) = s.problem_in(row) else { break }
             let on = row == s.problems.at
             let look = v.style(ui.Style { bg: .Some(if on { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(color(if on { t.active } else { t.hover })), clip_children: true })
             let dot = v.style(ui.Style { bg: .Some(color(severity_color(t, m.severity))), radius: 4.0 })
             v.row_ix(row, ui.Box { w: .Fill, h: .Fixed { pt: PROBLEM_ROW_H }, align: .Center, gap: 10.0, pad: ui.Insets.xy(16.0, 0.0), style: look }) { mut v =>
                 v.rect("mark", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
                 v.text_box("message", first_line(m.message), .Fill, .Fixed { pt: 18.0 }, text)
-                v.text("place", "${s.short_path(s.language.files[f].path)}  ${m.range.start.line + 1u64}:${m.range.start.col + 1u64}", dim)
+                v.text("place", "${s.short_path(path)}  ${m.range.start.line + 1u64}:${m.range.start.col + 1u64}", dim)
             }
         }
     }
@@ -163,31 +181,16 @@ fn draw_problems(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
 }
 
 /// What the status bar says about problems. No errors means nothing while the project was not checked.
-fn problems_label(l: Language) -> str {
+fn App.problems_label(s: App) -> str {
+    let l = s.language
     let (errors, warnings) = l.counts()
+    for log in s.logs { for f in log.found { errors += f.marks.len() } }
     let counts = "Errors: ${errors}   Warnings: ${warnings}"
-    if l.phase == .Failed { return "Not checked" }
+    if l.phase == .Off { return counts }
+    if l.phase == .Failed { return if errors > 0u64 { counts } else { "Not checked" } }
     if l.phase == .Starting { return "Checking…" }
     if !l.checked && l.trouble.len() == 0u64 && errors + warnings == 0u64 { return if l.sent_at != 0u64 { "Checking…" } else { "Not checked" } }
     if l.trouble.len() == 0u64 { counts } else if errors + warnings == 0u64 { "Not checked" } else { "${counts}   Not checked" }
-}
-
-/// The line above the terminal and the problems, to change between them.
-fn draw_panel_head(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
-    let head = v.style(ui.Style { bg: .Some(color(t.surface)) })
-    let on = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_primary)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(6.0, 4.0) })
-    let off = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_muted)), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.hover)), radius: 3.0, pad: ui.Insets.xy(6.0, 4.0) })
-    let off_text = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_muted)), clip_children: true })
-    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_HEAD_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: head }) { mut v =>
-        let n = s.problem_count()
-        let problems = if n > 0u64 { "PROBLEMS  ${n}" } else { "PROBLEMS" }
-        let terminal = if s.terminal_name.len() > 0u64 { "TERMINAL  ${s.terminal_name}" } else { "TERMINAL" }
-        if s.problems_open { v.text("problems", problems, on) } else { v.button_styled("problems", problems, off, .ToggleProblems) }
-        if s.terminal_open { v.text("terminal", terminal, on) } else { v.button_styled("terminal", terminal, off, .ToggleTerminal) }
-        // With no problems the list itself gives the reason.
-        if s.problems_open && n > 0u64 && s.language.trouble.len() > 0u64 { v.text_box("trouble", "Not checked: ${s.language.trouble}", .Fill, .Fixed { pt: 18.0 }, off_text) }
-    }
-    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
 }
 
 /// A part of the help text: code, a line across, or plain text.

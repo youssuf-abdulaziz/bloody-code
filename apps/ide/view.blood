@@ -22,7 +22,7 @@ fn editor_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
 
 fn terminal_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
     if e.kind is .Key { key, .. } {
-        if is_toggle(key, e.mods) || is_pick(key, e.mods) || is_problems(key, e.mods) || is_cycle(key, e.mods) { return .Pass }
+        if is_toggle(key, e.mods) || is_pick(key, e.mods) || is_problems(key, e.mods) || is_tool(key, e.mods) || is_cycle(key, e.mods) { return .Pass }
     }
     if terminal_takes(e.kind) { .Send(.TerminalEvent { event: move e }) } else { .Pass }
 }
@@ -178,7 +178,7 @@ fn draw_status(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
         v.text("format", "${if f.bom { "UTF-8 with BOM" } else { "UTF-8" }}   ${if f.crlf { "CRLF" } else { "LF" }}", text)
         v.button_styled("files", "Files", button, .ToggleSidebar)
         v.button_styled("terminal", "Terminal", button, .ToggleTerminal)
-        if s.language.phase != .Off { v.button_styled("problems", problems_label(s.language), button, .ToggleProblems) }
+        if s.language.phase != .Off || s.problem_count() > 0u64 { v.button_styled("problems", s.problems_label(), button, .ToggleProblems) }
         v.text("message", s.status_text(), text)
     }
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
@@ -339,6 +339,11 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     if std.os.target() is .MacOs { v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Find { act: .Open { replace: true } }) } else { v.key(.Char { ch: 'h' }, ctrl, .Find { act: .Open { replace: true } }) }
     v.key(.F { n: 12u8 }, ui.Mods {}, .GoToDefinition)
     v.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .ToggleProblems)
+    v.key(.Char { ch: 'u' }, ui.Mods { cmd: true, shift: true }, .ToggleOutput)
+    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, shift: true }, .Tool { act: .Start { log: .Check } })
+    v.key(.F { n: 5u8 }, ctrl, .Tool { act: .RunFile })
+    v.key(.F { n: 8u8 }, ui.Mods {}, .NextProblem { back: false })
+    v.key(.F { n: 8u8 }, ui.Mods { shift: true }, .NextProblem { back: true })
     // As in VS Code, where Option+Left moves by word on macOS.
     if std.os.target() is .MacOs {
         v.key(.Char { ch: '-' }, ui.Mods { ctrl: true }, .Travel { back: true })
@@ -374,24 +379,22 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
                         if e.kind is .Leave && s.help.over is .None { return .Pass }
                         if e.kind is .Move && s.dragging { .Send(.EditorDrag { x: e.x, y: e.y }) } else { editor_reply(move e) }
                     })
-                    if s.problems_open {
+                    if s.panel_open() {
                         v.col("panel", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_H } }) { mut v =>
                             draw_panel_head(s, t, mut v)
-                            draw_problems(s, t, mut v)
-                        }
-                    }
-                    if s.terminal_open {
-                        v.col("panel", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_H } }) { mut v =>
-                            draw_panel_head(s, t, mut v)
-                            v.stack(TERMINAL_KEY, ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                                terminal(mut v)
-                                if s.terminal_asks {
-                                    // Above the card, so its keys and clicks reach the terminal.
-                                    v.col(ANSWER_KEY, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut _v => }
-                                    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { terminal_reply(move e) })
+                            if s.panel == .Problems { draw_problems(s, t, mut v) }
+                            if s.panel == .Output { draw_output(s, t, mut v) }
+                            if s.shows_terminal() {
+                                v.stack(TERMINAL_KEY, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                    terminal(mut v)
+                                    if s.terminal_asks {
+                                        // Above the card, so its keys and clicks reach the terminal.
+                                        v.col(ANSWER_KEY, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut _v => }
+                                        v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { terminal_reply(move e) })
+                                    }
                                 }
+                                v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { terminal_reply(move e) })
                             }
-                            v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { terminal_reply(move e) })
                         }
                     }
                 }

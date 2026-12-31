@@ -88,7 +88,7 @@ fn App.space(s: App) -> Space {
         for o in files { if o.path == f.path { open = true } }
         if !open { files.push(f.clone()) }
     }
-    Space { folder: s.tree.root.clone(), files, shown: s.docs[s.active].path.clone(), sidebar: s.sidebar_open, terminal: s.terminal_open }
+    Space { folder: s.tree.root.clone(), files, shown: s.docs[s.active].path.clone(), sidebar: s.sidebar_open, terminal: s.panel == .Terminal }
 }
 
 /// Has what is open now written down when it changed. With `at_once` in any case, because another window
@@ -133,7 +133,7 @@ fn App.reopen(mut s: App, space: Space) needs { std.sys.Fs } {
     // This one is drawn first, which can go wrong too.
     if space.shown.len() > 0u64 { std.sys.Fs.write(s.opening_mark(), std.bytes.of_str(s.docs[s.active].path)) ?? () }
     s.set_sidebar(space.sidebar)
-    s.terminal_open = space.terminal && !s.problems_open
+    if s.panel == .Closed || s.panel == .Terminal { s.panel = if space.terminal { .Terminal } else { .Closed } }
     s.focus = if s.welcome() && s.tree.root.len() > 0u64 && s.sidebar_open { .Tree } else { .Editor }
     s.refocus = true
     s.relayout()
@@ -195,7 +195,7 @@ fn App.switch_folder(mut s: App, path: str) needs { std.sys.Fs } {
     let known: Vec<str> = [real.clone()]
     for f in s.folders { if !same_folder(f, real) && known.len() < MAX_LISTED { known.push(f.clone()) } }
     s.folders = move known
-    let terminal = s.terminal_open
+    let shown = s.panel
     // What this window left may not be in the file yet.
     let before: Option<Space> = .None
     let stored: Vec<Space> = read_spaces(s.session_file) ?? []
@@ -203,7 +203,7 @@ fn App.switch_folder(mut s: App, path: str) needs { std.sys.Fs } {
     for old in s.left { if same_folder(old.folder, s.tree.root) { before = .Some(old.clone()) } }
     if before is .Some(old) { s.reopen(old) }
     // The terminal that is running stays.
-    s.terminal_open = terminal || s.terminal_open
+    if shown != .Closed { s.panel = shown }
     s.sidebar_open = true
     s.relayout()
     s.opened_well()

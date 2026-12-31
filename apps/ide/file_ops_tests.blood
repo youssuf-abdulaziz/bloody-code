@@ -403,7 +403,7 @@ test "a file that disappears before its folder is deleted keeps its text" {
 test "a click in the terminal uses the name" {
     provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
         let b = at_row("/w/src")
-        b.s.terminal_open = true
+        b.s.panel = .Terminal
         b.s.tree_act(.NewFile)
         b.act()
         b.write_name("n")

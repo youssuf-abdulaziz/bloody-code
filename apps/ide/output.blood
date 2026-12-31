@@ -1,0 +1,327 @@
+namespace ide
+
+// The panel below the editor, and the output of Blood's commands in it.
+
+const OUTPUT_KEY: str = "output"
+const LOG_ROW_H: f32 = 18.0
+const LOG_PAD: f32 = 16.0
+/// Lines kept of one log. The oldest go first.
+const MAX_LOG_LINES: u64 = 10_000u64
+
+/// What shows in the panel. Only one of them does.
+@derive(Copy, Eq, Show)
+enum Panel {
+    Closed
+    Problems
+    Output
+    Terminal
+    /// The terminal of the file that was run.
+    Program
+}
+
+/// The part of a line that fits on one row.
+@derive(Copy)
+struct LogRow {
+    line: u64
+    from: u64
+    to: u64
+}
+
+/// An edit of an open file, which has `lines` lines after it.
+struct Edited {
+    path: str
+    edits: ide_text.TouchedLines
+    lines: u64
+}
+
+struct LogView {
+    lines: Vec<str> = []
+    rows: Vec<LogRow> = []
+    /// Cells that fit on a row; 0 before the first look.
+    columns: u64 = 0
+    first: u64 = 0
+    /// The chosen line.
+    at: Option<u64> = .None
+    /// New lines scroll into view, until the user looks further up.
+    follows: bool = true
+    unread: bool = false
+    /// The number of the run, and whether it goes on.
+    run: u64 = 0
+    running: bool = false
+    since: u64 = 0
+    folder: str = ""
+    /// Edits since the run started.
+    edits: Vec<Edited> = []
+    /// Problems from the last run that ended.
+    found: Vec<FileMarks> = []
+}
+
+@derive(Copy)
+enum LogAct {
+    Up
+    Down
+    PageUp
+    PageDown
+    Top
+    Bottom
+    Enter
+    Copy
+    CopyAll
+    Click { y: f32 }
+    Wheel { dy: f32, precise: bool }
+    Show { log: Log }
+}
+
+fn Log.title(l: Log) -> str { match l { .Check => "Check", .Tests => "Tests", .Server => "Language Server" } }
+
+/// Rows of a line, `columns` cells wide.
+fn wrap_line(text: str, line: u64, columns: u64, mut rows: Vec<LogRow>) {
+    let from = 0u64
+    let cells = 0u64
+    let i = 0u64
+    while i < text.len() {
+        // Characters of three bytes and more can be two cells wide.
+        let wide = if text.byte(i) >= 0xE3u8 { 2u64 } else { 1u64 }
+        if cells + wide > columns && i > from { rows.push(LogRow { line, from, to: i }); from = i; cells = 0u64 }
+        cells += wide
+        i += 1u64
+        while i < text.len() && is_inside_char(text.byte(i)) { i += 1u64 }
+    }
+    rows.push(LogRow { line, from, to: text.len() })
+}
+
+fn LogView.wrap(mut l: LogView, columns: u64) {
+    if l.columns == columns { return }
+    let top = if l.first < l.rows.len() { l.rows[l.first].line } else { 0u64 }
+    l.columns = columns
+    l.rows.clear()
+    for i in 0u64..l.lines.len() { wrap_line(l.lines[i], i, columns, mut l.rows) }
+    l.first = l.row_of(top)
+}
+
+/// The first row of a line.
+fn LogView.row_of(l: LogView, line: u64) -> u64 {
+    let low = 0u64
+    let high = l.rows.len()
+    while low < high { let mid = (low + high) / 2u64; if l.rows[mid].line < line { low = mid + 1u64 } else { high = mid } }
+    low
+}
+
+fn App.log_rows(s: App) -> u64 { ((PANEL_H - PANEL_HEAD_H) / LOG_ROW_H).to_u64() }
+
+/// The output is never larger than its rows allow.
+fn App.log_points(s: App) -> f32 { std.f32.min(s.font_points(), 13.0) }
+
+fn App.log_columns(s: App) -> u64 {
+    let cell = s.cells.cell_w * s.log_points() / s.font_points()
+    std.num.max<u64>((std.f32.max(s.main_width() - 2.0 * LOG_PAD, 0.0) / cell).to_u64(), 20u64)
+}
+
+fn App.wrap_logs(mut s: App) {
+    let columns = s.log_columns()
+    let rows = s.log_rows()
+    for k in 0u64..s.logs.len() { s.logs[k].wrap(columns); s.logs[k].place(rows) }
+}
+
+/// Keeps the rows on screen within the log.
+fn LogView.place(mut l: LogView, rows: u64) {
+    let last = if l.rows.len() > rows { l.rows.len() - rows } else { 0u64 }
+    if l.follows || l.first > last { l.first = last }
+}
+
+/// Adds lines at the end.
+fn App.log(mut s: App, log: Log, move lines: Vec<str>) {
+    let k = log.index()
+    let columns = s.log_columns()
+    let rows = s.log_rows()
+    s.logs[k].wrap(columns)
+    for line in lines {
+        s.logs[k].lines.push(line.clone())
+        let n = s.logs[k].lines.len() - 1u64
+        wrap_line(line, n, columns, mut s.logs[k].rows)
+    }
+    if s.logs[k].lines.len() > MAX_LOG_LINES {
+        // More than is needed, so that this does not happen for every line.
+        let gone = s.logs[k].lines.len() - MAX_LOG_LINES * 9u64 / 10u64
+        let kept: Vec<str> = []
+        for i in gone..s.logs[k].lines.len() { kept.push(s.logs[k].lines[i].clone()) }
+        let top = if s.logs[k].first < s.logs[k].rows.len() { s.logs[k].rows[s.logs[k].first].line } else { 0u64 }
+        s.logs[k].lines = move kept
+        s.logs[k].at = if s.logs[k].at is .Some(at) && at >= gone { .Some(at - gone) } else { .None }
+        s.logs[k].columns = 0u64
+        s.logs[k].wrap(columns)
+        s.logs[k].first = s.logs[k].row_of(if top > gone { top - gone } else { 0u64 })
+    }
+    s.logs[k].place(rows)
+    if s.panel != .Output || s.shown_log != log { s.logs[k].unread = true }
+}
+
+/// Shows another part of the panel, or none, and gives it the keyboard.
+fn App.show_panel(mut s: App, panel: Panel) {
+    let end = s.visible_end()
+    // Both terminals are in the same place, so the window does not tell them who has the keyboard.
+    if s.focus == .Terminal && s.shows_terminal() && s.panel != panel {
+        s.requests.push(.ToTerminal { input: .Focus(false), program: s.panel == .Program })
+        if panel == .Terminal || panel == .Program { s.requests.push(.ToTerminal { input: .Focus(true), program: panel == .Program }) }
+    }
+    s.panel = panel
+    s.relayout_around_caret(end)
+    s.focus = match panel { .Closed => .Editor, .Problems => .Problems, .Output => .Output, .Terminal | .Program => .Terminal }
+    if panel == .Output { let k = s.shown_log.index(); s.logs[k].unread = false }
+}
+
+fn App.toggle_panel(mut s: App, panel: Panel) { s.show_panel(if s.panel == panel { .Closed } else { panel }) }
+
+/// Shows a log without taking the keyboard from the text.
+fn App.show_log(mut s: App, log: Log) {
+    let typing = s.focus == .Editor
+    s.shown_log = log
+    s.show_panel(.Output)
+    if typing { s.focus = .Editor }
+    s.refocus = true
+}
+
+fn App.choose_line(mut s: App, to: i64) {
+    let k = s.shown_log.index()
+    if s.logs[k].lines.len() == 0u64 { return }
+    let line = std.num.min<u64>(if to < 0i64 { 0u64 } else { to.to_u64() }, s.logs[k].lines.len() - 1u64)
+    s.logs[k].at = .Some(line)
+    let row = s.logs[k].row_of(line)
+    let end = s.logs[k].row_of(line + 1u64)
+    let rows = s.log_rows()
+    s.logs[k].follows = false
+    if row < s.logs[k].first { s.logs[k].first = row } else if end > s.logs[k].first + rows { s.logs[k].first = end - rows }
+}
+
+fn App.log_act(mut s: App, act: LogAct) {
+    let k = s.shown_log.index()
+    let rows = s.log_rows()
+    let n = s.logs[k].lines.len().to_i64()
+    // With nothing chosen the keys start at the end, where the result is.
+    let at = if s.logs[k].at is .Some(line) { line.to_i64() } else { n }
+    match act {
+        .Up => s.choose_line(at - 1i64)
+        .Down => s.choose_line(at + 1i64)
+        .PageUp => s.choose_line(at - rows.to_i64())
+        .PageDown => s.choose_line(at + rows.to_i64())
+        .Top => s.choose_line(0i64)
+        .Bottom => { s.choose_line(n); s.logs[k].follows = true; s.logs[k].place(rows) }
+        .Enter => s.visit_line()
+        .Copy => if s.logs[k].at is .Some(line) { s.requests.push(.Copy { text: s.logs[k].lines[line].clone() }) }
+        .CopyAll => {
+            let text = ""
+            for line in s.logs[k].lines { text.push(line); text.push("\n") }
+            if text.len() > 0u64 { s.requests.push(.Copy { text }) }
+            s.refocus = true
+        }
+        .Click { y } => {
+            s.focus = .Output
+            let row = s.logs[k].first + (std.f32.max(y, 0.0) / LOG_ROW_H).to_u64()
+            if row < s.logs[k].rows.len() { s.choose_line(s.logs[k].rows[row].line.to_i64()); s.visit_line() }
+        }
+        .Wheel { dy, precise } => {
+            let want = s.logs[k].first.to_i64() + s.wheel_lines(dy, precise, LOG_ROW_H, rows)
+            s.logs[k].first = if want < 0i64 { 0u64 } else { want.to_u64() }
+            s.logs[k].follows = s.logs[k].first + rows >= s.logs[k].rows.len()
+            s.logs[k].place(rows)
+        }
+        .Show { log } => { s.shown_log = log; s.show_panel(.Output); s.refocus = true }
+    }
+}
+
+/// Goes to the place that the chosen line names.
+fn App.visit_line(mut s: App) {
+    let k = s.shown_log.index()
+    let .Some(line) = s.logs[k].at else { return }
+    let .Some(p) = place_in(s.logs[k].lines[line]) else { return }
+    s.finish_composing()
+    let path = if is_whole(p.path) { p.path.clone() } else { join_path(s.logs[k].folder, if std.os.target() is .Windows { p.path.replace("/", "\\") } else { p.path }) }
+    s.requests.push(.GoToColumn { path, line: p.line - 1u64, column: if p.column > 0u64 { p.column - 1u64 } else { 0u64 }, chars: true })
+}
+
+fn output_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Key { key, .. } => {
+            if is_letter(key, 'c') && e.mods.cmd && !e.mods.shift && !e.mods.opt { return .Send(.Output { act: .Copy }) }
+            if e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
+            match key {
+                .Up => .Send(.Output { act: .Up })
+                .Down => .Send(.Output { act: .Down })
+                .PageUp => .Send(.Output { act: .PageUp })
+                .PageDown => .Send(.Output { act: .PageDown })
+                .Home => .Send(.Output { act: .Top })
+                .End => .Send(.Output { act: .Bottom })
+                .Enter => .Send(.Output { act: .Enter })
+                .Escape => .Send(.FocusPane { pane: .Editor })
+                _ => .Pass
+            }
+        }
+        .Down { button, .. } => if button is .Left { .Send(.Output { act: .Click { y: e.y } }) } else { .Take }
+        .Focus => .Send(.TookFocus { pane: .Output })
+        .Wheel { dy, precise, .. } => .Send(.Output { act: .Wheel { dy, precise } })
+        _ => .Pass
+    }
+}
+
+fn draw_output(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let l = s.logs[s.shown_log.index()]
+    let font = ui.Font.sized(s.log_points(), ui.FACE_MONO)
+    let side = v.style(ui.Style { clip_children: true })
+    let dim = v.style(ui.Style { font: ui.Font.sized(12.0, 0u8), color: .Some(color(t.text_muted)), pad: ui.Insets.xy(0.0, 2.0) })
+    let plain = v.style(ui.Style { font, color: .Some(color(t.text_primary)) })
+    let link = v.style(ui.Style { font, color: .Some(color(t.info)) })
+    v.col(OUTPUT_KEY, ui.Box { w: .Fill, h: .Fill, style: side }) { mut v =>
+        if l.lines.len() == 0u64 {
+            v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: PROBLEM_ROW_H }, align: .Center, pad: ui.Insets.xy(LOG_PAD, 0.0) }) { mut v => v.text("text", match s.shown_log { .Check => "Nothing was checked yet", .Tests => "No tests were run yet", .Server => "The Blood language server has said nothing yet" }, dim) }
+        }
+        for row in l.first..std.num.min<u64>(l.first + s.log_rows() + 1u64, l.rows.len()) {
+            let r = l.rows[row]
+            let on = l.at == .Some(r.line)
+            let linked = place_in(l.lines[r.line]) is .Some(_)
+            let look = v.style(ui.Style { bg: .Some(if on { color(t.active) } else { ui.Color.clear() }), hover_bg: .Some(if linked { color(if on { t.active } else { t.hover }) } else if on { color(t.active) } else { ui.Color.clear() }), clip_children: true })
+            v.row_ix(row, ui.Box { w: .Fill, h: .Fixed { pt: LOG_ROW_H }, align: .Center, pad: ui.Insets.xy(LOG_PAD, 0.0), style: look }) { mut v => v.text("text", l.lines[r.line][r.from..r.to].clone(), if linked { link } else { plain }) }
+        }
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { output_reply(move e) })
+}
+
+/// The line above the panel, to change between its parts, with what can be done in the shown one.
+fn draw_panel_head(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let head = v.style(ui.Style { bg: .Some(color(t.surface)) })
+    let on = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_primary)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(6.0, 4.0) })
+    let off = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_muted)), bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.hover)), radius: 3.0, pad: ui.Insets.xy(6.0, 4.0) })
+    let chosen = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_primary)), bg: .Some(color(t.active)), radius: 3.0, pad: ui.Insets.xy(6.0, 4.0) })
+    let off_text = v.style(ui.Style { font: ui.Font.sized(11.5, 0u8), color: .Some(color(t.text_muted)), clip_children: true })
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: PANEL_HEAD_H }, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: head }) { mut v =>
+        let n = s.problem_count()
+        let problems = if n > 0u64 { "PROBLEMS  ${n}" } else { "PROBLEMS" }
+        let unread = false
+        for l in s.logs { if l.unread { unread = true } }
+        let output = if unread { "OUTPUT ●" } else { "OUTPUT" }
+        let terminal = if s.terminal_name.len() > 0u64 { "TERMINAL  ${s.terminal_name}" } else { "TERMINAL" }
+        if s.panel == .Problems { v.text("problems", problems, on) } else { v.button_styled("problems", problems, off, .ToggleProblems) }
+        if s.panel == .Output { v.text("output", output, on) } else { v.button_styled("output", output, off, .ToggleOutput) }
+        if s.panel == .Terminal { v.text("terminal", terminal, on) } else { v.button_styled("terminal", terminal, off, .ToggleTerminal) }
+        if s.program_path.len() > 0u64 {
+            let program = "RUN  ${file_name(s.program_path)}"
+            if s.panel == .Program { v.text("program", program, on) } else { v.button_styled("program", program, off, .ToggleProgram) }
+        }
+        // With no problems the list itself gives the reason.
+        let trouble = if s.panel == .Problems && n > 0u64 && s.language.trouble.len() > 0u64 { "Not checked: ${s.language.trouble}" } else { "" }
+        v.text_box("trouble", trouble, .Fill, .Fixed { pt: 18.0 }, off_text)
+        if s.panel == .Output {
+            for l in [Log.Check, Log.Tests, Log.Server] { if l != s.shown_log { v.button_styled(l.verb(), "${l.title()}${if s.logs[l.index()].unread { " ●" } else { "" }}", off, .Output { act: .Show { log: l } }) } else { v.text(l.verb(), l.title(), chosen) } }
+            let running = s.logs[s.shown_log.index()].running
+            if s.shown_log != .Server { v.button_styled("act", if running { "Stop" } else { "Run Again" }, off, if running { .Tool { act: .Stop { log: s.shown_log } } } else { .Tool { act: .Start { log: s.shown_log } } }) }
+            v.button_styled("copy", "Copy All", off, .Output { act: .CopyAll })
+        }
+        if s.panel == .Program {
+            if s.program_runs { v.button_styled("stop", "Stop", off, .Tool { act: .StopProgram }) } else {
+                v.button_styled("again", "Run Again", off, .Tool { act: .RunAgain })
+                v.button_styled("remove", "Remove", off, .Tool { act: .RemoveProgram })
+            }
+        }
+        v.button_styled("close", "×", off, .ClosePanel)
+    }
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
+}
