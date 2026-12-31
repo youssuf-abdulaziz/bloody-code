@@ -253,7 +253,7 @@ fn App.open_menu(mut s: App, x: f32, y: f32) {
     s.refocus = true
     s.tree.pressed = ""
     s.select_path(s.tree.selected.clone())
-    s.show_menu(x, TREE_TOP + y)
+    s.show_menu(s.rail_width() + x, TREE_TOP + y)
 }
 
 /// Shows the menu for what is selected, as near to a point in the window as fits.
@@ -274,7 +274,7 @@ fn App.menu_at_selection(mut s: App) {
     if s.tree.root.len() == 0u64 { return }
     s.select_path(s.tree.selected.clone())
     let row = if s.tree.row_of(s.tree.selected) is .Some(i) { i + 1u64 - s.tree.first } else { 0u64 }
-    s.show_menu(40.0, TREE_TOP + row.to_f32() * TREE_ROW_H)
+    s.show_menu(s.rail_width() + 40.0, TREE_TOP + row.to_f32() * TREE_ROW_H)
 }
 
 fn App.close_menu(mut s: App) { s.tree.menu = .None; s.refocus = true }

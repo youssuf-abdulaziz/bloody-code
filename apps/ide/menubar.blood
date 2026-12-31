@@ -120,7 +120,7 @@ fn App.bar_act(mut s: App, act: BarAct) {
                 .Up | .Down => { s.bar = .Some(Bar { at: s.bar_row(b.menu, b.at, key is .Up), ..b }) }
                 .Home => { s.bar = .Some(Bar { at: s.bar_row(b.menu, rows.len() - 1u64, false), ..b }) }
                 .End => { s.bar = .Some(Bar { at: s.bar_row(b.menu, 0u64, true), ..b }) }
-                .Left | .Right => s.open_bar(wrapped(b.menu, n, key is .Left))
+                .Left | .Right => if !b.side { s.open_bar(wrapped(b.menu, n, key is .Left)) }
                 .Enter | .Space => { if rows[b.at] is .Some(c) { s.run_from_bar(c) } }
                 _ => { s.bar = .None; s.refocus = true }
             }
@@ -147,13 +147,19 @@ fn draw_menu_bar(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { bar_reply(s, e) })
 }
 
+fn menu_height(menu: u64) -> f32 {
+    let h = 2.0 * MENU_PAD
+    for r in MENUS[menu].rows { h += if r is .Some(_) { BAR_ROW_H } else { BAR_LINE_H } }
+    h
+}
+
 /// The open menu, in front of everything.
 fn draw_open_menu(s: App, b: Bar, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let behind = v.style(ui.Style { overlay: true, blocks_input: true })
     let panel = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.all(MENU_PAD), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
     let w = std.f32.min(BAR_MENU_W, s.width)
     let left = std.f32.max(std.f32.min(if b.side { RAIL_W } else { menu_left(b.menu) }, s.width - w), 0.0)
-    let top = if b.side { s.rail_top(.Run) } else { MENU_BAR_H }
+    let top = if b.side { std.f32.max(std.f32.min(s.rail_top(.Run), s.height - menu_height(b.menu)), 0.0) } else { MENU_BAR_H }
     v.col("menus", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 }, style: behind }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: panel }) { mut v =>
             for i in 0u64..MENUS[b.menu].rows.len() { draw_bar_row(s, i, MENUS[b.menu].rows[i], i == b.at, t, mut v) }

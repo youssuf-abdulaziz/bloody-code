@@ -40,3 +40,46 @@ test "a very narrow window has no bar with icons" {
     b.frame()
     assert b.s.rail_width() == 0.0 && b.s.main_left() == b.s.sidebar_width() && b.s.main_width() > 0.0
 }
+
+test "the name of an icon shows while the mouse is on it, until something is done" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.s.resize(1000.0, 700.0)
+        b.frame()
+        let (x, y) = icon_at(b.s, .Settings)
+        b.point(x, y, false)
+        assert b.s.rail_over == .Some(.Settings) && b.s.rail_hint
+        let (ex, ey) = icon_at(b.s, .Explorer)
+        b.point(ex, ey, true)
+        assert b.s.rail_over == .Some(.Explorer) && !b.s.rail_hint && b.s.sidebar_open
+        b.point(600.0, 300.0, false)
+        assert b.s.rail_over is .None
+    }
+}
+
+test "the menu beside the icons stays there, fits a low window, and goes when they do" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = typing("one|", "")
+        b.s.resize(1000.0, 160.0)
+        b.s.bar_act(.Side { menu: RUN_MENU })
+        b.s.bar_act(.Key { key: .Right })
+        assert b.s.bar is .Some(o) && o.side && o.menu == RUN_MENU
+        b.frame()
+        b.s.refocus = false
+        b.s.resize(390.0, 160.0)
+        assert b.s.bar is .None && b.s.refocus
+    }
+}
+
+test "the menu of the tree opens at the mouse, beside the icons" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = at_row("/w/src")
+        b.s.resize(1000.0, 700.0)
+        // The tree tells places from its own left edge.
+        b.s.open_menu(100.0, 3.5 * TREE_ROW_H)
+        assert b.s.tree.menu is .Some(m) && m.x == RAIL_W + 100.0
+        b.s.close_menu()
+        b.s.menu_at_selection()
+        assert b.s.tree.menu is .Some(m) && m.x == RAIL_W + 40.0
+    }
+}

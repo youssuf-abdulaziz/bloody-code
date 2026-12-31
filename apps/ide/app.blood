@@ -75,6 +75,8 @@ fn start_shell(mut s: App, mut term: Terminals) -> bool needs { std.sys.Fs, pty.
             let wanted = s.settings.shell.clone()
             if wanted.len() > 0u64 && t.profile.name != wanted { s.status = "The terminal could not start \"${wanted}\" from the settings, so this is ${t.profile.name}" }
             term.shell.push(move t)
+            // A new one takes itself for the owner of the keyboard, also when the last session opened it.
+            if s.focus != .Terminal { s.requests.push(.ToTerminal { input: .Focus(false), program: false }) }
         }
         .Err(e) => {
             terminal_failed(mut s, "The terminal could not start", e)
