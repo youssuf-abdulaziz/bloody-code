@@ -15,7 +15,7 @@ What stands between this and the end of the phase, all of it explained below:
 | Budgets measured on every change | Needs a computer that does it by itself. GitHub's checks only run the speed check of Phase 0 |
 | Gaps in the app that nobody has decided on yet | [Listed on the page of the phase](README.md#what-is-left) |
 
-The rows still have to be checked again on the released version 0.1.0. No later phase starts before that.
+The rows still have to be checked again on the released version 0.1.0. Phase 2 started beside it as a [written exception](../phase-2/README.md), and can't end before that.
 
 | Word | Meaning |
 |---|---|
@@ -98,7 +98,7 @@ Measured on a fast laptop with Windows; the numbers and what they leave out are 
 
 ## 2. The roadmap
 
-[Exit gate of Phase 1](../roadmap.md#phase-1--mvp-blood-editor):
+[Exit gate of Phase 1](../roadmap.md#phase-1--mvp-the-editor-with-blood-as-its-first-language):
 
 | Demand | State | |
 |---|---|---|
@@ -137,7 +137,7 @@ Nothing from the list "Not in Phase 1" was built. Folding, maximizing the panel,
 
 What to do about the rows that differ:
 
-- **Packages, and conditions for commands,** matter as soon as people can change shortcuts, which is Phase 2, and extensions, which is Phase 4. Moving code out of `apps/ide` should be the first work of Phase 2.
+- **Packages, and conditions for commands,** matter as soon as people can change shortcuts, which is Phase 2, and extensions, which is Phase 4. Code moves out of `apps/ide` in Phase 2 as it is touched: first colors, then language servers.
 - **The list of lines** can stay until a budget fails. The change would be inside `ide_text`.
 - **Files on the window's thread:** the longest wait is 26 ms with 10 MB, so they can stay there in Phase 1. A larger file (20 MB open without a question), a slow disk or a network drive can still hold the window up; Phase 2 moves them to a thread.
 - **Looking once a second** can stay for one folder. Large projects in Phase 2 need the system's own messages.

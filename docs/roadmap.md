@@ -103,7 +103,7 @@ S4 has no hard pass/fail, but Phase 5 cannot begin without a written host-strate
 ## Phase 1 — MVP: the editor, with Blood as its first language
 
 **Status:** in progress. What is done and what is left: [docs/phase-1](phase-1/README.md).  
-**Duration:** 8–10 weeks after Gate 0. **Outcome:** a native single-folder editor a Blood developer can use for small-to-medium projects without VS Code. Full specification: [mvp.md](mvp.md). Entry criteria and open setup items: [Phase 1 entry checklist](phase-0/report.md#6-phase-1-entry-checklist).
+**Duration:** 8–10 weeks after Gate 0. **Outcome:** a native single-folder editor a developer can use for small-to-medium projects without VS Code. Full specification: [mvp.md](mvp.md). Entry criteria and open setup items: [Phase 1 entry checklist](phase-0/report.md#6-phase-1-entry-checklist).
 
 **Gate 0 carry-over (gating tasks):** live event-to-GPU-present keystroke-to-paint with decorations on (10k-line p95 ≤ 16 ms, p99 ≤ 33 ms; 100k-line/1M-line p95 ≤ 33 ms), a zero-dropped/reordered-character 10-second fast-typing run, the decoration benchmark, and live IME/clipboard/resize smoke on the Windows window. If the live Windows budget fails, switch the first OS to Linux x64 per Gate 0.
 
@@ -142,11 +142,11 @@ S4 has no hard pass/fail, but Phase 5 cannot begin without a written host-strate
 Comes before the rest of the phase, and goes out in releases as soon as each step is done.
 
 - **Colors:** PHP, Vue, HTML, CSS, Markdown, Go, Java, C# and Ruby, beside those that `pkg/syntax` knows (JavaScript, TypeScript, JSX, Python, Rust, C, C++, Kotlin, Swift, SQL, shell, JSON, YAML, TOML).
-- **Language servers:** one for each language and project folder, side by side. A list of known servers, starting with `typescript-language-server`, one for PHP, Vue's and Python's; settings for any other. A missing server is named once, with how to get it. What a server can't do is hidden.
+- **Language servers:** one for each language and project folder, side by side. A list of known servers, starting with `typescript-language-server`, one for PHP, Vue's and Python's; settings for any other. A missing server is named once, with how to get it. The app asks once for each folder before a server starts that can run code of the project. What a server can't do is hidden.
 - **From the servers:** errors, help, definition, references, outline, completion with imports, help for parameters, rename, formatting, quick fixes.
 - **Tasks:** scripts of `package.json` and `composer.json` can be run from the app, as `blood` commands can.
 - **Language settings:** comments, brackets, indentation and words for each language from one registry, and `[language]` sections in the settings.
-- **TextMate grammars:** the engine planned for Phase 4 comes here, so that the grammars of VS Code can color every other language.
+- **TextMate grammars:** the engine planned for Phase 4 comes here, so that the grammars of VS Code can color many more languages. Each one that the app brings along gets a license check.
 
 ### Second part: daily driver
 
@@ -159,7 +159,7 @@ Comes before the rest of the phase, and goes out in releases as soon as each ste
 - **Settings:** full Settings editor for supported settings, JSON schema validation for our keys, `.editorconfig` core properties, workspace-level writes that preserve JSONC comments.
 - **Themes and accessibility:** built-in dark, light, and high-contrast themes; custom workbench color theme JSON (no TextMate token colors yet); full keyboard navigation; screen-reader labels on core controls; zoom and reduced-motion support.
 - **Platform:** ship signed/notarized builds on Windows x64, macOS arm64, and Linux x64; auto-update with staged rollout and rollback; single-instance behavior; basic crash reporting (opt-in).
-- **Blood tooling:** test explorer for `blood test` (list/run/re-run, pass/fail tree, jump to failure), `blood lint` diagnostics, task runner with named Blood tasks, output channels.
+- **Tests and tasks:** a test explorer (list/run/re-run, pass/fail tree, jump to failure) and a task runner with output channels, for any language that has a reader for its tools. `blood test` and `blood lint` are the first.
 - **Git (read-only v1):** branch and dirty indicators in the status bar, file decorations in Explorer, and "Open Changes" in a simple side-by-side diff viewer. No staging or commits yet.
 
 ### Exit gate
@@ -328,12 +328,12 @@ Compatibility corpus + fixtures: starts at 20% in Phase 2, full-time from Phase 
 | Extension host is much larger than estimated | High | High | Declarative-first; reuse MIT/EPL host via spike; corpus-driven API slices; alpha/beta labels; 1.0 gate cannot be waived | Phase 4, 5, 7 |
 | `blood lsp` lacks completion/rename/references | High today | Medium | Generic LSP client; word completion in MVP; contribute or ship a companion Blood language server; do not promise semantic completion until a server provides it | Phase 1, 2 |
 | TextMate grammar regex compatibility | Medium | Medium | Early coverage spike; publish supported subset; prefer tree-sitter where grammars exist; semantic tokens from LSP can compensate | Phase 2, 4 |
-| Language servers differ in how they start, what they expect and how fast they are, above all on Windows (`.cmd` files of npm) | High | High | Generic client; contract tests with recorded messages; each listed server tried on Windows and Linux with a real project | Phase 2 |
+| Language servers differ in how they start, what they expect and how fast they are, above all on Windows (`.cmd` files of npm) | High | High | Generic client; contract tests with recorded messages; npm packages started with Node.js directly; each listed server tried on Windows and Linux with a real project | Phase 2 |
 | Native webview embedding (WebView2, WKWebView, WebKitGTK) is unstable or incomplete behind `pkg/ui` | Medium | High | Phase 4 embedding spike on every 1.0 OS before Phase 5 commits to webview-dependent corpus targets; per-OS support flags; clipped child-window fallback; own package boundary keeps it replaceable | Phase 4, 5 |
 | Open VSX/TLS and supply-chain exposure | Medium | High | OS-native TLS instead of unaudited Blood TLS; checksum verification; explicit install prompts; no silent workspace extension installs | Phase 4, 5 |
 | "Drop-in" expectation outruns reality | High | High | Ladder labels; published scorecard; no 1.0 claim before thresholds; clear exclusions for marketplace/proprietary extensions | Continuous |
 | Scope creep delays the MVP | High | Medium | MVP spec is a closed list; every addition displaces an existing item; non-goals are explicit | Phase 1 |
-| License contamination from study repos | Low | High | Clean-room Blood rewrites; record sources; legal review before reusing any code; prefer MIT upstream; no GPL code copying | Phase 0, 4, 5 |
+| License contamination from study repos | Low | High | Clean-room Blood rewrites; record sources; legal review before reusing any code; prefer MIT upstream; no GPL code copying | Phase 0, 2, 4, 5 |
 
 ## Release train
 

@@ -330,9 +330,17 @@ A background **path index** walks the workspace for quick open, respecting exclu
 
 ### 9.1 Language registry and LSP clients
 
-A `LanguageRegistry` maps language IDs to file associations, display names, language configuration (brackets, comments, auto-closing pairs, word pattern), and syntax/tokenization sources. Syntax highlighting is local: `pkg/syntax` for the languages it knows, small lexers of our own for others such as PHP, Vue, HTML and CSS, and TextMate grammars for the rest (Phase 2); tree-sitter later. All of them give the same spans, so the editor does not know which one colored a line. Semantic intelligence comes from language servers.
+A `LanguageRegistry` maps language IDs to file associations, display names, language configuration (brackets, comments, auto-closing pairs, word pattern), and syntax/tokenization sources. Syntax highlighting is local: `pkg/syntax` for the languages it knows, small lexers of our own for others such as PHP, Vue, HTML and CSS, and TextMate grammars for the rest (Phase 2); tree-sitter later. All of them are to give the same spans, so that the editor does not know which one colored a line; today it still holds the states of `pkg/syntax` directly. Semantic intelligence comes from language servers.
 
-Which server belongs to a language is data too: the names of its program, its arguments, the files that mark the root of a project (`package.json`, `tsconfig.json`, `composer.json`, `workspace.blood`), and how to install it. The app looks in the project first (`node_modules/.bin`, `vendor/bin`), then on `PATH`. A server from the project is a program that the project chose, so it runs only after the user agreed to it for that folder, until workspace trust (8.4) covers it. Settings can change or add a server, from the user's own file only. Blood's server is an entry like the others.
+Which server belongs to a language is data too: the names of its program, its arguments, the files that mark the root of a project (`package.json`, `tsconfig.json`, `composer.json`, `workspace.blood`), and how to install it. The app looks in the project first (`node_modules`, `vendor/bin`), then on `PATH`.
+
+A server can run code of the project even when it is installed elsewhere: TypeScript's loads `node_modules/typescript`. So no server starts in a folder before the user agreed to it for that folder, unless its entry says that it never runs project code, as `blood lsp` does. Workspace trust (8.4) takes this over in Phase 3.
+
+On Windows the programs that npm installs are `.cmd` files, which Blood refuses to start, for good reasons. For those packages the app reads `bin` in the `package.json` of the package and starts Node.js with that file, by its full path. It never goes through `cmd.exe`.
+
+Vue needs two servers that work together: its own, and TypeScript's with a plugin, with the app passing messages between them. So an entry may name a partner.
+
+Settings can change or add a server, from the user's own file only. Blood's server is an entry like the others.
 
 `LanguageService` supervises one client per server instance and workspace scope. Several run side by side, and one that fails does not touch the others. Each client:
 

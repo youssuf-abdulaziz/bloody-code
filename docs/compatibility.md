@@ -32,7 +32,7 @@ Single-folder editing of Blood and generic text/config files; VS Code default sh
 
 **Reached in:** Phase 2 (public preview `0.2.0`).
 
-Colors and language servers for the most used languages, JavaScript, TypeScript, React, Vue and PHP first; multi-cursor, splits, project-wide search, large files (100 MB / 1M lines), encoding conversion, user `keybindings.json`, full settings editor with JSONC preservation, `.editorconfig` core properties, built-in high-contrast theme, custom workbench color themes, signed builds on Windows x64, macOS arm64, and Linux x64, auto-update, read-only Git indicators, and a `blood test` explorer. Default shortcuts for the top 50 commands match VS Code on all three OSes.
+Colors and language servers for the most used languages, JavaScript, TypeScript, React, Vue and PHP first; multi-cursor, splits, project-wide search, large files (100 MB / 1M lines), encoding conversion, user `keybindings.json`, full settings editor with JSONC preservation, `.editorconfig` core properties, built-in high-contrast theme, custom workbench color themes, signed builds on Windows x64, macOS arm64, and Linux x64, auto-update, read-only Git indicators, and a test explorer, with `blood test` first. Default shortcuts for the top 50 commands match VS Code on all three OSes.
 
 ### Level D2 — Workspace & CLI
 
@@ -100,7 +100,7 @@ VSIX install from file and Open VSX; install/enable/disable/uninstall; themes, i
 | Undo/redo, dirty state, autosave modes, hot exit, read-only files, binary guard, large-file mode | D0 / D1 | |
 | Encodings: UTF-8, UTF-8 BOM, UTF-16 LE/BE, common single-byte sets; EOL switching; BOM preservation | D1 | |
 | Diff editor, merge-conflict actions | D1 / D2 | Simple side-by-side diff viewer with read-only Git indicators in Phase 2; inline diff, full Git write support, and merge-conflict actions in Phase 3 |
-| TextMate tokenization + token colors, semantic tokens, semantic highlighting | D2 / D3 | Declarative themes before full grammar coverage; semantic tokens from LSP |
+| TextMate tokenization + token colors, semantic tokens, semantic highlighting | D1 / D3 | Declarative themes before full grammar coverage; semantic tokens from LSP |
 | Multi-root workspaces, untitled editors for all schemes, hot exit after clean quit | D1 / D2 | |
 
 ### 4.3 Workspace, configuration, and persistence
@@ -124,7 +124,7 @@ VSIX install from file and Open VSX; install/enable/disable/uninstall; themes, i
 
 | Surface | Target | Notes |
 |---|---|---|
-| LSP client lifecycle, diagnostics, hover, definition, symbols, folding | D0 | Against `blood lsp` and any configured server |
+| LSP client lifecycle, diagnostics, hover, definition, symbols, folding | D0 | D0 against `blood lsp`; other servers at D1 |
 | Completion, signature help, references, rename, formatting, code actions, code lens, document links, linked editing, call hierarchy, inlay hints, document/workspace symbols | D1 / D2 | Driven by server capability; what a server lacks is hidden, not faked |
 | A language server for each language, side by side | D1 | A built-in list and settings; language extensions register more in Phase 4/5 |
 | Multiple language servers per document | D1 / D4 | First where a language needs it, such as Vue |
