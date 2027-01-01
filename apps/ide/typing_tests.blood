@@ -368,3 +368,28 @@ test "a pause ends what one undo takes back" {
     b.key(.Char { ch: 'z' }, CTRL)
     assert b.seen() == "ab|"
 }
+
+test "comments and quotes follow the part of a file the caret is in" {
+    let text = "<script>\nlet a = 1\n</script>\n<template>\n  <p>x</p>\n\n</template>\n<style>\na { top: 0 }\n</style>"
+    for (line, want) in [(1u64, "// let a = 1"), (4u64, "  <!-- <p>x</p> -->"), (8u64, "/* a { top: 0 } */")] {
+        let d = Document.new("/a.vue", text)
+        d.caret = pos(line, 0u64)
+        d.anchor = d.caret
+        d.toggle_comment()
+        assert d.buffer.line(line) == want
+        d.toggle_comment()
+        assert d.buffer.text() == text
+    }
+    let d = Document.new("/a.php", "<p>don</p>\n<?php\n$$a = \n?>\n<a class=\n")
+    for (line, col, key, want) in [(0u64, 6u64, "'", "<p>don'</p>"), (2u64, 5u64, "'", "$$a = ''"), (4u64, 9u64, "\"", "<a class=\"\"")] {
+        d.caret = pos(line, col)
+        d.anchor = d.caret
+        d.type_char(key)
+        assert d.buffer.line(line) == want
+    }
+    d.caret = pos(2u64, 0u64)
+    d.anchor = d.caret
+    d.toggle_comment()
+    assert d.buffer.line(2u64) == "// $$a = ''"
+    for (path, title) in [("/a.vue", "Vue"), ("/a.blade.php", "PHP"), ("/Dockerfile", "Dockerfile"), ("/.env.local", "Dotenv"), ("/tsconfig.json", "JSON"), ("/a.tsx", "TypeScript JSX"), ("/Gemfile", "Ruby"), ("/a.cs", "C#"), ("/x.unknown", "Plain Text")] { assert Document.new(path, "").language_title() == title }
+}

@@ -319,7 +319,7 @@ fn path_within(root: str, path: str) -> str {
     if rest.starts_with("/") { rest[1u64..].clone() } else { rest }
 }
 
-/// The language name `syntax` knows, for a name that VS Code uses.
+/// The language name `ide_syntax` knows, for a name that VS Code uses.
 fn language_named(id: str) -> str {
     match id.lower() {
         "javascriptreact" => "jsx"
@@ -336,6 +336,9 @@ fn language_named(id: str) -> str {
         "haskell" => "hs"
         "elixir" => "ex"
         "jsonc" => "js"
+        "csharp" => "cs"
+        "vue-html" => "vue"
+        "typescript" => "ts"
         other => other.clone()
     }
 }

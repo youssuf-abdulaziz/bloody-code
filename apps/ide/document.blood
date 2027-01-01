@@ -120,8 +120,26 @@ fn pos(line: u64, col: u64) -> ide_text.Position { ide_text.Position { line, col
 
 fn before(a: ide_text.Position, b: ide_text.Position) -> bool { a.line < b.line || (a.line == b.line && a.col < b.col) }
 
-/// The language name `syntax` knows a file by, from its extension.
+/// The language of files that are known by their name.
+fn language_by_name(name: str) -> Option<str> {
+    if name.starts_with(".env.") { return .Some("env") }
+    match name {
+        "dockerfile" | "containerfile" => .Some("dockerfile")
+        "makefile" | "gnumakefile" => .Some("makefile")
+        "gemfile" | "rakefile" | "podfile" | "fastfile" | "vagrantfile" | "brewfile" => .Some("rb")
+        "jenkinsfile" => .Some("groovy")
+        "cmakelists.txt" => .Some("cmake")
+        "composer.lock" | ".prettierrc" => .Some("json")
+        // These may have comments.
+        "tsconfig.json" | "jsconfig.json" | ".babelrc" | ".eslintrc" | ".swcrc" => .Some("js")
+        "artisan" => .Some("php")
+        _ => .None
+    }
+}
+
+/// The language name `ide_syntax` knows a file by, from its name or its extension.
 fn language_of(path: str) -> str {
+    if language_by_name(file_name(path).lower()) is .Some(l) { return l }
     let dot = path.len()
     while dot > 0u64 && path.byte(dot - 1u64) != '.' && path.byte(dot - 1u64) != '/' && path.byte(dot - 1u64) != '\\' { dot -= 1u64 }
     if dot == 0u64 || path.byte(dot - 1u64) != '.' { return "" }

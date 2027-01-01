@@ -1,0 +1,8 @@
+Package {
+    name: "ide_syntax"
+    version: "0.0.1"
+    caps: []
+    deps: [
+        Dep { name: "syntax", source: .Blood },
+    ]
+}

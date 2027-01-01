@@ -1,0 +1,124 @@
+namespace ide_syntax
+
+// Markdown, one line at a time, and the code between its fences in its own colors.
+
+/// How many of `mark` stand at `at`.
+fn run_of(line: str, at: u64, mark: u8) -> u64 {
+    let i = at
+    while i < line.len() && line.byte(i) == mark { i += 1u64 }
+    i - at
+}
+
+/// Goes back to the text, or into code in `language`.
+fn Lexer.change_to(mut l: Lexer, language: str, fence: u8, fence_len: u64) {
+    let inner = start(language)
+    // Markdown in Markdown stays without colors.
+    if inner.text { inner = plain() }
+    inner.text = true
+    inner.fence = fence
+    inner.fence_len = std.num.min<u64>(fence_len, 255u64).to_u8()
+    l = inner
+}
+
+fn Lexer.lex_text(mut l: Lexer, line: str, mut out: Vec<syntax.Span>) {
+    let n = line.len()
+    let first = std.mem.replace(mut l.first, false)
+    let at = blank_end(line, 0u64)
+    if first && line.trim() == "---" && at == 0u64 { put(mut out, 0u64, n, .Comment); l.change_to("yaml", '-', 3u64); return }
+    if l.fence != 0u8 {
+        let run = run_of(line, at, l.fence)
+        let ends = run >= l.fence_len.to_u64() && blank_end(line, at + run) == n && (l.fence != '-' || at == 0u64)
+        if ends { put(mut out, 0u64, n, .Comment); l.change_to("", 0u8, 0u64); return }
+        l.lex_own(line, mut out)
+        return
+    }
+    if l.place == .Comment { let e = l.lex_until(line, 0u64, "-->", .Comment, mut out); l.lex_words(line, e, mut out); return }
+    put(mut out, 0u64, at, .Space)
+    if at == n { return }
+    let b = line.byte(at)
+    if b == '`' || b == '~' {
+        let run = run_of(line, at, b)
+        let name = blank_end(line, at + run)
+        if run >= 3u64 && (b == '~' || find_mark(line, name, "`") is .None) {
+            let end = name
+            while end < n && !is_blank(line.byte(end)) && line.byte(end) != '{' && line.byte(end) != ',' && line.byte(end) != ':' { end += 1u64 }
+            put(mut out, at, name, .Comment)
+            put(mut out, name, n, .Type)
+            l.change_to(line[name..end].clone(), b, run)
+            return
+        }
+    }
+    if b == '#' {
+        let level = run_of(line, at, '#')
+        if level <= 6u64 && (at + level == n || is_blank(line.byte(at + level))) { put(mut out, at, n, .Keyword); return }
+    }
+    let i = at
+    while byte_at(line, i) == '>' { put(mut out, i, i + 1u64, .Comment); let e = blank_end(line, i + 1u64); put(mut out, i + 1u64, e, .Space); i = e }
+    // A line between parts.
+    if i < n && (line.byte(i) == '-' || line.byte(i) == '*' || line.byte(i) == '_' || line.byte(i) == '=') {
+        let run = run_of(line, i, line.byte(i))
+        if run >= 3u64 && blank_end(line, i + run) == n { put(mut out, i, n, .Operator); return }
+    }
+    let mark = i
+    if i < n && (line.byte(i) == '-' || line.byte(i) == '*' || line.byte(i) == '+') { mark = i + 1u64 } else {
+        while is_digit(byte_at(line, mark)) { mark += 1u64 }
+        mark = if mark > i && (byte_at(line, mark) == '.' || byte_at(line, mark) == ')') { mark + 1u64 } else { i }
+    }
+    if mark > i && (mark == n || is_blank(line.byte(mark))) { put(mut out, i, mark, .Operator); i = mark }
+    l.lex_words(line, i, mut out)
+}
+
+/// Code, links and emphasis within a line.
+fn Lexer.lex_words(mut l: Lexer, line: str, from: u64, mut out: Vec<syntax.Span>) {
+    let n = line.len()
+    let i = from
+    // Where no more of a mark comes, so that a line of them is not searched again for each.
+    let no_stars = false
+    let no_lines = false
+    let no_link = false
+    while i < n {
+        let b = line.byte(i)
+        if b == '\\' && i + 1u64 < n && line.byte(i + 1u64) < 128u8 { put(mut out, i, i + 2u64, .Plain); i += 2u64; continue }
+        if b == '<' && is_at(line, i, "<!--") {
+            l.place = .Comment
+            i = l.lex_until(line, i, "-->", .Comment, mut out)
+            continue
+        }
+        if b == '`' {
+            // Only the last run of each length has no partner, so this is not searched often in vain.
+            let run = run_of(line, i, '`')
+            let k = i + run
+            while k < n { let other = run_of(line, k, '`'); if other == run { break }; k += std.num.max<u64>(other, 1u64) }
+            if k < n { put(mut out, i, k + run, .StringLit); i = k + run; continue }
+            put(mut out, i, i + run, .Plain)
+            i += run
+            continue
+        }
+        if (b == '*' || b == '_') && byte_at(line, i + 1u64) == b && !(if b == '*' { no_stars } else { no_lines }) && !is_blank(byte_at(line, i + 2u64)) {
+            if find_mark(line, i + 2u64, if b == '*' { "**" } else { "__" }) is .Some(k) { put(mut out, i, k + 2u64, .Type); i = k + 2u64; continue }
+            if b == '*' { no_stars = true } else { no_lines = true }
+        }
+        // The address of `[text](address)`.
+        if b == ']' && byte_at(line, i + 1u64) == '(' && !no_link {
+            if find_mark(line, i + 2u64, ")") is .Some(k) {
+                put(mut out, i, i + 2u64, .Punctuation)
+                put(mut out, i + 2u64, k, .Info)
+                put(mut out, k, k + 1u64, .Punctuation)
+                i = k + 1u64
+                continue
+            }
+            no_link = true
+        }
+        if is_at(line, i, "https://") || is_at(line, i, "http://") {
+            let e = i
+            while e < n && !is_blank(line.byte(e)) && line.byte(e) != ')' && line.byte(e) != '>' && line.byte(e) != '"' { e += 1u64 }
+            put(mut out, i, e, .Info)
+            i = e
+            continue
+        }
+        let e = i + 1u64
+        while e < n && is_word_byte(line.byte(e)) && is_word_byte(b) && b != '_' && line.byte(e) != '_' { e += 1u64 }
+        put(mut out, i, e, if b == '[' || b == ']' || b == '|' { .Punctuation } else { .Plain })
+        i = e
+    }
+}

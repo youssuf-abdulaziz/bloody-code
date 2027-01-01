@@ -224,7 +224,7 @@ Decorations are computed layers on top of the document:
 
 | Layer | Source | Visual |
 |---|---|---|
-| Syntax tokens | `pkg/syntax` now, tree-sitter/TextMate later | Foreground color and font style |
+| Syntax tokens | `pkg/ide_syntax` with `pkg/syntax` now, TextMate and tree-sitter later | Foreground color and font style |
 | Semantic tokens | LSP | Overrides syntax foreground/style |
 | Diagnostics | LSP, Blood tools | Squiggles, gutter glyphs, overview markers (Phase 2) |
 | Search matches | Find widget, selection | Background highlight, current match stronger |
@@ -330,7 +330,7 @@ A background **path index** walks the workspace for quick open, respecting exclu
 
 ### 9.1 Language registry and LSP clients
 
-A `LanguageRegistry` maps language IDs to file associations, display names, language configuration (brackets, comments, auto-closing pairs, word pattern), and syntax/tokenization sources. Syntax highlighting is local: `pkg/syntax` for the languages it knows, small lexers of our own for others such as PHP, Vue, HTML and CSS, and TextMate grammars for the rest (Phase 2); tree-sitter later. All of them are to give the same spans, so that the editor does not know which one colored a line; today it still holds the states of `pkg/syntax` directly. Semantic intelligence comes from language servers.
+A `LanguageRegistry` maps language IDs to file associations, display names, language configuration (brackets, comments, auto-closing pairs, word pattern), and syntax/tokenization sources. Syntax highlighting is local: `pkg/syntax` for the languages it knows, small lexers of our own in `pkg/ide_syntax` for others such as PHP, Vue, HTML and CSS, and TextMate grammars for the rest (Phase 2); tree-sitter later. All of them give the same spans, so that the editor does not know which one colored a line. It keeps one `ide_syntax.Lexer` for the start of each line, which also says whether the line belongs to markup, a script, a style or PHP. Semantic intelligence comes from language servers.
 
 Which server belongs to a language is data too: the names of its program, its arguments, the files that mark the root of a project (`package.json`, `tsconfig.json`, `composer.json`, `workspace.blood`), and how to install it. The app looks in the project first (`node_modules`, `vendor/bin`), then on `PATH`.
 

@@ -192,12 +192,15 @@ fn Document.wants_closer(d: Document, b: u8, next: u8) -> bool {
     if !(is_blank(next) || is_closing(next) || next == ';' || next == ':' || next == '.' || next == ',' || next == '=' || next == '>') { return false }
     if d.in_text() { return false }
     if !is_quote(b) { return true }
-    if d.language.len() == 0u64 || comment_of(d.path, d.language).1 == " -->" { return false }
+    if d.language.len() == 0u64 { return false }
+    let prose = d.comment_at(d.caret.line).1 == " -->"
     // Rust has lifetimes, such as `'a`.
     if b == '\'' && d.language.lower() == "rs" { return false }
     let at = d.caret
-    if at.col == 0u64 { return true }
+    if at.col == 0u64 { return !prose }
     let before = d.buffer.line(at.line).byte(at.col - 1u64)
+    // Text has apostrophes, and only what an attribute says is quoted.
+    if prose { return before == '=' && d.cache.part_before(at.line) is .Markup }
     !is_word_byte(before) && before != b && before != '\\'
 }
 
@@ -273,7 +276,7 @@ fn Document.new_line(mut d: Document) {
     let in_text = d.in_text()
     let add = "\n${indent}"
     let after = ""
-    let mark = comment_of(d.path, d.language)
+    let mark = d.comment_at(at.line)
     if in_text && mark.1.len() == 0u64 && mark.0.len() > 0u64 && head[indent.len()..].starts_with(mark.0) {
         let n = indent.len() + mark.0.len()
         // `///` and `//!` go on as they are.
@@ -409,17 +412,28 @@ fn Document.line_home(d: Document) -> ide_text.Position {
 
 // Comments.
 
-/// What a comment starts with in this file, and what ends it.
+/// What a comment starts with in a file of this language, and what ends it.
 fn comment_of(path: str, language: str) -> (str, str) {
     let name = file_name(path).lower()
-    if name == "dockerfile" || name == "makefile" || name == ".gitignore" || name == ".env" { return ("#", "") }
+    if name == "dockerfile" || name == "makefile" || name == ".gitignore" || name.starts_with(".env") { return ("#", "") }
     match language.lower() {
-        "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "ksh" | "toml" | "yaml" | "yml" | "rb" | "pl" | "r" | "ps1" | "psm1" | "mk" | "cmake" | "conf" | "ini" | "ex" | "exs" | "nix" | "dockerfile" | "makefile" => ("#", "")
+        "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "ksh" | "toml" | "yaml" | "yml" | "rb" | "pl" | "r" | "ps1" | "psm1" | "rake" | "gemspec" | "ruby" | "python" | "graphql" | "gql" | "mk" | "cmake" | "conf" | "ini" | "env" | "cfg" | "properties" | "editorconfig" | "ex" | "exs" | "nix" | "dockerfile" | "makefile" => ("#", "")
         "sql" | "lua" | "hs" | "elm" => ("--", "")
-        "html" | "htm" | "xml" | "svg" | "md" | "markdown" | "vue" => ("<!-- ", " -->")
-        "css" => ("/* ", " */")
+        "html" | "htm" | "xhtml" | "xml" | "svg" | "xaml" | "xsl" | "xsd" | "csproj" | "plist" | "md" | "mdx" | "markdown" | "vue" | "svelte" | "astro" | "hbs" | "handlebars" | "ejs" => ("<!-- ", " -->")
+        "css" | "pcss" => ("/* ", " */")
         "bat" | "cmd" => ("rem", "")
         _ => ("//", "")
+    }
+}
+
+/// What a comment starts with on this line, and what ends it. A page, a Vue file and a PHP file have several
+/// languages in them.
+fn Document.comment_at(d: Document, line: u64) -> (str, str) {
+    match d.cache.part_before(line) {
+        .Own => comment_of(d.path, d.language)
+        .Markup => ("<!-- ", " -->")
+        .Style => ("/* ", " */")
+        .Script | .Php => ("//", "")
     }
 }
 
@@ -443,7 +457,10 @@ fn Document.toggle_comment(mut d: Document) {
     d.filling = .None
     let r = d.selection() ?? ide_editor.Range { start: d.caret, end: d.caret }
     let last = if r.end.line > r.start.line && r.end.col == 0u64 { r.end.line - 1u64 } else { r.end.line }
-    let mark = comment_of(d.path, d.language)
+    d.know_place()
+    let first = r.start.line
+    while first < last && d.buffer.line(first).trim().len() == 0u64 { first += 1u64 }
+    let mark = d.comment_at(first)
     let start = if mark.1.len() > 0u64 { mark.0.clone() } else { "${mark.0} " }
     let one = r.start.line == last
     let all = true

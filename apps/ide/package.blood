@@ -14,6 +14,7 @@ Package {
         Dep { name: "ide_editor" },
         Dep { name: "ide_lsp", caps: [.Process, .Scheduler] },
         Dep { name: "ide_search" },
+        Dep { name: "ide_syntax" },
         Dep { name: "ide_terminal", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
         Dep { name: "ide_text" },
         Dep { name: "ide_theme" },

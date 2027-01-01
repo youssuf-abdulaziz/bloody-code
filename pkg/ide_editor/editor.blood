@@ -139,7 +139,7 @@ pub struct HighlightCache {
     valid: u64 = 0
     revision: u64 = 0
     spans: Vec<Vec<syntax.Span>> = Vec.new<Vec<syntax.Span>>()
-    states: Vec<syntax.Lexer> = Vec.new<syntax.Lexer>()
+    states: Vec<ide_syntax.Lexer> = Vec.new<ide_syntax.Lexer>()
 }
 
 pub fn HighlightCache.new(language: str) -> HighlightCache {
@@ -179,7 +179,13 @@ pub fn HighlightCache.tone_at(c: HighlightCache, line: u64, col: u64) -> syntax.
 /// Whether something that goes over several lines, such as a long string, is still open at the start of a
 /// line. `line` can be one past the last, for the end of the text.
 pub fn HighlightCache.is_open_before(c: HighlightCache, line: u64) -> bool {
-    line <= c.valid && line < c.states.len() && c.states[line] != syntax.start(c.language)
+    line <= c.valid && line < c.states.len() && c.states[line].is_open()
+}
+
+/// What the start of a line belongs to in a file with several languages, such as the script of a page.
+/// `.Own` where the file has one language or the line has not been read yet.
+pub fn HighlightCache.part_before(c: HighlightCache, line: u64) -> ide_syntax.Part {
+    if line > c.valid || line >= c.states.len() || !c.states[line].is_mixed() { .Own } else { c.states[line].next_part() }
 }
 
 fn HighlightCache.resize_storage(mut c: HighlightCache, count: u64) {
@@ -191,10 +197,10 @@ fn HighlightCache.resize_storage(mut c: HighlightCache, count: u64) {
     }
     let want_states = count + 1u64
     while c.states.len() > want_states {
-        let _ = c.states.pop() ?? syntax.start(c.language)
+        let _ = c.states.pop() ?? ide_syntax.start(c.language)
     }
     while c.states.len() < want_states {
-        c.states.push(syntax.start(c.language))
+        c.states.push(ide_syntax.start(c.language))
     }
 }
 
@@ -213,7 +219,7 @@ pub fn HighlightCache.sync(mut c: HighlightCache, mut b: ide_text.TextBuffer) {
     let old_valid = c.valid
     if old_lines == 0u64 || dirty is .None {
         c.resize_storage(count)
-        c.states[0] = syntax.start(c.language)
+        c.states[0] = ide_syntax.start(c.language)
         c.valid = 0
         c.lines = count
         c.revision = rev
@@ -231,15 +237,15 @@ pub fn HighlightCache.sync(mut c: HighlightCache, mut b: ide_text.TextBuffer) {
     }
     c.valid = keep
     if start < old_valid {
-        let lex = c.states[start]
+        let lex = c.states[start].clone()
         let i = start
         let stop = std.num.min<u64>(old_valid, start + LEX_CHUNK_LINES)
         let settled = false
         while i < stop {
-            let old_next = c.states[i + 1u64]
+            let old_next = c.states[i + 1u64].clone()
             c.spans[i].clear()
-            syntax.lex_line(mut lex, b.line(i), mut c.spans[i])
-            c.states[i + 1u64] = lex
+            ide_syntax.lex_line(mut lex, b.line(i), mut c.spans[i])
+            c.states[i + 1u64] = lex.clone()
             i += 1u64
             if i > edits.last && old_next == lex { settled = true; break }
         }
@@ -254,12 +260,12 @@ pub fn HighlightCache.ensure(mut c: HighlightCache, b: ide_text.TextBuffer, thro
     if c.lines == 0u64 { return }
     let target = std.num.min<u64>(through_line, c.lines - 1u64)
     if c.valid > target { return }
-    let lex = c.states[c.valid]
+    let lex = c.states[c.valid].clone()
     let i = c.valid
     while i <= target {
         c.spans[i].clear()
-        syntax.lex_line(mut lex, b.line(i), mut c.spans[i])
-        c.states[i + 1u64] = lex
+        ide_syntax.lex_line(mut lex, b.line(i), mut c.spans[i])
+        c.states[i + 1u64] = lex.clone()
         i += 1u64
     }
     c.valid = target + 1u64

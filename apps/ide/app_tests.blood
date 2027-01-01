@@ -172,7 +172,7 @@ test "Windows line endings do not show as characters" {
     let d = Document.new("C:\\code\\a.rs", "x\r\ny\r\n")
     assert d.buffer.text() == "x\ny\n"
     assert d.name() == "a.rs"
-    assert language_of("dir.d/Makefile") == ""
+    assert language_of("dir.d/Makefile") == "makefile" && language_of("dir.d/LICENSE") == ""
 }
 
 fn numbered(n: u64) -> str {
