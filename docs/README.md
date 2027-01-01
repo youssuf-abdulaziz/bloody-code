@@ -2,7 +2,9 @@
 
 What the project is about, how it is planned and where it stands. For using the app see [installing](install.md) and the [user guide](user-guide.md); for building it, [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-**Status:** Phase 0, the feasibility checks, ended with a conditional pass. Phase 1, the MVP, is [in progress](phase-1/README.md).
+**Focus:** an editor for every language that VS Code supports, such as JavaScript, TypeScript, React, Vue and PHP. It is written in Blood, and Blood is one of the languages it supports.
+
+**Status:** Phase 0, the feasibility checks, ended with a conditional pass. Phase 1, the MVP, is [nearly finished](phase-1/README.md#what-is-left). Phase 2 has [started with the languages](phase-2/README.md).
 
 ## The constraint that shapes every decision
 
@@ -20,7 +22,7 @@ A second honesty constraint: **100% VS Code parity is not achievable or claimabl
 
 ## Strategy in one paragraph
 
-Build a small, fast, Blood-focused editor first (Phase 1). Make the editor engine itself strong enough for daily use (Phase 2). Match the VS Code workspace and CLI surfaces people depend on (Phase 3). Add declarative extensions such as themes, snippets, and grammars without running code (Phase 4). Only then add the procedural extension host, followed by debugging, source control, and the long compatibility burn-down to 1.0 (Phases 5–7).
+Build a small, fast editor first, with Blood as its first language (Phase 1). Make it understand the languages people use, and strong enough for daily use (Phase 2). Match the VS Code workspace and CLI surfaces people depend on (Phase 3). Add declarative extensions such as themes, snippets, and grammars without running code (Phase 4). Only then add the procedural extension host, followed by debugging, source control, and the long compatibility burn-down to 1.0 (Phases 5–7).
 
 ## Phase 0 at a glance
 
@@ -60,20 +62,21 @@ Timelines assume **4–6 engineers** plus part-time design; they are indicative,
 | Phase | Outcome | Duration | Drop-in level |
 |---|---|---|---|
 | [0 — Feasibility gates](roadmap.md#phase-0--feasibility-gates) | Achieved conditionally: shell, engine benchmarks (headless), PTY/LSP, packaging path; Windows selected pending live paint validation | 3–4 weeks | — |
-| [1 — MVP: Blood editor](mvp.md) | Single-folder native editor a Blood developer can use on small projects | 8–10 weeks | D0 Core |
-| [2 — Daily-driver editor](roadmap.md#phase-2--daily-driver-editor) | Multi-cursor, splits, project search, large files, polish, all target OSes | 10–12 weeks | D1 Daily driver |
+| [1 — MVP](mvp.md) | Single-folder native editor for small projects, with Blood as its first language | 8–10 weeks | D0 Core |
+| [2 — Languages and daily-driver editor](roadmap.md#phase-2--languages-and-daily-driver-editor) | Colors and language servers for JavaScript, TypeScript, React, Vue, PHP and others; multi-cursor, splits, project search, large files, polish, all target OSes | 16–20 weeks | D1 Daily driver |
 | [3 — Workspace & CLI compatibility](roadmap.md#phase-3--workspace--cli-compatibility) | VS Code settings/keybindings import, `.vscode` subset, `code` shim, trust, multi-window | 6–8 weeks | D2 Workspace |
 | [4 — Declarative extensions](roadmap.md#phase-4--declarative-extensions) | VSIX/Open VSX install; themes, snippets, keybindings, grammars, language configs | 8–10 weeks | D3 Declarative |
 | [5 — Procedural extension host](roadmap.md#phase-5--procedural-extension-host) | Node sidecar runs real extensions; core VS Code API slice; webviews | 14–18 weeks | D4 Extensions (alpha) |
 | [6 — Ecosystem breadth](roadmap.md#phase-6--ecosystem-breadth) | Debugging, SCM, tasks, tests, notebooks, profiles, API breadth | 12–16 weeks | D4 Extensions (beta) |
 | [7 — Drop-in 1.0](roadmap.md#phase-7--drop-in-10) | Hardening, packaging, accessibility, corpus thresholds, release | 10–12 weeks | D5 Drop-in 1.0 |
 
-**Total:** roughly 71–90 engineering weeks, or **16–24 months** with the assumed team. The extension-host phase is the largest uncertainty.
+**Total:** roughly 77–98 engineering weeks, or **18–26 months** with the assumed team. The extension-host phase is the largest uncertainty.
 
 ## Documents
 
 | Document | What it answers |
 |---|---|
+| [docs/phase-2/README.md](phase-2/README.md) | Phase 2: what works in which language, and the plan for the others |
 | [docs/phase-1/README.md](phase-1/README.md) | Phase 1: what was built, what is left, and the check against the MVP, the roadmap and the architecture |
 | [docs/phase-0/report.md](phase-0/report.md) | Gate 0 decision, S1–S6 results, caveats, Phase 1 entry checklist |
 | [docs/phase-0/design.md](phase-0/design.md) | MVP wireframes, Blood Dark/Light tokens, typography, focus and accessibility rules |
@@ -94,9 +97,9 @@ Timelines assume **4–6 engineers** plus part-time design; they are indicative,
 
 1. **Extension runtime exception.** Recommended: a Node-compatible sidecar (ADR 0001, still proposed — owner sign-off not explicitly recorded; planning proceeded on the documented default). S4 recommends reusing the MIT Code-OSS extension host on Electron-as-Node, but the binding choice is deferred to Phase 4 after a boot test, license review, and ADR; Phase 5 cannot begin without it.
 2. **MVP platform.** Windows 11 x64 is conditionally selected at Gate 0 (development machine; Blood `ui` on Windows is experimental). The live-paint/input validation can still invoke the fallback: Linux x64 first, then macOS arm64.
-3. **MVP scope.** Assumed: a Blood-first editor that also edits generic text and config files. If the MVP must be a general-purpose editor for any language, add roughly 4–6 weeks; no change has been requested.
+3. **Languages.** Decided by the owner on 2027-01-01: the focus is every language that VS Code supports, not mainly Blood. Phase 1 was planned for Blood first and stays as it is; the other languages are the first part of Phase 2.
 4. **Repository license.** In [LICENSE](../LICENSE), with what others wrote in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
 
 ## Next action
 
-Finish [what is left of Phase 1](phase-1/README.md#what-is-left). Two things need the owner: agreement to the three ADRs, and people who use the app for two weeks.
+The languages, in the order of the [plan for Phase 2](phase-2/README.md#the-plan), and beside them [what is left of Phase 1](phase-1/README.md#what-is-left). There, two things need the owner: agreement to the three ADRs, and people who use the app for two weeks.

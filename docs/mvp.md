@@ -1,8 +1,10 @@
 # MVP Specification — Phase 1
 
 **Working name:** Blood IDE `0.1.0`  
-**Goal:** a native, Blood-first, single-folder code editor that a Blood developer can use for small-to-medium projects without VS Code.  
+**Goal:** a native, single-folder code editor, good enough for small-to-medium projects without VS Code, with Blood as the first language it understands.  
 **Reached compatibility level:** [D0 Core](compatibility.md#level-d0--core).
+
+> **Since 2027-01-01** Bloody Code is for every language that VS Code supports, not mainly for Blood. This page stays as the record of what Phase 1 promised: the editor itself, with Blood as the first language it understands. The other languages come first in [Phase 2](phase-2/README.md). Nothing on this page limits them.
 
 The MVP is a **closed list**. Anything not on this page is Phase 2 or later. New requests displace an existing MVP item or wait.
 
