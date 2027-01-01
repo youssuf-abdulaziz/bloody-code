@@ -11,6 +11,8 @@ const RUST_LANE: u64 = 8u64
 /// Vue's server knows templates and styles, and TypeScript's knows the code in them, with a plugin. So a Vue file
 /// belongs to both: TypeScript's is the one in use, and Vue's runs beside it.
 const VUE_LANE: u64 = 10u64
+const CSS_LANE: u64 = 4u64
+const JSON_LANE: u64 = 11u64
 
 const VUE_PACKAGE: str = "@vue/language-server"
 /// The first version of it that works together with TypeScript's server.
@@ -21,6 +23,15 @@ const TRUST_VERSION: u64 = 1u64
 const MAX_TRUSTS: u64 = 500u64
 /// Bytes of a folder's path in the question about it.
 const MAX_ASKED: u64 = 90u64
+/// The folder beside the program with the servers that come with it, made by tools/servers/build.mjs.
+const INCLUDED_NAME: str = "servers"
+/// What the server for JSON is told: which files have which schema.
+const JSON_SETTINGS: str = "json-settings.json"
+const PLAIN_JSON_SETTINGS: str = "{\"json\":{\"validate\":{\"enable\":true}}}"
+/// Bytes of a schema that a file names.
+const MAX_SCHEMA: u64 = 2_000_000u64
+/// Bytes of all schemas that one run of the server may have.
+const MAX_SCHEMAS: u64 = 20_000_000u64
 
 /// How a server is started.
 @derive(Eq, Show)
@@ -31,6 +42,8 @@ struct Launcher {
     options: str = ""
     /// How Vue's server is started beside it, the program first. Empty when this one does not know Vue.
     beside: Vec<str> = []
+    /// It came with the app, and runs no code of a project.
+    included: bool = false
 }
 
 /// A server that is installed with npm: the package, and the script in it that Node runs.
@@ -65,11 +78,12 @@ fn lane_for(title: str) -> Option<u64> {
         "Go" => .Some(7u64)
         "Rust" => .Some(8u64)
         "C" | "C++" | "Objective-C" => .Some(9u64)
+        "JSON" => .Some(JSON_LANE)
         _ => .None
     }
 }
 
-fn lane_title(lane: u64) -> str { match lane { 0 => "Blood", 1 => "TypeScript", 2 => "PHP", 3 => "Python", 4 => "CSS", 5 => "HTML", 6 => "Svelte", 7 => "Go", 8 => "Rust", 9 => "C and C++", 10 => "Vue", _ => "" } }
+fn lane_title(lane: u64) -> str { match lane { 0 => "Blood", 1 => "TypeScript", 2 => "PHP", 3 => "Python", 4 => "CSS", 5 => "HTML", 6 => "Svelte", 7 => "Go", 8 => "Rust", 9 => "C and C++", 10 => "Vue", 11 => "JSON", _ => "" } }
 
 /// The protocol's name for a language.
 fn protocol_name(title: str) -> str {
@@ -85,7 +99,7 @@ fn protocol_name(title: str) -> str {
 /// Files that show where a project begins. They only count for files outside of the open folder.
 fn root_marks(lane: u64) -> Vec<str> {
     match lane {
-        1 | 4 | 5 | 6 => ["tsconfig.json", "jsconfig.json", "package.json"]
+        1 | 4 | 5 | 6 | 11 => ["tsconfig.json", "jsconfig.json", "package.json"]
         2 => ["composer.json"]
         3 => ["pyproject.toml", "pyrightconfig.json", "setup.py", "requirements.txt"]
         7 => ["go.work", "go.mod"]
@@ -102,6 +116,7 @@ fn node_server(lane: u64) -> Option<NodeServer> {
         3 => .Some(NodeServer { package: "pyright", script: "langserver.index.js" })
         4 => .Some(NodeServer { package: "vscode-langservers-extracted", script: "bin/vscode-css-language-server" })
         5 => .Some(NodeServer { package: "vscode-langservers-extracted", script: "bin/vscode-html-language-server" })
+        11 => .Some(NodeServer { package: "vscode-langservers-extracted", script: "bin/vscode-json-language-server" })
         6 => .Some(NodeServer { package: "svelte-language-server", script: "bin/server.js" })
         _ => .None
     }
@@ -116,7 +131,7 @@ fn install_hint(lane: u64) -> str {
         1 => "npm install -g typescript"
         2 => "npm install -g intelephense"
         3 => "npm install -g pyright"
-        4 | 5 => "npm install -g vscode-langservers-extracted"
+        4 | 5 | 11 => "npm install -g vscode-langservers-extracted"
         6 => "npm install -g svelte-language-server"
         7 => "go install golang.org/x/tools/gopls@latest"
         8 => "rustup component add rust-analyzer"
@@ -127,11 +142,39 @@ fn install_hint(lane: u64) -> str {
 }
 
 /// The server that can help with this document.
-fn Document.lane(d: Document) -> Option<u64> { if d.path.len() == 0u64 { .None } else { lane_for(d.language_title()) } }
+fn Document.lane(d: Document) -> Option<u64> {
+    if d.path.len() == 0u64 { return .None }
+    let title = d.language_title()
+    if title == "JSON" && json_name(d.path) is .None { .None } else { lane_for(title) }
+}
+
+/// What the protocol calls the language of a document.
+fn Document.protocol(d: Document) -> str {
+    let title = d.language_title()
+    if title == "JSON" { json_name(d.path) ?? "json" } else { protocol_name(title) }
+}
+
+/// Whether a file is JSON, or JSON with comments, as VS Code sees it. Others only look like it, such as a list
+/// with one value in each line, and the server would find mistakes everywhere.
+fn json_name(path: str) -> Option<str> {
+    let name = file_name(path).lower()
+    let commented: Vec<str> = [".babelrc", ".eslintrc", ".jshintrc", ".jscsrc", ".swcrc", ".hintrc", "babel.config.json", ".eslintrc.json", ".babelrc.json", "devcontainer.json", ".devcontainer.json", "tslint.json", "typedoc.json", "api-extractor.json", "keybindings.json", "launch.json", "tasks.json", "language-configuration.json", SETTINGS_NAME]
+    if name.ends_with(".jsonc") || name.ends_with(".code-workspace") || commented.contains(name) { return .Some("jsonc") }
+    if !name.ends_with(".json") && !name.ends_with(".webmanifest") { return .None }
+    let config = name.starts_with("tsconfig.") || name.starts_with("tsconfig-") || name.starts_with("jsconfig.") || name.starts_with("jsconfig-")
+    .Some(if config || file_name(folder_of(path)).lower() == ".vscode" { "jsonc" } else { "json" })
+}
 
 /// The folder that the server for a file works in. Most want to see the whole open folder, and find the
 /// projects in it by themselves.
 fn App.server_root(s: App, lane: u64, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    if s.project_root(lane, path) is .Some(root) { return .Some(root) }
+    // A file by itself. Only what came with the app starts for that.
+    if included_server(lane, s.included) is .Some(_) { .Some(folder_of(path)) } else { .None }
+}
+
+/// The folder of the project that a file belongs to.
+fn App.project_root(s: App, lane: u64, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     if lane == BLOOD_LANE { return blood_root(path) }
     if s.tree.root.len() > 0u64 && is_within(path, s.tree.root) { return .Some(s.tree.root.clone()) }
     let marks = root_marks(lane)
@@ -144,6 +187,70 @@ fn App.server_root(s: App, lane: u64, path: str) -> Option<str> needs { std.sys.
         for m in marks { if std.sys.Fs.exists(join_path(folder, m)) ?? false { return .Some(folder) } }
         folder = up
     }
+}
+
+/// How to start a server that came with the app, when it has one for this lane. Those never start a program that
+/// a project names: TypeScript's would only after it is told to (`runExternalCode`).
+fn included_server(lane: u64, folder: str) -> Option<Launcher> needs { std.sys.Fs } {
+    if folder.len() == 0u64 { return .None }
+    let ending = if std.os.target() is .Windows { ".exe" } else { "" }
+    if lane == TYPESCRIPT_LANE {
+        let program = below(folder, "typescript/tsc${ending}")
+        return if is_file(program) { .Some(Launcher { program, args: ["--lsp", "--stdio"], included: true }) } else { .None }
+    }
+    let name = match lane { 4 => "css.js", 5 => "html.js", 11 => "json.js", _ => return .None }
+    let program = join_path(folder, "node${ending}")
+    let script = join_path(folder, name)
+    if is_file(program) && is_file(script) { .Some(Launcher { program, args: [script, "--stdio"], options: server_options(lane), included: true }) } else { .None }
+}
+
+/// What a server gets at its start. The one for JSON asks us for every schema, so that no file makes it look
+/// outside of the project.
+fn server_options(lane: u64) -> str { if lane == JSON_LANE { "{\"handledSchemaProtocols\":[]}" } else { "" } }
+
+/// What the server for JSON is told once it runs.
+fn App.json_settings(s: App) -> str needs { std.sys.Fs } {
+    if s.included.len() == 0u64 { return PLAIN_JSON_SETTINGS }
+    std.sys.Fs.read_text(join_path(s.included, JSON_SETTINGS)) ?? PLAIN_JSON_SETTINGS
+}
+
+/// Tells the server for JSON what it waits for.
+fn App.answer_json(mut s: App) needs { std.sys.Fs } {
+    if std.mem.replace(mut s.language.unset, false) { let settings = s.json_settings(); s.language.say(ide_lsp.did_configure(settings)) }
+    if s.language.wanted.len() == 0u64 { return }
+    // One at a time, because the window waits for it.
+    let (id, uri) = s.language.wanted.remove(0u64) ?? return
+    let schema = if s.language.given > MAX_SCHEMAS { "{}" } else { s.schema_for(uri) }
+    s.language.given += schema.len()
+    s.language.say(ide_lsp.content(id, schema))
+}
+
+/// The schema that the server for JSON wants. Only files of the project count, and everything else is a schema
+/// that allows all, because a warning in each file would help nobody.
+fn App.schema_for(s: App, uri: str) -> str needs { std.sys.Fs } {
+    let path = ide_lsp.path_of(uri) ?? return "{}"
+    if !is_within(path, s.language.root) { return "{}" }
+    let real = std.sys.Fs.resolve(path) ?? return "{}"
+    let about = std.sys.Fs.stat(real) ?? return "{}"
+    if !is_within(real, s.language.real) || about.kind != .File || about.len > MAX_SCHEMA { return "{}" }
+    std.sys.Fs.read_text(real) ?? "{}"
+}
+
+/// Says once that the TypeScript of a project is an older one, which the server of the app does not use. `own` is
+/// whether its own server is installed.
+fn App.tell_older(mut s: App, real: str, own: bool) needs { std.sys.Fs } {
+    if s.language.lane != TYPESCRIPT_LANE || older_typescript(project_modules(s.shown_in(real), real)) is .None { return }
+    let how = if own { "" } else { "install typescript-language-server with npm, then " }
+    s.status = "This project has an older TypeScript, but version 7 of the app checks it. To use its own: ${how}run \"Allow Language Servers in This Folder\""
+}
+
+/// Goes on with the server of the app when the one of the project ended right after its start.
+fn App.fall_back(mut s: App) needs { std.sys.Fs, std.sys.Env } {
+    if s.language.phase != .Failed || !s.language.gave_up || s.language.included { return }
+    if included_server(s.language.lane, s.included) is .None { s.language.gave_up = false; return }
+    let root = s.language.root.clone()
+    s.start_language(root)
+    s.status = "The ${lane_title(s.language.lane)} language server of this project stopped, so the one of the app is used. The output has the details."
 }
 
 fn is_file(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
@@ -304,7 +411,7 @@ fn find_server(lane: u64, path: str, root: str) -> Result<Launcher, str> needs {
     let .Some(at) = script else { return .Err(if path.lower().ends_with(".vue") { vue_hint() } else { "The ${title} language server was not found. To get it: ${install_hint(lane)}" }) }
     let .Some(node) = std.sys.which("node", .BinaryOnly) else { return .Err("The ${title} language server needs Node.js, which was not found") }
     let typescript = if lane == TYPESCRIPT_LANE { older_typescript(own) } else { Option<str>.None }
-    .Ok(Launcher { program: node, args: [at, "--stdio"], options: if typescript is .Some(t) { "{${use_typescript(t)}}" } else { "" } })
+    .Ok(Launcher { program: node, args: [at, "--stdio"], options: if typescript is .Some(t) { "{${use_typescript(t)}}" } else { server_options(lane) } })
 }
 
 fn trust_path(session: str) -> str { if session.len() == 0u64 { "" } else { join_path(folder_of(session), TRUST_NAME) } }
@@ -378,7 +485,7 @@ fn App.allow_servers(mut s: App, folder: str, on: bool) {
     if path.len() > 0u64 { s.jobs.push(.Trust { path, trust: move trust }) }
     s.heed_answer(folder, on)
     for n in 0u64..s.others.len() { s.change_places(n); s.heed_answer(folder, on); s.change_places(n) }
-    s.status = if on { "Language servers may run in ${file_name(folder)}" } else { "Language servers are off in ${file_name(folder)}" }
+    s.status = if on { "Language servers may run in ${file_name(folder)}" } else if s.included.len() > 0u64 { "Only the language servers of the app run in ${file_name(folder)}" } else { "Language servers are off in ${file_name(folder)}" }
 }
 
 /// Makes the server in use look at the answer about a folder, when one of its files is shown.
@@ -387,7 +494,9 @@ fn App.heed_answer(mut s: App, folder: str, on: bool) {
     s.language.asks = false
     if s.language.phase == .Off { return }
     // One that runs goes on after a yes, and one that waits or was not wanted is looked at again.
-    if on && !s.language.refused && s.language.phase != .Waiting { return }
+    if on && !s.language.refused && s.language.phase != .Waiting && !s.language.included { return }
+    // What came with the app goes on after a no.
+    if !on && s.language.included { s.language.searched.clear(); s.language.lack = ""; return }
     s.stop_language()
 }
 
@@ -402,9 +511,11 @@ fn App.decide_servers(mut s: App) needs { std.sys.Fs, std.sys.Env } {
     let .Some(on) = std.mem.take(mut s.decision) else { return }
     let d = s.docs[s.active]
     let root = s.tree.root.clone()
-    if d.lane() is .Some(lane) && lane != BLOOD_LANE { root = s.server_root(lane, d.path) ?? "" }
+    if d.lane() is .Some(lane) && lane != BLOOD_LANE { root = s.project_root(lane, d.path) ?? "" }
     let folder = if root.len() > 0u64 { std.sys.Fs.resolve(root) ?? "" } else { "" }
     if folder.len() == 0u64 { s.status = "Open a folder first"; return }
+    // Reads what was said before, or that would take the place of this answer later.
+    let _ = s.trusts(folder)
     s.allow_servers(folder, on)
 }
 
@@ -472,7 +583,14 @@ fn App.look_for_vue(mut s: App) needs { std.sys.Fs, std.sys.Env } {
     let first = s.language.searched.len() == 0u64
     s.language.searched.push(folder)
     let real = std.sys.Fs.resolve(s.language.root) ?? ""
-    if real.len() > 0u64 && vue_for(s.shown_in(real), real) is .Some(_) { let root = s.language.root.clone(); s.start_language(root); return }
+    if real.len() > 0u64 && vue_for(s.shown_in(real), real) is .Some(_) {
+        let allowed = s.trusts(real)
+        if allowed == .Some(true) || !s.language.included { let root = s.language.root.clone(); s.start_language(root); return }
+        // The one that runs came with the app and does not know Vue. The project's own needs an answer.
+        s.language.lack = if allowed is .None { "Vue's language server waits for your answer. \"Allow Language Servers in This Folder\" starts it." } else { "Language servers are off in this folder. \"Allow Language Servers in This Folder\" turns them on." }
+        if allowed is .None { s.ask_trust(real, lane_title(VUE_LANE)) }
+        return
+    }
     if s.language.phase != .Ready { return }
     s.language.lack = if std.sys.which("node", .BinaryOnly) is .None { "Vue's language server needs Node.js, which was not found" } else { vue_hint() }
     if first { s.status = s.language.lack.clone() }

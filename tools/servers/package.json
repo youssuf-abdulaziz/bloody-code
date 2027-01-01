@@ -1,0 +1,9 @@
+{
+  "name": "bloody-code-servers",
+  "private": true,
+  "description": "The language servers that come with Bloody Code. build.mjs puts them together.",
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "vscode-langservers-extracted": "4.10.0"
+  }
+}

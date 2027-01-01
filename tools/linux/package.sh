@@ -6,7 +6,7 @@
 #
 #   tools/linux/package.sh [FOLDER FOR THE RESULTS]
 #
-# Needs Blood, clang 19 with lld, curl, unzip, rsvg-convert, dpkg-deb and Docker. The program is linked against the
+# Needs Blood, Node.js 20 or newer with npm, clang 19 with lld, curl, unzip, rsvg-convert, dpkg-deb and Docker. The program is linked against the
 # libraries of Ubuntu 22.04 (see sysroot.sh), so it runs on systems from 2022 on and not only on those as new as
 # this one. For that it is built with other headers in /usr/include, which only this script sees.
 set -euo pipefail
@@ -58,6 +58,7 @@ newest=$(objdump -T "$app/bloody-code" "$app/bin/bloody-code" "$app/lib/libwgpu_
 [ "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1)" = GLIBC_2.35 ] || { echo "The program needs $newest." >&2; exit 1; }
 readelf -d "$app/bloody-code" | grep -q 'libwgpu_native.so' || { echo 'The program was built without its window.' >&2; exit 1; }
 cp "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$app/"
+node "$root/tools/servers/build.mjs" "$app/servers" linux
 echo "$version" > "$app/version.txt"
 cp "$root/assets/bloody-code.svg" "$root/tools/linux/bloody-code.desktop" "$app/share/"
 # The drops of the logo are lost in a very small icon, which has a simpler drawing.
@@ -81,7 +82,7 @@ pack "$name"
 
 deb=$work/deb
 install -d "$deb/DEBIAN" "$deb/usr/bin" "$deb/usr/lib/bloody-code" "$deb/usr/share/applications" "$deb/usr/share/doc/bloody-code" "$deb/usr/share/icons/hicolor/scalable/apps"
-cp -r "$app/bloody-code" "$app/bin" "$app/lib" "$app/version.txt" "$deb/usr/lib/bloody-code/"
+cp -r "$app/bloody-code" "$app/bin" "$app/lib" "$app/servers" "$app/version.txt" "$deb/usr/lib/bloody-code/"
 ln -s ../lib/bloody-code/bin/bloody-code "$deb/usr/bin/bloody-code"
 sed 's|@PROGRAM@|/usr/lib/bloody-code/bloody-code|' "$app/share/bloody-code.desktop" > "$deb/usr/share/applications/bloody-code.desktop"
 cp "$app/share/bloody-code.svg" "$deb/usr/share/icons/hicolor/scalable/apps/"
@@ -97,7 +98,7 @@ Priority: optional
 Maintainer: Bloody Code <noreply@github.com>
 Homepage: https://github.com/youssuf-abdulaziz/bloody-code
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
-Depends: libc6 (>= 2.35), libgcc-s1, libwayland-client0 (>= 1.20), libxkbcommon0, libxcb1, libxcb-randr0, libfreetype6, libharfbuzz0b, libfontconfig1, libvulkan1
+Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, libatomic1, libwayland-client0 (>= 1.20), libxkbcommon0, libxcb1, libxcb-randr0, libfreetype6, libharfbuzz0b, libfontconfig1, libvulkan1
 Recommends: mesa-vulkan-drivers | vulkan-icd, fonts-dejavu-core
 Description: Fast code editor written in Blood
  A small native editor for the Blood language and for text files, with the

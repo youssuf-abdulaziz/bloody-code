@@ -197,6 +197,12 @@ fn portable_folder() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
     if is_folder(data) { .Some(data) } else { .None }
 }
 
+/// The folder beside the program with the language servers that come with it, or empty.
+fn included_folder() -> str needs { std.sys.Fs, std.sys.Process } {
+    let folder = join_path(folder_of(std.sys.Process.self_path() ?? return ""), INCLUDED_NAME)
+    if is_folder(folder) { folder } else { "" }
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, ide_dialogs.DialogSys, ide_dialogs.Dialogs.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
         let paths: Vec<str> = []
@@ -242,6 +248,7 @@ fn start(paths: Vec<str>, landings: Vec<Landing>, place: Option<str>, plan: Plan
     s.yours.path = if place is .Some(dir) { join_path(dir, SETTINGS_NAME) } else { settings_path() ?? "" }
     s.for_files = s.docs[0].path.len() > 0u64 || s.docs.len() > 1u64 || s.waiting.len() > 0u64
     s.session_file = session_path(backups)
+    s.included = included_folder()
     let _ = s.check_settings(s.yours.path.clone())
     // Nothing to work on yet, so show where to start.
     if paths.len() == 0u64 { s.sidebar_open = true }

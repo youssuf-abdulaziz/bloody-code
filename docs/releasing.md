@@ -13,6 +13,7 @@ Without GitHub's machines, run `tools\windows\package.ps1` on Windows and `tools
 |---|---|
 | [tools/windows/package.ps1](../tools/windows/package.ps1) | Portable zip and setup program |
 | [tools/logo.sh](../tools/logo.sh) | Icon and pictures of the setup program, from the drawings in `assets`. They are in the repository, so this is only for a change to a drawing |
+| [tools/servers/build.mjs](../tools/servers/build.mjs) | The folder `servers`, which both packages have: Node.js, TypeScript and the servers for CSS, HTML and JSON. Versions and hashes are in it and in `package-lock.json` beside it. Look for newer ones before each release, above all of Node.js |
 | [tools/linux/package.sh](../tools/linux/package.sh) | Portable archive, archive with an installer, `.deb` |
 
 `THIRD-PARTY-NOTICES.md` belongs to Blood 0.0.26 and wgpu-native 29.0.0.0. Bring it up to date when one of them changes.

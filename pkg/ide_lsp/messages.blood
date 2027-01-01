@@ -130,8 +130,9 @@ pub enum Event {
     Problems { uri: str, version: Option<u64>, problems: Vec<Problem> }
     /// All problems of the file that `problems_of` asked about.
     Report { id: u64, problems: Vec<Problem> }
-    /// It asks something. `id` is written as it came, and `items` is how many settings it asks for.
-    Asks { id: str, method: str, items: u64 }
+    /// It asks something. `id` is written as it came, `items` is how many settings it asks for, and `about` the
+    /// address of the content that it wants.
+    Asks { id: str, method: str, items: u64, about: str = "" }
     /// Vue's server has questions for TypeScript's.
     Forwards { asks: Vec<Forward> }
     /// A line it wrote beside its messages, which is where servers say what went wrong.
@@ -171,6 +172,12 @@ pub fn initialize(root: str, process: u64, options: str) -> str {
 }
 
 pub fn initialized() -> str { note("initialized", "{}") }
+
+/// Tells a server its settings. `settings` is JSON.
+pub fn did_configure(settings: str) -> str { note("workspace/didChangeConfiguration", "{\"settings\":${settings}}") }
+
+/// The content that a server asked for, as text.
+pub fn content(id: str, text: str) -> str { accept(id, quoted(text)) }
 
 pub fn did_open(uri: str, language: str, version: u64, text: str) -> str {
     note("textDocument/didOpen", "{\"textDocument\":{\"uri\":${quoted(uri)},\"languageId\":${quoted(language)},\"version\":${version},\"text\":${quoted(text)}}}")
@@ -582,6 +589,16 @@ priv fn read_forward(from: std.json.Cursor) -> Forward fails { std.json.Bad } {
     Forward { id, command, args }
 }
 
+/// The address in a question for content, which comes alone or in a list.
+priv fn wanted_content(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    let .Some(params) = c.opt_field("params")? else { return "" }
+    match params.kind()? {
+        .Str => params.as_str()?
+        .Array => if params.next_elem()? is .Some(one) && one.kind()? is .Str { one.as_str()? } else { "" }
+        _ => ""
+    }
+}
+
 /// How many settings a question of the server is about.
 priv fn count_items(c: std.json.Cursor) -> u64 fails { std.json.Bad } {
     let .Some(params) = c.opt_field("params")? else { return 0u64 }
@@ -604,7 +621,7 @@ pub fn Event.read(body: str) -> Event fails { std.json.Bad } {
     let c = std.json.Cursor.new(std.bytes.of_str(body))
     let id = c.opt_field("id")?
     if c.opt_str("method")? is .Some(method) {
-        if id is .Some(k) { return .Asks { id: std.text.from_utf8_lossy(k.raw()?), method, items: count_items(c)? } }
+        if id is .Some(k) { let about = if method == "vscode/content" { wanted_content(c)? } else { "" }; return .Asks { id: std.text.from_utf8_lossy(k.raw()?), method, items: count_items(c)?, about } }
         if method == "textDocument/publishDiagnostics" { return read_problems(c.field("params")?)? }
         if method == "tsserver/request" { return read_forwards(c.field("params")?)? }
         // Errors and warnings are for the log. The rest is small talk.

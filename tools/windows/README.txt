@@ -12,3 +12,6 @@ To remove it: delete this folder.
 
 For checking, testing and running Blood code, Blood 0.0.26 has to be
 installed. For everything else it is not needed.
+
+The folder servers has the language servers for JavaScript, TypeScript, CSS,
+HTML and JSON, and Node.js to run them. Their licenses are in NOTICES.txt there.

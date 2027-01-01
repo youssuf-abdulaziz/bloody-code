@@ -188,7 +188,7 @@ test "a place that no text has does not overflow" {
 }
 
 test "questions of a server get the answer it can go on with" {
-    let .Asks { id, method, items } = Event.read("{\"id\":4,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{},{}]}}")? else { assert false; return }
+    let .Asks { id, method, items, .. } = Event.read("{\"id\":4,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{},{}]}}")? else { assert false; return }
     assert reply(id, method, items) == "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":[null,null]}"
     assert reply("\"r\"", "client/registerCapability", 0u64) == "{\"jsonrpc\":\"2.0\",\"id\":\"r\",\"result\":null}"
     assert reply("4", "workspace/applyEdit", 0u64).contains("Not supported")
@@ -260,4 +260,12 @@ test "how a function is called" {
     assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"signatureHelpProvider\":{\"triggerCharacters\":[7,\"(\"]},\"completionProvider\":{\"triggerCharacters\":[null,\".\"]}}}}")? is .Ready { signs: .Some(k), completes: .Some(o), .. } && k == ["("] && o.marks == ["."]
     assert read_sign("{\"signatures\":[]}") is .None && read_sign("null") is .None
     assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\"]}}}}")? is .Ready { signs: .Some(m), .. } && m == ["("]
+}
+
+test "a question for content names its address, alone or in a list" {
+    for params in ["\"file:///a\"", "[\"file:///a\"]"] {
+        assert Event.read("{\"id\":4,\"method\":\"vscode/content\",\"params\":${params}}")? is .Asks { about: "file:///a", .. }
+    }
+    for params in ["[]", "[3]", "{}"] { assert Event.read("{\"id\":4,\"method\":\"vscode/content\",\"params\":${params}}")? is .Asks { about: "", .. } }
+    assert content("4", "{}").contains("\"result\":\"{}\"")
 }

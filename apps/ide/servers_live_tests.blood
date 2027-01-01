@@ -1,7 +1,8 @@
 namespace ide
 
 // Works with the language servers that are installed, in a folder that BLOODY_CODE_SERVERS names. Without that
-// there is nothing to test. Every file in the folder should have a mistake, and may call a function `plus`.
+// there is nothing to test. BLOODY_CODE_INCLUDED is a folder made by tools/servers/build.mjs, to try those that come
+// with the app. Every file in the folder should have a mistake, and may call a function `plus`.
 
 fn Bench.try_server(mut b: Bench, beside: Beside, path: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ide_dialogs.Dialogs } {
     let name = file_name(path)
@@ -48,7 +49,7 @@ fn Bench.try_server(mut b: Bench, beside: Beside, path: str) -> str needs { std.
 /// Looks whether something is offered in a style or a page, which have no function to call.
 fn Bench.try_page(mut b: Bench, beside: Beside, name: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ide_dialogs.Dialogs } {
     let i = b.s.active
-    let (text, back, want) = if name.ends_with(".css") { ("\na { background-colo }", 2u64, "background-color") } else if name.ends_with(".html") { ("\n<sect", 0u64, "section") } else { return "" }
+    let (text, back, want) = if name.ends_with(".css") { ("\na { background-colo }", 2u64, "background-color") } else if name.ends_with(".html") { ("\n<sect", 0u64, "section") } else if name == "package.json" { (",\n\"homep\"", 1u64, "homepage") } else { return "" }
     let size = b.s.docs[i].buffer.byte_len()
     let end = b.s.docs[i].buffer.position_of(size)
     b.s.docs[i].move_to(end, false)
@@ -67,6 +68,7 @@ test "the installed language servers find mistakes, help and definitions" {
     provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host, ide_dialogs.Dialogs.Memory } {
         let root = std.sys.Env.var("BLOODY_CODE_SERVERS") ?? return
         let b = opened([root.clone()])
+        b.s.included = std.sys.Env.var("BLOODY_CODE_INCLUDED") ?? ""
         b.s.language.process = std.sys.Process.pid().to_u64()
         let beside = Beside { asks: std.sync.Channel.new(0u64), answers: std.sync.Channel.new(0u64), checks: std.sync.Channel.new(0u64), tests: std.sync.Channel.new(0u64), says: std.sync.Channel.new(0u64) }
         let wrong = ""
