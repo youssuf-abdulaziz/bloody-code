@@ -2,7 +2,7 @@
 
 Windows 11, Python 3.10 or newer, standard library only.
 
-  python bench.py --work NEW_FOLDER --bloody BLOODY_EXE --code CODE_EXE
+  python bench-vs-code.py --work NEW_FOLDER --bloody BLOODY_EXE --code CODE_EXE
                   --phase probe|start|memory|size
 
 Both editors run on a separate desktop that is never shown, and in a job object,
