@@ -44,8 +44,10 @@ struct Suggest {
     /// What the servers offer, and which of that is in `list`. It goes before the words.
     offers: Vec<Offer> = []
     rows: Vec<u64> = []
-    /// There is more to offer once more is typed.
-    partly: bool = false
+    /// The servers that have more to offer once more is typed.
+    partly: Vec<u64> = []
+    /// The words of the file were looked at, because no server answered in time.
+    worded: bool = false
     /// Questions to the servers that wait, when they were asked, and the column of the caret then.
     listings: Vec<OfferAsk> = []
     sent_at: u64 = 0
@@ -185,7 +187,8 @@ fn App.follow_suggest(mut s: App, typed: bool) {
     let word = s.docs[i].buffer.line(r.start.line)[r.start.col..r.end.col].clone()
     let known = s.suggest.doc == s.docs[i].id && s.suggest.start == r.start
     let snippet = !s.suggest.asked && s.docs[i].typed_snippet() is .Some(_)
-    if (s.suggest.open || s.suggest.listings.len() > 0u64) && known && !snippet && (word.len() > 0u64 || s.suggest.asked || s.suggest.mark is .Some(_)) {
+    let marked = s.suggest.mark is .Some(_)
+    if (s.suggest.open || s.suggest.listings.len() > 0u64 || (marked && s.suggest.since is .Some(_))) && known && !snippet && (word.len() > 0u64 || s.suggest.asked || s.suggest.mark is .Some(_)) {
         s.suggest.end = r.end
         s.suggest.revision = s.docs[i].buffer.revision()
         if s.suggest.open { s.fill_suggest(word) }
@@ -211,30 +214,28 @@ fn App.fill_suggest(mut s: App, word: str) {
         for k in s.suggest.rows { list.push(s.suggest.offers[k].item.label.clone()) }
         s.suggest.list = move list
         // The server may know more by now.
-        let again = s.suggest.partly && s.suggest.end.col != s.suggest.sent_col
+        let again = s.suggest.partly.len() > 0u64 && s.suggest.end.col != s.suggest.sent_col
         if again { s.suggest.since = .Some(now()) }
         if s.suggest.list.len() == 0u64 && (again || s.suggest.listings.len() > 0u64) { s.suggest.open = false } else if s.suggest.list.len() == 0u64 || (!s.suggest.asked && s.is_all_typed()) { s.close_suggest() }
         return
     }
     s.suggest.list = fitting(s.suggest.words, word)
     // Enter after a whole word begins a new line, and does not make it a longer one.
-    if s.suggest.list.len() == 0u64 || (!s.suggest.asked && s.suggest.words.contains(word)) { s.suggest = Suggest {} }
+    if s.suggest.list.len() > 0u64 && (s.suggest.asked || !s.suggest.words.contains(word)) { s.suggest.open = true } else if s.suggest.listings.len() > 0u64 { s.suggest.open = false } else { s.close_suggest() }
 }
 
 fn App.open_suggest(mut s: App, asked: bool) {
     let i = s.active
-    let words = s.docs[i].words_near()
     let d = s.docs[i]
     let r = d.typed_word()
-    let word = d.buffer.line(r.start.line)[r.start.col..r.end.col].clone()
-    let next = Suggest { open: true, asked, doc: d.id, revision: d.buffer.revision(), start: r.start, end: r.end, words: move words }
+    let next = Suggest { asked, doc: d.id, revision: d.buffer.revision(), start: r.start, end: r.end }
     s.suggest = move next
-    s.fill_suggest(word)
+    s.open_words()
 }
 
 /// Opens the list once typing has paused. Returns true when it shows.
 fn App.want_suggest(mut s: App) -> bool {
-    let late = s.suggest.listings.len() > 0u64 && !s.suggest.open && now() - s.suggest.sent_at >= LIST_PATIENCE_NS
+    let late = s.suggest.listings.len() > 0u64 && !s.suggest.open && !s.suggest.worded && now() - s.suggest.sent_at >= LIST_PATIENCE_NS
     let mark = s.suggest.mark ?? ""
     let lists = false
     if s.suggest.since is .Some(since) {
@@ -243,9 +244,10 @@ fn App.want_suggest(mut s: App) -> bool {
     } else if !late { return false }
     if s.suggest_is_old() || s.docs[s.active].large || s.focus != .Editor || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown { s.close_suggest(); return false }
     s.suggest.since = .None
+    // Letters were typed behind it in the meantime.
+    if s.suggest.start != s.suggest.end { mark = "" }
     if lists && s.ask_lists(mark) { return false }
     if s.suggest.open { return false }
-    s.drop_help()
     s.open_words()
     s.suggest.open
 }
@@ -270,7 +272,7 @@ fn App.suggest_act(mut s: App, act: SuggestAct) {
                 if s.ask_lists("") { return }
             }
             s.open_suggest(true)
-            if !s.suggest.open { s.status = NO_WORDS } else if s.status == NO_WORDS { s.status = "" }
+            if s.suggest.open && s.status == NO_WORDS { s.status = "" }
         }
         .Close => s.close_suggest()
         .Take { index } => {
@@ -382,7 +384,7 @@ fn char_start(text: str, i: u64) -> u64 { let at = i; while at > 0u64 && is_insi
 
 /// More about a row of the list: where it is from, or what it is.
 fn Suggest.note(g: Suggest, i: u64) -> str {
-    if i >= g.rows.len() { return "" }
+    if i >= g.rows.len() || g.rows[i] >= g.offers.len() { return "" }
     let item = g.offers[g.rows[i]].item
     if item.note.len() > 0u64 { item.note.clone() } else { kind_name(item.kind) }
 }

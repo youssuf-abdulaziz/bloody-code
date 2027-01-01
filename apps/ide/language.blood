@@ -137,6 +137,8 @@ struct Language {
     pulled: Vec<Pulled> = []
     /// It wants to be asked again.
     anew: bool = false
+    /// A document whose text was sent with a question, and not looked at for problems yet.
+    unchecked: Option<u64> = .None
     /// The number of the server, counted up with every start.
     run: u64 = 0
     root: str = ""
@@ -463,11 +465,13 @@ fn Language.forget_checks(mut l: Language) {
     l.checked = false
     l.pulled.clear()
     l.anew = false
+    l.unchecked = .None
 }
 
 /// Sends a question after what the server has to look at. It answers in order, so the answer means that it
 /// looked. One check at a time: what it complains of names no file.
 fn App.await_check(mut s: App, k: u64) {
+    s.language.unchecked = .None
     if s.language.pulls { s.pull_problems(k); return }
     s.language.last_id += 1u64
     s.language.sent_at = now()
@@ -479,7 +483,7 @@ fn App.await_check(mut s: App, k: u64) {
 /// break another. The one that changed goes first.
 fn App.pull_problems(mut s: App, first: u64) {
     s.language.sent_at = now()
-    s.language.pulled.clear()
+    for p in move std.mem.take(mut s.language.pulled) { s.language.say(ide_lsp.cancel(p.id)) }
     for n in 0u64..s.language.told.len() {
         let k = if n == 0u64 { first } else if n <= first { n - 1u64 } else { n }
         s.language.last_id += 1u64
@@ -567,6 +571,11 @@ fn App.tell_files(mut s: App) {
         due = .Some((k, i))
     }
     if !s.language.is_free() { return }
+    if due is .None && s.language.unchecked is .Some(id) {
+        let .Some(k) = s.language.told_at(id) else { s.language.unchecked = .None; return }
+        if time - s.language.told[k].latest_at >= TELL_AFTER_NS { s.await_check(k) }
+        return
+    }
     if due is .Some((k, i)) {
         let saved = s.language.told[k].disk != s.docs[i].disk
         s.language.told[k].disk = s.docs[i].disk

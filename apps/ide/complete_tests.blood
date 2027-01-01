@@ -43,8 +43,8 @@ test "what the server offers shows from the first letter on, and its import foll
         assert b.s.suggest.list == ["plusOne"]
         b.key(.Enter, ui.Mods {})
         assert b.seen() == "let a = 1\nplusOne|\n" && b.sent().contains("completionItem/resolve")
-        let .Some(c) = b.s.chosen else { assert false; return }
-        let id = c.id
+        assert b.s.chosen.len() == 1u64
+        let id = b.s.chosen[0u64].id
         b.keys("(")
         b.hear(.Chosen { id, edits: [edit_at(0, 0, "import { plusOne } from \"./é\"\n\n")] })
         assert b.seen() == "import { plusOne } from \"./é\"\n\nlet a = 1\nplusOne(|)\n"
@@ -148,11 +148,11 @@ test "an offer with places to fill in, and an import that comes with it" {
         call.edits = [edit_at(0, 1, " use")]
         b.offer(false, [call])
         b.keys("\n")
-        assert b.seen() == "é use\ncall(a|, x);\n" && b.s.docs[0u64].selected_text() == "a" && b.s.chosen is .None
+        assert b.seen() == "é use\ncall(a|, x);\n" && b.s.docs[0u64].selected_text() == "a" && b.s.chosen.len() == 0u64
         b.keys("1\t")
         assert b.s.docs[0u64].selected_text() == "x"
         // An answer about a text that changed since is left out.
-        b.s.chosen = .Some(Chosen { run: b.s.language.run, id: 7, since: now(), doc: b.s.docs[0u64].id, at: pos(1u64, 0u64), before: "other" })
+        b.s.chosen = [Chosen { run: b.s.language.run, id: 7, since: now(), doc: b.s.docs[0u64].id, at: pos(1u64, 0u64), before: "other", behind: "", lines: 1, label: "call", steps: 0 }]
         b.hear(.Chosen { id: 7, edits: [edit_at(0, 0, "no")] })
         assert !b.seen().contains("no")
     }
@@ -168,5 +168,238 @@ test "how the list of a server looks" {
         b.offer(false, [offered("filter", "filter"), offered("map", "map"), from])
         b.key(.Down, ui.Mods {})
         provide { std.sys.Host } { assert differs("offers", b.picture()) == "" }
+    }
+}
+
+/// A list with one offer, which is taken.
+fn Bench.accept(mut b: Bench, letters: str, item: ide_lsp.Item) {
+    b.keys(letters)
+    let _ = b.pause()
+    b.offer(false, [item.clone()])
+    b.key(.Tab, ui.Mods {})
+}
+
+fn over(from: u64, to: u64) -> Option<(ide_lsp.Spot, ide_lsp.Spot)> { .Some((ide_lsp.Spot { line: 0, character: from }, ide_lsp.Spot { line: 0, character: to })) }
+
+test "a list that is asked for again and comes back empty goes away" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        for fails in [false, true] {
+            let b = listing("Pitlane\n|\n", [])?
+            b.keys("P")
+            let _ = b.pause()
+            b.offer(true, [offered("Println", "Println")])
+            b.keys("i")
+            let _ = b.pause()
+            assert b.s.suggest.open
+            if fails { b.hear(.Nothing { id: b.s.suggest.listings[0u64].id }) } else { b.offer(false, []) }
+            b.frame()
+            // The words of the file take its place.
+            assert b.s.suggest.list == ["Pitlane"]
+            b.keys("x")
+            b.frame()
+            assert !b.s.suggest.open
+        }
+        // The place that an offer is for can be deleted.
+        let b = listing("|\n", [])?
+        b.keys("ab")
+        let _ = b.pause()
+        let c = offered("c", "c")
+        c.over = over(2, 2)
+        b.offer(false, [c])
+        b.keys("<")
+        assert !b.s.suggest.open
+    }
+}
+
+test "a slow server still fills the list when no word of the file fits" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        for asked in [false, true] {
+            let b = listing("|\n", [])?
+            if asked { b.s.suggest_act(.Show) } else { b.keys("pl"); let _ = b.pause() }
+            b.s.suggest.sent_at = 0u64
+            assert !b.s.want_suggest() && b.s.suggest.worded && b.s.status != NO_WORDS
+            b.offer(false, [offered("plan", "plan")])
+            assert b.s.suggest.open && b.s.suggest.list == ["plan"]
+        }
+        // In a string, letters right after a mark do not call it off.
+        let c = listing("import x from |\n", ["/"])?
+        c.keys("\"./u")
+        let _ = c.pause()
+        assert c.s.suggest.listings.len() == 1u64 && !c.sent().contains("triggerCharacter")
+    }
+}
+
+test "brackets that were added are still stepped over after an import and a snippet" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("|\n", [])?
+        b.accept("p", offered("plus", "plus"))
+        let id = b.s.chosen[0u64].id
+        b.keys("(")
+        b.hear(.Chosen { id, edits: [edit_at(0, 0, "import plus\n")] })
+        b.keys("1)")
+        assert b.seen() == "import plus\nplus(1)|\n"
+        let c = listing("|\n", [])?
+        c.keys("f(")
+        let call = offered("call", "call($${1:a})")
+        call.snippet = true
+        c.accept("c", call)
+        c.keys("1))")
+        assert c.seen() == "f(call(1))|\n"
+    }
+}
+
+test "what is behind the caret stays when letters were deleted while the server thought" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("|\n", [])?
+        b.keys("f(abcd")
+        let _ = b.pause()
+        b.keys("<<")
+        let item = offered("abacus", "abacus")
+        item.over = over(2, 6)
+        b.offer(false, [item])
+        b.key(.Tab, ui.Mods {})
+        assert b.seen() == "f(abacus|)\n"
+    }
+}
+
+test "imports go below the name too, and into the order that the server gives" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("|\n\nimport a\nimport b\n", [])?
+        let item = offered("c", "c(\n)")
+        b.accept("c", item)
+        let id = b.s.chosen[0u64].id
+        b.keys(";")
+        b.hear(.Chosen { id, edits: [edit_at(3, 0, "import c\n")] })
+        assert b.seen() == "c(\n);|\n\nimport a\nimport c\nimport b\n"
+        // Several at one place, and a text that is replaced there.
+        let d = listing("old\n|\n", [])?
+        let more = offered("name", "name")
+        more.edits = [edit_at(0, 0, "A"), edit_at(0, 0, "B"), ide_lsp.Edit { start: ide_lsp.Spot { line: 0, character: 0 }, end: ide_lsp.Spot { line: 0, character: 3 }, text: "new" }, edit_at(2, 0, "end")]
+        d.accept("n", more)
+        assert d.seen() == "ABnew\nname|\nend"
+        // All of it is one step.
+        d.key(.Char { ch: 122u32 }, CTRL)
+        assert d.seen() == "old\nn|\n"
+        d.s.docs[0u64].history(true)
+        assert d.seen() == "ABnew\nname|\nend"
+        // One that touches the name itself is left out, which is said.
+        let e = listing("|\n", [])?
+        let odd = offered("name", "name")
+        odd.edits = [ide_lsp.Edit { start: ide_lsp.Spot { line: 0, character: 0 }, end: ide_lsp.Spot { line: 0, character: 1 }, text: "x" }]
+        e.accept("n", odd)
+        assert e.seen() == "name|\n" && e.s.status == no_import("name")
+    }
+}
+
+test "an import that comes later goes back with the name, or leaves the caret where it is" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        for typed in [false, true] {
+            let b = listing("x\n|\n", [])?
+            b.accept("p", offered("plus", "plus"))
+            let id = b.s.chosen[0u64].id
+            if typed { b.keys(" 1") }
+            b.hear(.Chosen { id, edits: [edit_at(0, 0, "import\n")] })
+            b.key(.Char { ch: 122u32 }, CTRL)
+            assert b.seen() == (if typed { "x\nplus 1|\n" } else { "x\np|\n" })
+        }
+        // A second name does not lose the import of the first.
+        let c = listing("|\n", [])?
+        c.accept("p", offered("plus", "plus"))
+        let id = c.s.chosen[0u64].id
+        c.keys("+")
+        c.accept("c", offered("call", "call"))
+        c.hear(.Chosen { id, edits: [edit_at(0, 0, "import plus\n")] })
+        assert c.seen() == "import plus\nplus+call|\n" && c.s.chosen.len() == 1u64
+        let second = c.s.chosen[0u64].id
+        c.hear(.Chosen { id: second, edits: [edit_at(0, 0, "import call\n")] })
+        assert c.s.status == no_import("call")
+    }
+}
+
+test "the places of a snippet stay right when an import changes text between them" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("|\n", [])?
+        let call = offered("call", "$${1:a}, some($${2:b})$$0")
+        call.snippet = true
+        b.accept("c", call)
+        b.keys("x\t")
+        let plan = offered("plan", "plan")
+        plan.edits = [ide_lsp.Edit { start: ide_lsp.Spot { line: 0, character: 1 }, end: ide_lsp.Spot { line: 0, character: 7 }, text: "" }]
+        b.accept("p", plan)
+        assert b.seen() == "x(plan|)\n"
+        b.key(.Tab, ui.Mods { shift: true })
+        assert b.s.docs[0u64].selected_text() == "x"
+    }
+}
+
+test "signs in the code of a page do not open a list, so Enter begins a new line" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("<script>\n|\n</script>\n<p>|</p>\n", [".", ":"])?
+        b.s.docs[0u64].set_path("/web/src/a.html")
+        let _ = b.sent()
+        b.s.language.lane = HTML_LANE
+        let _ = b.s.language.told.pop() ?? return
+        let d = b.s.docs[0u64]
+        b.s.language.told.push(Told { id: d.id, path: d.path.clone(), uri: "file:///web/src/a.html", revision: d.buffer.revision(), latest: d.buffer.revision(), disk: d.disk })
+        for (keys, asks) in [("i--", false), ("case 1:", false), ("a.", true)] {
+            b.keys(keys)
+            assert b.s.suggest.is_live() == asks
+            b.key(.Escape, ui.Mods {})
+        }
+        b.s.docs[0u64].move_to(pos(3u64, 3u64), false)
+        b.keys("data-")
+        assert b.s.suggest.is_live()
+    }
+}
+
+test "a refresh keeps the chosen entry, also beside another one with its label" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("|\n", [])?
+        let (x, y) = (offered("Map", "a.Map"), offered("Map", "b.Map"))
+        y.order = "Mapz"
+        b.keys("m")
+        let _ = b.pause()
+        b.offer(true, [x.clone(), y.clone()])
+        b.keys("a")
+        b.key(.Down, ui.Mods {})
+        let _ = b.pause()
+        b.offer(true, [x, y])
+        b.key(.Enter, ui.Mods {})
+        assert b.seen() == "b.Map|\n"
+    }
+}
+
+test "problems are asked for after a pause, and not with every list" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("|\n", [])?
+        b.s.language.pulls = true
+        b.s.language.sent_at = 0u64
+        let _ = b.sent()
+        for c in ["a", "b", "c"] {
+            b.keys(c)
+            let _ = b.pause()
+            b.offer(true, [offered("abcdef", "abcdef")])
+            b.tell()
+        }
+        let out = b.sent()
+        assert out.contains("didChange") && !out.contains("textDocument/diagnostic")
+        b.s.language.told[0u64].latest_at = 0u64
+        b.tell()
+        assert b.sent().contains("textDocument/diagnostic") && b.s.language.unchecked is .None
+    }
+}
+
+test "each server says for itself whether it has more" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("|\n", [])?
+        b.keys("o")
+        let _ = b.pause()
+        let run = b.s.language.run + 50u64
+        b.s.others.push(Language { lane: VUE_LANE, run, phase: .Ready })
+        b.s.suggest.listings.push(OfferAsk { run, id: 7, at: 1 })
+        let first = b.s.suggest.listings[0u64].id
+        b.hear(.Items { id: first, partly: true, items: [offered("order", "order")] })
+        b.s.hear_server(ide_lsp.Answer { run, event: .Items { id: 7, partly: false, items: [] } })
+        assert b.s.suggest.partly == [b.s.language.run] && b.s.suggest.list == ["order"]
     }
 }

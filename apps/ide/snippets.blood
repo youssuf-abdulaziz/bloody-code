@@ -69,7 +69,8 @@ fn expand(body: str, indent: str, start: str) -> (str, Vec<Blank>) {
     (out, stops)
 }
 
-/// Expands from `i` on, and inside of a place only up to its `}`. Returns where it ended. Besides places there
+/// Expands from `i` on, and inside of a place only up to its `}`. Returns where it ended. A place inside of
+/// another one is plain text, because it is gone once somebody types over that. Besides places there
 /// are choices such as `${1|a,b|}`, of which the first is put in, and names such as `${NAME:word}`, which
 /// this app has no value for.
 fn expand_part(body: str, from: u64, deep: u64, indent: str, start: str, mut out: str, mut stops: Vec<Blank>) -> u64 {
@@ -93,7 +94,7 @@ fn expand_part(body: str, from: u64, deep: u64, indent: str, start: str, mut out
         if named { while k < body.len() && body.byte(k) < 128u8 && is_word_byte(body.byte(k)) { k += 1u64 } } else { while k < body.len() && k < i + 6u64 && is_digit(body.byte(k)) { order = order * 10u64 + (body.byte(k) - '0').to_u64(); k += 1u64 } }
         let at = out.len()
         let own = stops.len()
-        if !named { stops.push(Blank { order, at, len: 0u64 }) }
+        if !named && deep == 0u64 { stops.push(Blank { order, at, len: 0u64 }) }
         if open {
             if k < body.len() && body.byte(k) == ':' { k = expand_part(body, k + 1u64, deep + 1u64, indent, start, mut out, mut stops) } else if k < body.len() && body.byte(k) == '|' {
                 k += 1u64
@@ -109,7 +110,7 @@ fn expand_part(body: str, from: u64, deep: u64, indent: str, start: str, mut out
             while k < body.len() && body.byte(k) != '}' { k += 1u64 }
             if k < body.len() { k += 1u64 }
         }
-        if !named { stops[own].len = out.len() - at }
+        if !named && deep == 0u64 { stops[own].len = out.len() - at }
         i = k
     }
     i
@@ -145,6 +146,8 @@ fn Document.insert_body(mut d: Document, r: ide_editor.Range, body: str) {
     let start = indent_of(d.buffer.line(r.start.line)[..r.start.col]).clone()
     let (text, stops) = expand(body, d.indent, start)
     let from = d.buffer.offset_of(r.start.line, r.start.col)
+    // Typing a bracket that was added before still steps over it.
+    let outer = if text.contains("\n") { Vec.new<Closer>() } else { d.closers_after(r, text.len()) }
     d.buffer.end_typing()
     if !d.buffer.replace(r.start.line, r.start.col, d.count_bytes(r), text) { return }
     let words = stops.map(|s| text[s.at..s.at + s.len].clone())
@@ -160,6 +163,8 @@ fn Document.insert_body(mut d: Document, r: ide_editor.Range, body: str) {
     d.filling = .Some(Filling { stops, words })
     d.ended = .None
     d.visit(0u64)
+    for c in move std.mem.take(mut d.closers) { outer.push(c) }
+    d.closers = move outer
 }
 
 /// Goes to a place, with what is in it selected. The last one ends the filling in.

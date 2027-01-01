@@ -267,3 +267,19 @@ test "the history forgets its oldest edits, and which text was saved with them" 
     while c.undo() { steps += 1 }
     assert steps == 8 && c.text().len() == large.len() * 4
 }
+
+test "edits that belong together are undone and done again in one step, but not past the saved text" {
+    let b = TextBuffer.from_text("one")
+    assert b.insert(0, 3, " two") && b.insert(0, 0, "a ") && b.insert(0, 0, "b ")
+    b.join_since(1u64)
+    b.set_first_caret(1u64, Position { line: 0, col: 5 })
+    assert b.undo() && b.text() == "one two" && b.history_caret().col == 5u64
+    assert b.redo() && b.text() == "b a one two" && !b.redo()
+    assert b.undo() && b.undo() && b.text() == "one" && !b.undo()
+    b.mark_saved()
+    assert b.insert(0, 0, "x")
+    b.mark_saved()
+    assert b.insert(0, 0, "y")
+    b.join_since(0u64)
+    assert b.undo() && b.text() == "xone" && !b.is_modified()
+}

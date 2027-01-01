@@ -210,8 +210,8 @@ struct App {
     decision: Option<bool> = .None
     help: Help = Help {}
     suggest: Suggest = Suggest {}
-    /// The offer of a server that was taken last, while it looks for the imports.
-    chosen: Option<Chosen> = .None
+    /// Offers of servers that were taken, while these look for the imports.
+    chosen: Vec<Chosen> = []
     /// When a word of that list was clicked.
     word_clicked: u64 = 0
     /// The top of that word, from the top of the editor.
