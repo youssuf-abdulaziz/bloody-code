@@ -32,7 +32,7 @@ Single-folder editing of Blood and generic text/config files; VS Code default sh
 
 **Reached in:** Phase 2 (public preview `0.2.0`).
 
-Multi-cursor, splits, project-wide search, large files (100 MB / 1M lines), encoding conversion, user `keybindings.json`, full settings editor with JSONC preservation, `.editorconfig` core properties, built-in high-contrast theme, custom workbench color themes, signed builds on Windows x64, macOS arm64, and Linux x64, auto-update, read-only Git indicators, and a `blood test` explorer. Default shortcuts for the top 50 commands match VS Code on all three OSes.
+Colors and language servers for the most used languages, JavaScript, TypeScript, React, Vue and PHP first; multi-cursor, splits, project-wide search, large files (100 MB / 1M lines), encoding conversion, user `keybindings.json`, full settings editor with JSONC preservation, `.editorconfig` core properties, built-in high-contrast theme, custom workbench color themes, signed builds on Windows x64, macOS arm64, and Linux x64, auto-update, read-only Git indicators, and a `blood test` explorer. Default shortcuts for the top 50 commands match VS Code on all three OSes.
 
 ### Level D2 — Workspace & CLI
 
@@ -125,8 +125,9 @@ VSIX install from file and Open VSX; install/enable/disable/uninstall; themes, i
 | Surface | Target | Notes |
 |---|---|---|
 | LSP client lifecycle, diagnostics, hover, definition, symbols, folding | D0 | Against `blood lsp` and any configured server |
-| Completion, signature help, references, rename, formatting, code actions, code lens, document links, linked editing, call hierarchy, inlay hints, document/workspace symbols | D1 / D2 | Driven by server capability; `blood lsp` gaps are hidden, not faked |
-| Multiple language servers per document; language-specific servers | D2 / D4 | Language extensions register servers in Phase 4/5 |
+| Completion, signature help, references, rename, formatting, code actions, code lens, document links, linked editing, call hierarchy, inlay hints, document/workspace symbols | D1 / D2 | Driven by server capability; what a server lacks is hidden, not faked |
+| A language server for each language, side by side | D1 | A built-in list and settings; language extensions register more in Phase 4/5 |
+| Multiple language servers per document | D1 / D4 | First where a language needs it, such as Vue |
 | Declarative language extensions: grammars, language configuration, snippets, `configurationDefaults`, JSON validation | D3 | |
 | Diagnostic tags, related information, multi-source diagnostics, Problems filters | D1 | |
 | Debug Adapter Protocol: launch/attach, breakpoints, stepping, stack, scopes, variables, watch, debug console, multi-session, debug console evaluation | D4 | Phase 6; requires at least three open-source DAP adapters passing |

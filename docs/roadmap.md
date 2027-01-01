@@ -1,7 +1,8 @@
 # Roadmap
 
-**Status:** Phase 0 complete — **conditional pass** for Windows 11 x64, 2026-12-30 ([report](phase-0/report.md)); [Phase 1](phase-1/README.md) in progress; Phases 2–7 proposed, 2026-12-29.  
-**Documents of the phases:** [Phase 0](phase-0/report.md) · [Phase 1](phase-1/README.md). Each phase gets its own folder when it starts.  
+**Status:** Phase 0 complete — **conditional pass** for Windows 11 x64, 2026-12-30 ([report](phase-0/report.md)); [Phase 1](phase-1/README.md) in progress, with work left that needs people, not code; [Phase 2](phase-2/README.md) started 2027-01-01 with its languages; Phases 3–7 proposed, 2026-12-29.  
+**Focus since 2027-01-01:** every language that VS Code supports, such as JavaScript, TypeScript, React, Vue and PHP. Blood is the language the app is written in, and one of those it supports.  
+**Documents of the phases:** [Phase 0](phase-0/report.md) · [Phase 1](phase-1/README.md) · [Phase 2](phase-2/README.md). Each phase gets its own folder when it starts.  
 **Companion docs:** [Phase 0 report](phase-0/report.md) · [MVP spec](mvp.md) · [Architecture](architecture.md) · [Compatibility contract](compatibility.md) · [Research notes](research.md)
 
 ## How to read this roadmap
@@ -28,13 +29,14 @@
 
 ## Product principles
 
-1. **Blood-first, not Blood-only at any cost.** All application code is Blood. Running unmodified JS extensions is the single deliberate exception, isolated in a separate process.
-2. **The editor is the product.** File tree and terminal do not compensate for a laggy, fragile text editor. Editor correctness and latency budgets are release gates, not backlog items.
-3. **Compatible where users feel it.** Command IDs, default shortcuts, workspace files, settings semantics, and CLI behavior follow VS Code. Internal architecture does not.
-4. **Protocols over reimplementation.** Language intelligence comes from LSP, debugging from DAP, editing sessions from PTY, extension contributions from manifests. We implement clients and registries, not every language or debugger.
-5. **Never lose user data.** Atomic saves, crash backups, external-change detection, and file-conflict prompts exist from the MVP onward. A data-loss bug blocks release.
-6. **Drop-in is measured.** Each level of the compatibility ladder has tests and thresholds. No "drop-in" claim before [1.0 exit criteria](compatibility.md#10-scorecard) are met.
-7. **Coexist with VS Code.** Read VS Code configuration for import; never write to VS Code's user directories. "Drop-in" does not mean "uninstall VS Code first."
+1. **An editor for all languages.** What the app can do for a language must not depend on which one it is. Features are built on language servers, grammars and tasks that any language can bring, and tried first with the most used ones: JavaScript, TypeScript, React, Vue and PHP.
+2. **Written in Blood, not Blood-only at any cost.** All application code is Blood. Running unmodified JS extensions is the single deliberate exception, isolated in a separate process.
+3. **The editor is the product.** File tree and terminal do not compensate for a laggy, fragile text editor. Editor correctness and latency budgets are release gates, not backlog items.
+4. **Compatible where users feel it.** Command IDs, default shortcuts, workspace files, settings semantics, and CLI behavior follow VS Code. Internal architecture does not.
+5. **Protocols over reimplementation.** Language intelligence comes from LSP, debugging from DAP, editing sessions from PTY, extension contributions from manifests. We implement clients and registries, not every language or debugger.
+6. **Never lose user data.** Atomic saves, crash backups, external-change detection, and file-conflict prompts exist from the MVP onward. A data-loss bug blocks release.
+7. **Drop-in is measured.** Each level of the compatibility ladder has tests and thresholds. No "drop-in" claim before [1.0 exit criteria](compatibility.md#10-scorecard) are met.
+8. **Coexist with VS Code.** Read VS Code configuration for import; never write to VS Code's user directories. "Drop-in" does not mean "uninstall VS Code first."
 
 ## Compatibility ladder
 
@@ -43,7 +45,7 @@ The full definition is in [compatibility.md](compatibility.md). The short versio
 | Level | Name | Reached in | Meaning |
 |---|---|---|---|
 | D0 | Core | Phase 1 | Single-folder editing, core shortcuts, Blood language support, terminal, no VS Code config or extensions |
-| D1 | Daily driver | Phase 2 | Multi-cursor, splits, project search, large files, all desktop OSes, auto-update |
+| D1 | Daily driver | Phase 2 | Language servers and colors for the most used languages, multi-cursor, splits, project search, large files, all desktop OSes, auto-update |
 | D2 | Workspace & CLI | Phase 3 | VS Code keys/settings/snippets import, `.vscode` subset, multi-root, `code` shim, workspace trust, multi-window |
 | D3 | Declarative extensions | Phase 4 | VSIX/Open VSX install; themes, snippets, keybindings, grammars, language configs load without executing extension code |
 | D4 | Procedural extensions | Phases 5–6 | Node sidecar runs real extensions; API + webview + debug/SCM/test breadth |
@@ -98,7 +100,7 @@ S4 has no hard pass/fail, but Phase 5 cannot begin without a written host-strate
 
 ---
 
-## Phase 1 — MVP: Blood editor
+## Phase 1 — MVP: the editor, with Blood as its first language
 
 **Status:** in progress. What is done and what is left: [docs/phase-1](phase-1/README.md).  
 **Duration:** 8–10 weeks after Gate 0. **Outcome:** a native single-folder editor a Blood developer can use for small-to-medium projects without VS Code. Full specification: [mvp.md](mvp.md). Entry criteria and open setup items: [Phase 1 entry checklist](phase-0/report.md#6-phase-1-entry-checklist).
@@ -122,7 +124,7 @@ S4 has no hard pass/fail, but Phase 5 cannot begin without a written host-strate
 - [ ] Every item in the [MVP acceptance script](mvp.md#acceptance-script) passes on a clean machine.
 - [ ] [MVP performance budgets](mvp.md#performance-budgets) pass in CI benchmarks.
 - [ ] Zero open data-loss bugs. Crash-recovery drill passes 20/20 forced-kill runs.
-- [ ] 10 dogfooders use it as their primary editor for Blood work for two weeks; ≥7 say they would continue and every P0 blocker is fixed.
+- [ ] 10 dogfooders use it as their primary editor for two weeks, for work in any language; ≥7 say they would continue and every P0 blocker is fixed.
 - [ ] A new contributor can build, test, and package from a clean checkout using the README alone.
 - [ ] Release as `0.1.0` (alpha, "MVP").
 
@@ -130,11 +132,23 @@ S4 has no hard pass/fail, but Phase 5 cannot begin without a written host-strate
 
 ---
 
-## Phase 2 — Daily-driver editor
+## Phase 2 — Languages and daily-driver editor
 
-**Duration:** 10–12 weeks. **Outcome:** the editor stops being "good for an MVP" and becomes a credible daily driver for general code.
+**Status:** started 2027-01-01. What works and what comes next: [docs/phase-2](phase-2/README.md).  
+**Duration:** 16–20 weeks, 6–8 of them for the languages. **Outcome:** the editor understands the languages people use, and becomes a credible daily driver for general code.
 
-### Scope
+### First part: languages
+
+Comes before the rest of the phase, and goes out in releases as soon as each step is done.
+
+- **Colors:** PHP, Vue, HTML, CSS, Markdown, Go, Java, C# and Ruby, beside those that `pkg/syntax` knows (JavaScript, TypeScript, JSX, Python, Rust, C, C++, Kotlin, Swift, SQL, shell, JSON, YAML, TOML).
+- **Language servers:** one for each language and project folder, side by side. A list of known servers, starting with `typescript-language-server`, one for PHP, Vue's and Python's; settings for any other. A missing server is named once, with how to get it. What a server can't do is hidden.
+- **From the servers:** errors, help, definition, references, outline, completion with imports, help for parameters, rename, formatting, quick fixes.
+- **Tasks:** scripts of `package.json` and `composer.json` can be run from the app, as `blood` commands can.
+- **Language settings:** comments, brackets, indentation and words for each language from one registry, and `[language]` sections in the settings.
+- **TextMate grammars:** the engine planned for Phase 4 comes here, so that the grammars of VS Code can color every other language.
+
+### Second part: daily driver
 
 - **Editor depth:** multi-cursor (Alt+click, add-next-occurrence, select-all-occurrences), move/duplicate line, word wrap, whitespace rendering, indent guides, code folding, bracket-pair guides, selection expand/shrink, auto-closing and on-enter rules from language configuration, snippet engine (tabstops, placeholders, choices, variables; transformations later).
 - **Layout:** split editor groups, drag-and-drop tabs, pinned and preview tabs, reopen closed editor, zen mode, panel maximize, full-screen, custom title bar layout.
@@ -142,7 +156,7 @@ S4 has no hard pass/fail, but Phase 5 cannot begin without a written host-strate
 - **Large-repo behavior:** indexed quick open and search scale to 100k+ files; browsing stays responsive while indexing.
 - **Encoding and files:** UTF-16 LE/BE and common single-byte encodings via an explicit "Reopen with Encoding / Save with Encoding" path; auto-save modes; hot-exit backup for all dirty editors; read-only files; binary-file guard; large-file mode.
 - **Keybindings:** user `keybindings.json` (VS Code syntax subset: command, key, when, platform fields, chords, removal with `-`), keybinding editor UI, conflict warnings, and the default VS Code keymap on all OSes.
-- **Settings:** full Settings editor for supported settings, JSON schema validation for our keys, language-specific overrides (`[blood]`), `.editorconfig` core properties, workspace-level writes that preserve JSONC comments.
+- **Settings:** full Settings editor for supported settings, JSON schema validation for our keys, `.editorconfig` core properties, workspace-level writes that preserve JSONC comments.
 - **Themes and accessibility:** built-in dark, light, and high-contrast themes; custom workbench color theme JSON (no TextMate token colors yet); full keyboard navigation; screen-reader labels on core controls; zoom and reduced-motion support.
 - **Platform:** ship signed/notarized builds on Windows x64, macOS arm64, and Linux x64; auto-update with staged rollout and rollback; single-instance behavior; basic crash reporting (opt-in).
 - **Blood tooling:** test explorer for `blood test` (list/run/re-run, pass/fail tree, jump to failure), `blood lint` diagnostics, task runner with named Blood tasks, output channels.
@@ -152,7 +166,8 @@ S4 has no hard pass/fail, but Phase 5 cannot begin without a written host-strate
 
 - [ ] Performance budgets hold at 100 MB file size / 1M lines for navigation and at 100k files for quick open and search.
 - [ ] Default shortcuts for the top 50 commands match VS Code on all three OSes.
-- [ ] Two-week dogfood on non-Blood repositories (JSON, Markdown, shell, a systems language) with no P0 editor bugs.
+- [ ] In a real project of each, JavaScript, TypeScript, React, Vue and PHP have colors, errors, help, definition and completion from their language servers, with a recorded acceptance script for each.
+- [ ] Two-week dogfood on repositories in at least four languages other than Blood, with no P0 editor bugs.
 - [ ] All three platform artifacts install, update, and uninstall cleanly; no data-loss bugs.
 - [ ] Release as `0.2.0` (public preview), reaching **D1 Daily driver**.
 
@@ -192,10 +207,10 @@ S4 has no hard pass/fail, but Phase 5 cannot begin without a written host-strate
 - **Extension management:** VSIX (zip) reader with strict validation, manifest parser, install/uninstall/enable/disable, per-extension storage, install from file, search and download from Open VSX, update checks, extension recommendations from `.vscode/extensions.json` (prompt only, never silent install), extension details page with contribution list and blockers.
 - **Registry transport:** Open VSX access must not depend on Blood's unaudited `std.crypto`/TLS. Use OS-native TLS/HTTP through a small Blood FFI package (WinHTTP, NSURLSession, system libcurl) until upstream TLS is audited; verify registry checksums; record provenance.
 - **Contribution registries:** `languages`, `grammars`, `themes` (color themes), `iconThemes`, `productIconThemes`, `snippets`, `keybindings`, `configurationDefaults`, `problemMatchers`, `problemPatterns`, `jsonValidation`, `localizations` (data only for now).
-- **TextMate compatibility:** implement a TextMate grammar/tokenization engine in Blood (scope stack, `begin`/`end`, captures, injections, embedded languages) plus theme resolution (`tokenColors`, `semanticTokenColors`, color theme `colors`). Run a corpus coverage spike early in the phase; if full Oniguruma-compatible regex is the blocker, ship a documented subset and track it explicitly rather than silently mis-coloring.
+- **TextMate compatibility:** extend the engine from Phase 2 (scope stack, `begin`/`end`, captures, injections, embedded languages) to grammars from extensions, plus theme resolution (`tokenColors`, `semanticTokenColors`, color theme `colors`). The corpus coverage spike runs in Phase 2; if full Oniguruma-compatible regex is the blocker, ship a documented subset and track it explicitly rather than silently mis-coloring.
 - **Extension host strategy decision:** complete S4 into a funded design: chosen host approach (Code-OSS reuse, Theia plugin host, or shim), license review, security model, and Phase 5 API slices. Evaluate the host runtime for native-module ABI compatibility (stock Node versus Electron launched as Node) and record both choices in an ADR. **This decision is a hard gate for Phase 5.**
 - **Native webview embedding spike:** build a throwaway `pkg/ui` child-surface proof that embeds WebView2 on Windows, WKWebView on macOS, and WebKitGTK on Linux in a reserved rectangle — tracking size, clipping, z-order, focus, input routing, and CSP — and report gaps per OS. Its result finalizes the `ide_webview` design; webview-dependent corpus targets in Phase 5 are committed only on OSes where this passes. Budget one engineer for this spike from the start of the phase.
-- **Built-in language support:** move Blood and the other built-in languages onto the same grammar/theme registry so built-ins and extensions use one pipeline. `pkg/tree-sitter` for structural features can follow once the alpha runtime and missing Blood scanner are ready; `pkg/syntax` remains the fast fallback.
+- **Built-in language support:** move all built-in languages onto the same grammar/theme registry so built-ins and extensions use one pipeline. `pkg/tree-sitter` for structural features can follow once the alpha runtime and missing Blood scanner are ready; `pkg/syntax` remains the fast fallback.
 
 ### Exit gate
 
@@ -312,7 +327,8 @@ Compatibility corpus + fixtures: starts at 20% in Phase 2, full-time from Phase 
 | Blood `ui` on Windows is experimental | High | High | Gate 0 conditionally selected Windows; live paint/input validation is a Phase 1 gate; fallback to Linux/macOS if it fails | Gate 0, Phase 1 |
 | Extension host is much larger than estimated | High | High | Declarative-first; reuse MIT/EPL host via spike; corpus-driven API slices; alpha/beta labels; 1.0 gate cannot be waived | Phase 4, 5, 7 |
 | `blood lsp` lacks completion/rename/references | High today | Medium | Generic LSP client; word completion in MVP; contribute or ship a companion Blood language server; do not promise semantic completion until a server provides it | Phase 1, 2 |
-| TextMate grammar regex compatibility | Medium | Medium | Early coverage spike; publish supported subset; prefer tree-sitter where grammars exist; semantic tokens from LSP can compensate | Phase 4 |
+| TextMate grammar regex compatibility | Medium | Medium | Early coverage spike; publish supported subset; prefer tree-sitter where grammars exist; semantic tokens from LSP can compensate | Phase 2, 4 |
+| Language servers differ in how they start, what they expect and how fast they are, above all on Windows (`.cmd` files of npm) | High | High | Generic client; contract tests with recorded messages; each listed server tried on Windows and Linux with a real project | Phase 2 |
 | Native webview embedding (WebView2, WKWebView, WebKitGTK) is unstable or incomplete behind `pkg/ui` | Medium | High | Phase 4 embedding spike on every 1.0 OS before Phase 5 commits to webview-dependent corpus targets; per-OS support flags; clipped child-window fallback; own package boundary keeps it replaceable | Phase 4, 5 |
 | Open VSX/TLS and supply-chain exposure | Medium | High | OS-native TLS instead of unaudited Blood TLS; checksum verification; explicit install prompts; no silent workspace extension installs | Phase 4, 5 |
 | "Drop-in" expectation outruns reality | High | High | Ladder labels; published scorecard; no 1.0 claim before thresholds; clear exclusions for marketplace/proprietary extensions | Continuous |
@@ -324,6 +340,7 @@ Compatibility corpus + fixtures: starts at 20% in Phase 2, full-time from Phase 
 | Release | Phase | Label |
 |---|---|---|
 | `0.1.0` | Phase 1 | MVP alpha, dogfood |
+| `0.1.x` | Phase 2, first part | Languages, step by step |
 | `0.2.0` | Phase 2 | Public preview, daily driver (D1) |
 | `0.3.0` | Phase 3 | Workspace & CLI compatibility (D2) |
 | `0.4.0` | Phase 4 | Declarative extensions (D3) |

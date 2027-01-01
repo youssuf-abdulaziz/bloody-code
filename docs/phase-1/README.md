@@ -3,7 +3,7 @@
 **Status:** in progress. Most of what the [MVP](../mvp.md) asks for works, and its acceptance script passes on Windows with keys that a program sends. What is missing is listed [below](#what-is-left). The phase is not finished until the [check against the MVP, the roadmap and the architecture](conformance.md) passes.
 **Started:** 2026-12-30. **First system:** Windows 11 x64. **Toolchain:** Blood `0.0.26`.
 
-This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, and every later phase gets one when it starts.
+This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) and [Phase 2](../phase-2/README.md) have their own, and every later phase gets one when it starts.
 
 | Document | What is in it |
 |---|---|

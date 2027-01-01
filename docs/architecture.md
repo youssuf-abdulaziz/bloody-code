@@ -9,6 +9,7 @@
 |---|---|
 | First-party code is Blood | One Blood workspace for all app packages; platform access through Blood packages and narrow FFI boundaries |
 | Native, fast, no Electron workbench | `pkg/ui` native GPU window, immediate-mode views, custom Blood code-editor engine |
+| Every language is equal | No feature may be built for one language when a language server, a grammar or a task can carry it; what is special about a language is data in the registry |
 | VS Code-compatible where users feel it | Command IDs, default keybindings, settings/workspace file semantics, LSP/DAP, extension API mapping |
 | Never block the UI thread | Single-threaded UI loop; file, search, protocol, and process work on workers or separate processes |
 | Never lose user data | Canonical document state in the workbench; atomic saves; append/snapshot recovery journal; external-change detection |
@@ -329,9 +330,11 @@ A background **path index** walks the workspace for quick open, respecting exclu
 
 ### 9.1 Language registry and LSP clients
 
-A `LanguageRegistry` maps language IDs to file associations, display names, language configuration (brackets, comments, auto-closing pairs, word pattern), and syntax/tokenization sources. Syntax highlighting is local (`pkg/syntax` in the MVP; TextMate/tree-sitter later). Semantic intelligence comes from language servers.
+A `LanguageRegistry` maps language IDs to file associations, display names, language configuration (brackets, comments, auto-closing pairs, word pattern), and syntax/tokenization sources. Syntax highlighting is local: `pkg/syntax` for the languages it knows, small lexers of our own for others such as PHP, Vue, HTML and CSS, and TextMate grammars for the rest (Phase 2); tree-sitter later. All of them give the same spans, so the editor does not know which one colored a line. Semantic intelligence comes from language servers.
 
-`LanguageService` supervises one client per server instance and workspace scope. Each client:
+Which server belongs to a language is data too: the names of its program, its arguments, the files that mark the root of a project (`package.json`, `tsconfig.json`, `composer.json`, `workspace.blood`), and how to install it. The app looks in the project first (`node_modules/.bin`, `vendor/bin`), then on `PATH`. A server from the project is a program that the project chose, so it runs only after the user agreed to it for that folder, until workspace trust (8.4) covers it. Settings can change or add a server, from the user's own file only. Blood's server is an entry like the others.
+
+`LanguageService` supervises one client per server instance and workspace scope. Several run side by side, and one that fails does not touch the others. Each client:
 
 - spawns the server with stdio pipes, cwd at the workspace root, sanitized environment, and captured stderr to an output channel;
 - performs `initialize` with client capabilities derived from what the workbench actually supports, sends `initialized`, and respects dynamic registrations and `workspace/configuration` pulls;
@@ -340,15 +343,15 @@ A `LanguageRegistry` maps language IDs to file associations, display names, lang
 - tags every request with document revision/query generation, cancels obsolete requests, and discards responses for stale state;
 - disables only the affected feature when a server lacks a capability, and restarts with capped backoff after crashes while preserving user-visible warnings and a manual Restart.
 
-Provider interfaces (hover, definition, references, document/workspace symbols, folding, completion, signature help, formatting, code actions, semantic tokens, inlay hints, rename) are capability-gated so the registry can grow without changing UI code. For Blood, the built-in server is `blood lsp`; features it does not implement at baseline stay hidden or fall back to local behavior (word completion) instead of showing empty UI.
+Provider interfaces (hover, definition, references, document/workspace symbols, folding, completion, signature help, formatting, code actions, semantic tokens, inlay hints, rename) are capability-gated so the registry can grow without changing UI code. Features that a server does not have stay hidden or fall back to local behavior (word completion) instead of showing empty UI.
 
 ### 9.2 Diagnostics
 
 Diagnostics arrive per server owner via push (`publishDiagnostics`) or pull (`textDocument/diagnostic`). The client keeps one set per owner and document keyed by document version, replaces sets atomically, and drops sets older than the current version. `MarkerService` merges owners; the Problems panel reads from it. Rendering and list queries only touch visible items. Identical markers from the LSP and `blood check` may be de-duplicated for display while retaining both owners internally.
 
-### 9.3 Blood tooling adapters
+### 9.3 Tooling adapters
 
-`ide_blood_tools` wraps `blood check`, `blood test`, and `blood run`:
+Commands of a language run through one process runner, with a reader for what each tool prints. Blood's came first; the scripts of `package.json` and `composer.json` follow in Phase 2. `ide_blood_tools` wraps `blood check`, `blood test`, and `blood run`:
 
 - **Discovery:** resolve the `blood` executable from `blood.lsp.path`/PATH; report the detected version once. Toolchain mismatches with the pinned version warn, never silently block.
 - **Output adapters:** structured JSON is preferred when the CLI provides it; otherwise a versioned text parser extracts path, line, column, severity, and message. Fixture tests run the adapters against recorded outputs from Blood `0.0.26`; every toolchain upgrade must pass or the adapter is updated before the compiler pin moves.
@@ -404,7 +407,7 @@ A declarative extension is scanned from its VSIX manifest (`package.json` contri
 - `jsonValidation` → JSON schema registry;
 - `localizations` → localization data.
 
-TextMate grammars need a Blood tokenizer that models rule stacks, scope names, captures, injections, and embedded languages, plus a regex engine compatible with the grammar corpus. A Phase 4 coverage spike measures how much of the target grammar corpus the regex layer handles; unsupported regex features are reported per grammar, never papered over. Tokenization output feeds the same syntax decoration layer as built-in languages, and theme scope matching resolves token colors through the same style table.
+TextMate grammars need a Blood tokenizer that models rule stacks, scope names, captures, injections, and embedded languages, plus a regex engine compatible with the grammar corpus. The engine for the built-in languages comes in Phase 2, grammars from extensions in Phase 4. A coverage spike in Phase 2 measures how much of the target grammar corpus the regex layer handles; unsupported regex features are reported per grammar, never papered over. Tokenization output feeds the same syntax decoration layer as built-in languages, and theme scope matching resolves token colors through the same style table.
 
 ### 12.2 Extension host boundary (Phase 5)
 
