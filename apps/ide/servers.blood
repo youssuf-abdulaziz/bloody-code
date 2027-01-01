@@ -279,18 +279,18 @@ fn App.ask_trust(mut s: App, folder: str, title: str) {
     s.notify("Start the ${title} language server in ${short_folder(folder)}? Language servers find errors and give help. They can run code from this folder and those in it, so only start them if you trust all of it.", .AllowServers)
 }
 
-/// Takes the answer for the folder that was asked about, for now and for later.
-fn App.allow_servers(mut s: App, on: bool) {
-    let folder = std.mem.take(mut s.asked_folder)
+/// Takes an answer about a folder, for now and for later.
+fn App.allow_servers(mut s: App, folder: str, on: bool) {
     if folder.len() == 0u64 { return }
-    s.drop_remedy(.AllowServers)
+    // A question about another folder stays.
+    if is_within(s.asked_folder, folder) || same_folder(s.asked_folder, folder) { s.drop_question() }
     let trust = Trust { folder: folder.clone(), on }
     s.trusted = with_trust(s.trusted, trust.clone())
     let path = trust_path(s.session_file)
     if path.len() > 0u64 { s.jobs.push(.Trust { path, trust: move trust }) }
     s.heed_answer(folder, on)
     for n in 0u64..s.others.len() { s.change_places(n); s.heed_answer(folder, on); s.change_places(n) }
-    s.status = if on { "" } else { "Language servers are off in ${file_name(folder)}" }
+    s.status = if on { "Language servers may run in ${file_name(folder)}" } else { "Language servers are off in ${file_name(folder)}" }
 }
 
 /// Makes the server in use look at the answer about a folder, when one of its files is shown.
@@ -303,12 +303,21 @@ fn App.heed_answer(mut s: App, folder: str, on: bool) {
     s.stop_language()
 }
 
-/// Allows servers in the folder of the shown file, or turns them off there.
-fn App.decide_servers(mut s: App, on: bool) {
-    let i = s.active
-    if s.asked_folder.len() == 0u64 && s.serves(i) && s.language.lane != BLOOD_LANE { s.asked_folder = s.language.real.clone() }
-    if s.asked_folder.len() == 0u64 { s.status = "Open a file with a language server in the folder first"; return }
-    s.allow_servers(on)
+/// Takes the question away.
+fn App.drop_question(mut s: App) {
+    s.asked_folder = ""
+    s.drop_remedy(.AllowServers)
+}
+
+/// Carries out the command that allows servers in the folder of the shown file, or turns them off there.
+fn App.decide_servers(mut s: App) needs { std.sys.Fs, std.sys.Env } {
+    let .Some(on) = std.mem.take(mut s.decision) else { return }
+    let d = s.docs[s.active]
+    let root = s.tree.root.clone()
+    if d.lane() is .Some(lane) && lane != BLOOD_LANE { root = s.server_root(lane, d.path) ?? "" }
+    let folder = if root.len() > 0u64 { std.sys.Fs.resolve(root) ?? "" } else { "" }
+    if folder.len() == 0u64 { s.status = "Open a folder first"; return }
+    s.allow_servers(folder, on)
 }
 
 // Several servers: `language` is the one that the shown file belongs to, and `others` are the rest.

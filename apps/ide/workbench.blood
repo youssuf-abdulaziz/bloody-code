@@ -206,6 +206,8 @@ struct App {
     trusted: Vec<Trust> = []
     trusts_read: bool = false
     asked_folder: str = ""
+    /// A command that allows servers or turns them off, until it is carried out.
+    decision: Option<bool> = .None
     help: Help = Help {}
     suggest: Suggest = Suggest {}
     /// When a word of that list was clicked.
@@ -986,7 +988,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleProgram => { s.end_edit(false); s.toggle_panel(.Program); cmds.focus(s.focus_id()) }
         .ClosePanel => { s.show_panel(.Closed); cmds.focus(s.focus_id()) }
         .RestartLanguage => s.restart_language()
-        .AllowServers { on } => s.decide_servers(on)
+        .AllowServers { on } => { s.decision = .Some(on) }
         .Notice { act } => s.notice_act(act)
         .OpenLog => { if s.diary.path.len() > 0u64 { s.requests.push(.OpenDropped { paths: [s.diary.path.clone()] }) } }
         .AllFeatures => s.use_all_features()

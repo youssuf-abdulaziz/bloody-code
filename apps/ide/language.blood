@@ -336,7 +336,7 @@ fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
     let name = if lane == BLOOD_LANE { s.server_name() } else { "" }
     let run = s.next_run()
     let last = std.mem.replace(mut s.language, Language {})
-    s.language = Language { lane, run, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, asks: last.asks, out: move last.out, last_id: last.last_id }
+    s.language = Language { lane, run, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, asks: last.asks && last.root == root, out: move last.out, last_id: last.last_id }
     s.drop_marks(.None)
     let .Some(Launcher { program, args }) = s.launcher(root) else { s.language.out.push(.Stop); return }
     s.drop_remedy(.RestartLanguage { lane })
@@ -381,7 +381,7 @@ fn App.restart_language(mut s: App) {
     // Somebody who asks for a server may have changed their mind about the folder.
     if s.language.refused || s.language.phase == .Waiting {
         s.language.asks = true
-        if s.asked_folder == s.language.real { s.drop_remedy(.AllowServers) }
+        if s.asked_folder == s.language.real { s.drop_question() }
     }
     s.stop_language()
     s.language.warned = false
@@ -825,18 +825,25 @@ fn App.show_help(mut s: App, at: ide_text.Position, text: str) {
 
 /// Does what is due for the server in use.
 fn App.tend_server(mut s: App) needs { std.sys.Fs } {
-    if s.is_left_behind() { s.stop_language(); return }
+    if s.is_left_behind() {
+        if s.language.phase == .Waiting && s.asked_folder == s.language.real { s.drop_question() }
+        s.language.asks = false
+        s.stop_language()
+        return
+    }
     if s.language.phase == .Ready { s.compare_version(); s.tell_note(); s.tell_files() }
 }
 
 /// Does what is due for the servers. Returns true when something on screen changed.
 fn App.tend_language(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
     let status = s.status.clone()
+    let looked = s.language.has_looked()
+    s.decide_servers()
     s.choose_language()
     s.tend_server()
     for n in 0u64..s.others.len() { s.change_places(n); s.tend_server(); s.change_places(n) }
     if s.language.phase == .Ready { s.want_symbols() }
-    s.want_help() || status != s.status
+    s.want_help() || status != s.status || looked != s.language.has_looked()
 }
 
 /// The version of Blood that a project asks for, or an empty text.

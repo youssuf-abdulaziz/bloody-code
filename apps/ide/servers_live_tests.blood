@@ -9,7 +9,7 @@ fn Bench.try_server(mut b: Bench, beside: Beside, path: str) -> str needs { std.
     b.serve_all()
     b.frame()
     let _ = b.s.tend_language()
-    if b.s.asked_folder.len() > 0u64 { b.s.allow_servers(true) }
+    if b.s.asked_folder.len() > 0u64 { let folder = b.s.asked_folder.clone(); b.s.allow_servers(folder, true) }
     if !b.live(beside, .Marked) { return "${name}: no problems, ${b.s.language.why}${b.s.status}; " }
     let at: Option<ide_text.Position> = .None
     for i in 0u64..b.s.docs[b.s.active].buffer.line_count() {

@@ -25,6 +25,12 @@ fn web_project() -> Bench needs { std.sys.Fs } fails { std.sys.IoError } {
     b
 }
 
+/// Runs the command that allows servers, or the one that turns them off.
+fn Bench.decide(mut b: Bench, on: bool) needs { std.sys.Fs, std.sys.Env } {
+    update_one(mut b, .AllowServers { on })
+    b.s.decide_servers()
+}
+
 /// The servers that were started since the last time, by their lanes.
 fn Bench.starts(mut b: Bench) -> Vec<u64> {
     let out: Vec<u64> = []
@@ -216,23 +222,21 @@ test "an answer counts for every language, and can be changed" {
     provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
         let b = web_project()?
         let _ = b.s.tend_language()
-        update_one(mut b, .AllowServers { on: false })
+        b.decide(false)
         let _ = b.s.tend_language()
         assert b.s.language.phase == .Failed && b.s.language.refused
-        // A yes for a folder above does not go over a no that the user wants to look at again.
-        b.s.trusted = with_trust(b.s.trusted, Trust { folder: "/", on: true })
         b.s.restart_language()
         let _ = b.s.tend_language()
         assert b.starts().len() == 0u64 && b.s.language.phase == .Waiting && b.s.notices.len() == 1u64
         // Other messages do not push the question out.
         for text in ["one", "two", "three", "four"] { b.s.warn(text) }
         assert texts(b.s).contains("Start the TypeScript")
-        update_one(mut b, .AllowServers { on: true })
+        b.decide(true)
         let _ = b.s.tend_language()
         assert b.starts() == [1u64] && b.s.language.phase == .Starting
         // Turning them off ends the one that runs.
         b.hear(.Ready { utf8: true, version: "7.1.2", pulls: true })
-        update_one(mut b, .AllowServers { on: false })
+        b.decide(false)
         assert b.s.language.phase == .Off && b.s.language.out[b.s.language.out.len() - 1u64] is .Stop
         let _ = b.s.tend_language()
         assert b.starts().len() == 0u64 && b.s.language.phase == .Failed
@@ -242,7 +246,7 @@ test "an answer counts for every language, and can be changed" {
         b.s.language.refused = true
         b.s.language.real = "/web"
         b.s.turn_to_lane(TYPESCRIPT_LANE)
-        update_one(mut b, .AllowServers { on: true })
+        b.decide(true)
         b.s.turn_to_lane(6u64)
         assert b.s.language.phase == .Off
     }
@@ -279,5 +283,46 @@ test "a server ends when another folder is opened, and hears of every save" {
         b.s.tree.root = "/next"
         let _ = b.s.tend_language()
         assert b.s.problem_count() == 0u64 && b.s.language.phase == .Off
+    }
+}
+
+test "a yes for a folder above does not answer a question that the user wants to see again" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        put_file("/a/web/a.ts", "")?
+        put_typescript("/a/web/node_modules")?
+        let b = started(["/a/web/a.ts"])
+        b.s.tree.root = "/a/web"
+        b.s.trusted = [Trust { folder: "/a", on: true }, Trust { folder: "/a/web", on: false }]
+        b.s.trusts_read = true
+        let _ = b.s.tend_language()
+        assert b.s.language.phase == .Failed
+        b.s.restart_language()
+        let _ = b.s.tend_language()
+        assert b.starts().len() == 0u64 && b.s.language.phase == .Waiting
+    }
+}
+
+test "the commands for servers are about the shown file's folder, whatever was asked before" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        for closes in [true, false] {
+            let b = web_project()?
+            put_file("/evil/a.ts", "")?
+            put_typescript("/evil/node_modules")?
+            b.s.tree.root = "/evil"
+            b.s.open_path("/evil/a.ts")
+            let _ = b.s.tend_language()
+            assert b.s.asked_folder == "/evil" && b.s.notices.len() == 1u64
+            if closes { let id = b.s.notices[0].id; b.s.notice_act(.Close { id }) }
+            b.s.language.asks = true
+            b.s.tree.root = "/web"
+            b.s.select_tab(0u64)
+            b.decide(true)
+            assert b.s.trusted == [Trust { folder: "/web", on: true }] && b.s.status.contains("web")
+            // Asking about one folder again does not ask about another.
+            let _ = b.s.tend_language()
+            assert b.starts() == [1u64]
+            b.decide(false)
+            assert b.s.trusted == [Trust { folder: "/web", on: false }] && b.s.language.phase == .Off
+        }
     }
 }

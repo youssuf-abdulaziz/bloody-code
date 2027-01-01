@@ -112,11 +112,11 @@ fn App.notice_act(mut s: App, act: NoticeAct) {
     s.notices = move kept
     // The button that had the keyboard is gone.
     s.refocus = true
-    if refused { s.allow_servers(false) }
+    if refused { let folder = s.asked_folder.clone(); s.allow_servers(folder, false) }
     match chosen {
         .None => {}
         .RestartLanguage { lane } => { s.turn_to_lane(lane); s.restart_language() }
-        .AllowServers => s.allow_servers(true)
+        .AllowServers => { let folder = s.asked_folder.clone(); s.allow_servers(folder, true) }
         .OpenSettings => s.requests.push(.OpenSettings { project: false })
     }
 }
