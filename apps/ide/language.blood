@@ -120,6 +120,11 @@ struct Language {
     /// The user said no to this folder, and whether to ask them anew all the same.
     refused: bool = false
     asks: bool = false
+    /// It knows Vue files, and the questions of Vue's server that it was handed: our number, and theirs.
+    vue: bool = false
+    /// The user was told that it does not.
+    hinted: bool = false
+    forwarded: Vec<(u64, str)> = []
     /// It said something about problems by itself since it started.
     heard: bool = false
     /// It tells problems only when it is asked. These questions wait for an answer.
@@ -338,14 +343,15 @@ fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
     let last = std.mem.replace(mut s.language, Language {})
     s.language = Language { lane, run, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, asks: last.asks && last.root == root, out: move last.out, last_id: last.last_id }
     s.drop_marks(.None)
-    let .Some(Launcher { program, args }) = s.launcher(root) else { s.language.out.push(.Stop); return }
+    let .Some(Launcher { program, args, options, vue }) = s.launcher(root) else { s.language.out.push(.Stop); return }
+    s.language.vue = vue || lane == VUE_LANE
     s.drop_remedy(.RestartLanguage { lane })
     s.log(.Server, ["> ${if lane == BLOOD_LANE { "blood" } else { program.clone() }} ${std.text.join(args, " ")}   (in ${root})"])
     // A start is no news.
     s.logs[Log.Server.index()].unread = false
     s.language.phase = .Starting
     s.language.out.push(.Start { run: s.language.run, program, args, folder: root.clone() })
-    s.language.say(ide_lsp.initialize(root, s.language.process))
+    s.language.say(ide_lsp.initialize(root, s.language.process, options))
 }
 
 /// Starts the server when the shown file needs one, and again when another project or program is wanted.
@@ -391,9 +397,11 @@ fn App.restart_language(mut s: App) {
 
 /// Ends the server in use, and forgets what it said.
 fn App.stop_language(mut s: App) {
+    s.stop_vue()
     s.language.phase = .Off
     s.language.refused = false
     s.language.heard = false
+    s.language.forwarded.clear()
     s.language.forget_checks()
     // What the old one still says does not count.
     s.language.run = s.next_run()
@@ -576,7 +584,7 @@ fn App.go_to_definition(mut s: App, at: ide_text.Position) {
     if s.docs[i].large { s.status = "Going to a definition is off in large files"; return }
     if s.docs[i].lane() is .None { s.status = "No language server is known for this file"; return }
     let .Some(asked) = s.ask_about(word.start) else {
-        s.status = if !s.serves(i) { "The language server is still starting" } else { match s.language.phase { .Starting => "The ${s.language.title()} is still starting", .Waiting | .Failed => s.language.why.clone(), _ => "The ${s.language.title()} does not know this file" } }
+        s.status = if s.lacks_vue() { vue_hint() } else if !s.serves(i) { "The language server is still starting" } else { match s.language.phase { .Starting => "The ${s.language.title()} is still starting", .Waiting | .Failed => s.language.why.clone(), _ => "The ${s.language.title()} does not know this file" } }
         return
     }
     if s.language.jump is .Some(old) { s.language.say(ide_lsp.cancel(old.id)) }
@@ -737,6 +745,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
 
 fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
     if answer.body.len() > 0u64 { s.trace("Received", answer.body) }
+    if s.return_answer(answer.body) { return }
     match move answer.event {
         .Ready { utf8, version, pulls } => {
             s.language.version = version.clone()
@@ -785,6 +794,7 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
             s.language.say(ide_lsp.reply(id, method, items))
             if method == "workspace/diagnostic/refresh" && s.language.pulls { s.language.anew = true; s.language.heard = true }
         }
+        .Forwards { asks } => s.forward_asks(asks)
         .Complains { text } => {
             s.language.words = text.clone()
             s.log(.Server, [text.clone()])
@@ -801,6 +811,7 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
             s.note(.Error, "language server", "${lane_title(s.language.lane)}: stopped: ${why}")
             if s.language.jump is .Some(_) { s.status = "" }
             s.language.phase = .Failed
+            s.stop_vue()
             // It may only have refused to work here.
             s.language.out.push(.Stop)
             // What it wrote last says more than that it is gone.
@@ -841,8 +852,9 @@ fn App.tend_language(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
     s.decide_servers()
     s.choose_language()
     s.tend_server()
+    s.tend_vue()
     for n in 0u64..s.others.len() { s.change_places(n); s.tend_server(); s.change_places(n) }
-    if s.language.phase == .Ready { s.want_symbols() }
+    if s.language.phase == .Ready && !s.docs[s.active].is_vue() { s.want_symbols() }
     s.want_help() || status != s.status || looked != s.language.has_looked()
 }
 

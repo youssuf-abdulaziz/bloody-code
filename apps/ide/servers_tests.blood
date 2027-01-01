@@ -41,7 +41,7 @@ fn Bench.starts(mut b: Bench) -> Vec<u64> {
 }
 
 test "every language with a server has a name for it and a way to get it" {
-    for (path, lane, name) in [("a.ts", 1u64, "typescript"), ("a.tsx", 1u64, "typescriptreact"), ("a.mjs", 1u64, "javascript"), ("a.jsx", 1u64, "javascriptreact"), ("a.php", 2u64, "php"), ("a.py", 3u64, "python"), ("a.scss", 4u64, "scss"), ("a.html", 5u64, "html"), ("a.svelte", 6u64, "svelte"), ("a.go", 7u64, "go"), ("a.rs", 8u64, "rust"), ("a.cpp", 9u64, "cpp"), ("a.blood", 0u64, "blood")] {
+    for (path, lane, name) in [("a.ts", 1u64, "typescript"), ("a.tsx", 1u64, "typescriptreact"), ("a.mjs", 1u64, "javascript"), ("a.jsx", 1u64, "javascriptreact"), ("a.php", 2u64, "php"), ("a.py", 3u64, "python"), ("a.scss", 4u64, "scss"), ("a.html", 5u64, "html"), ("a.svelte", 6u64, "svelte"), ("a.go", 7u64, "go"), ("a.rs", 8u64, "rust"), ("a.cpp", 9u64, "cpp"), ("a.vue", 1u64, "vue"), ("a.blood", 0u64, "blood")] {
         let d = Document.new("/w/${path}", "")
         assert d.lane() == .Some(lane) && protocol_name(d.language_title()) == name
         assert lane < ide_lsp.LANES && lane_title(lane).len() > 0u64
@@ -324,5 +324,49 @@ test "the commands for servers are about the shown file's folder, whatever was a
             b.decide(false)
             assert b.s.trusted == [Trust { folder: "/web", on: false }] && b.s.language.phase == .Off
         }
+    }
+}
+
+test "Vue's server runs beside TypeScript's, and asks it through the app" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = web_project()?
+        put_file("/web/src/c.vue", "<template></template>\n")?
+        put_file("/web/node_modules/@vue/language-server/bin/vue-language-server.js", "")?
+        b.s.trusted = [Trust { folder: "/web", on: true }]
+        b.s.trusts_read = true
+        let _ = b.s.tend_language()
+        b.hear(.Ready { utf8: false, version: "", pulls: false })
+        b.s.open_path("/web/src/c.vue")
+        // TypeScript 7 runs here, which cannot learn Vue.
+        let _ = b.s.tend_language()
+        assert b.s.status == vue_hint() && !b.sent().contains("c.vue") && b.s.others.len() == 1u64
+        b.s.language.vue = true
+        let _ = b.s.tend_language()
+        assert b.sent().contains("\"languageId\":\"vue\"")
+        // Node is missing in this test, so the start is done by hand.
+        b.s.turn_to_lane(VUE_LANE)
+        b.s.language.phase = .Starting
+        b.s.language.vue = true
+        b.s.language.root = "/web"
+        b.s.language.run = 50u64
+        b.hear(.Ready { utf8: false, version: "", pulls: false })
+        assert b.sent().contains("c.vue")
+        b.hear(.Forwards { asks: [ide_lsp.Forward { id: "7", command: "_vue:x", args: "{}" }] })
+        b.s.turn_to_lane(TYPESCRIPT_LANE)
+        let id = b.s.language.forwarded[0].0
+        assert b.sent().contains("typescript.tsserverRequest")
+        b.s.hear_server(ide_lsp.Answer { run: b.s.language.run, event: .Nothing { id }, body: "{\"id\":${id},\"result\":{\"body\":[1]}}" })
+        assert b.s.language.forwarded.len() == 0u64
+        b.s.turn_to_lane(VUE_LANE)
+        assert b.sent().contains("[[7,[1]]]")
+        // Problems of both are listed.
+        b.hear(.Problems { uri: "file:///web/src/c.vue", version: .None, problems: [problem(0, 0, 2, "style")] })
+        b.s.turn_to_lane(TYPESCRIPT_LANE)
+        b.hear(.Problems { uri: "file:///web/src/c.vue", version: .None, problems: [problem(0, 1, 3, "type")] })
+        assert b.marks().len() == 2u64
+        // One does not stay without the other.
+        b.s.restart_language()
+        b.s.turn_to_lane(VUE_LANE)
+        assert b.s.language.phase == .Off && b.s.language.out[b.s.language.out.len() - 1u64] is .Stop && b.s.problem_count() == 0u64
     }
 }

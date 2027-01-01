@@ -85,7 +85,7 @@ test "a flat list of symbols is read, and pictures are left out of help" {
 test "text in a message is written as JSON" {
     let c = std.json.Cursor.new(std.bytes.of_str(did_open("u", "blood", 1u64, "a\"\n\té")))
     assert c.field("params")?.field("textDocument")?.field("text")?.as_str()? == "a\"\n\té"
-    let i = std.json.Cursor.new(std.bytes.of_str(initialize("/a", 4u64)))
+    let i = std.json.Cursor.new(std.bytes.of_str(initialize("/a", 4u64, "")))
     assert i.field("params")?.field("rootUri")?.as_str()? == "file:///a"
 }
 
@@ -131,7 +131,7 @@ test "a server runs beside us, and its end is told" {
 
 test "a message is summed up without what is in it" {
     assert summary(did_open("u", "blood", 1u64, "secret")) == "notification textDocument/didOpen"
-    assert summary(initialize("/a", 4u64)) == "request initialize (1)"
+    assert summary(initialize("/a", 4u64, "")) == "request initialize (1)"
     assert summary("{\"id\":3,\"error\":{\"message\":\"no\"}}") == "error (3)"
     assert summary("{\"id\":3,\"result\":[]}") == "answer (3)" && summary("{") == "something that is not a message"
 }
@@ -168,6 +168,18 @@ test "a server that only answers about problems is known, and its answer read" {
     let .Report { id, problems } = Event.read("{\"id\":8,\"result\":{\"kind\":\"full\",\"items\":[{\"range\":${spot},\"severity\":2,\"message\":\"m\"}]}}")? else { assert false; return }
     assert id == 8u64 && problems.len() == 1u64 && problems[0].severity == 2u64
     assert Event.read("{\"id\":8,\"result\":{\"kind\":\"unchanged\",\"resultId\":\"a\"}}")? is .Nothing { id: 8u64 }
+}
+
+test "questions of Vue's server go to TypeScript's and back" {
+    let one = "[3,\"_vue:projectInfo\",{\"file\":\"/a\"}]"
+    for params in [one, "[${one}]"] {
+        let .Forwards { asks } = Event.read("{\"method\":\"tsserver/request\",\"params\":${params}}")? else { assert false; return }
+        assert asks == [Forward { id: "3", command: "_vue:projectInfo", args: "{\"file\":\"/a\"}" }]
+        assert forward(9u64, asks[0]).contains("\"arguments\":[\"_vue:projectInfo\",{\"file\":\"/a\"}]")
+    }
+    assert answered("{\"id\":9,\"result\":{}}") == .Some(9u64) && answered("{\"id\":9,\"method\":\"x\"}") is .None && answered("{") is .None
+    assert forwarded("3", "{\"id\":9,\"result\":{\"success\":true,\"body\":{\"a\":1}}}").ends_with("\"params\":[[3,{\"a\":1}]]}")
+    for bad in ["{\"id\":9,\"error\":{}}", "{\"id\":9,\"result\":null}", "{"] { assert forwarded("3", bad).ends_with("[[3,null]]}") }
 }
 
 test "a place that no text has does not overflow" {

@@ -383,6 +383,7 @@ fn App.symbols_message(s: App) -> str {
     if d.symbols.list.len() > 0u64 { return "No matching symbols" }
     if d.large { return "Symbols are off in large files" }
     if d.lane() is .None { return "No language server is known for this file" }
+    if s.lacks_vue() { return vue_hint() }
     if !s.serves(s.active) { return "Reading the file…" }
     let known = s.language.told_at(d.id) is .Some(_)
     match s.language.phase {
