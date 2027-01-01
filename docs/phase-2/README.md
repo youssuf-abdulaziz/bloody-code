@@ -14,7 +14,7 @@ What `main` does in a file of each language; version 0.1.1 has colors only for t
 |---|---|---|---|
 | JavaScript, TypeScript, React (`.jsx`, `.tsx`) | Yes | No | No |
 | Vue, Svelte | Yes | No | No |
-| PHP | Yes, in Blade only the HTML and PHP | No | No |
+| PHP | Yes, in Blade only the HTML and the PHP in tags or between `@php` and `@endphp` | No | No |
 | HTML, XML, CSS, SCSS, Less, Markdown | Yes | No | No |
 | Python, Rust, C, C++, Kotlin, Swift, SQL, shell, JSON, YAML, TOML | Yes | No | No |
 | Go, Java, C#, Ruby, Dart, Scala, Groovy, Lua, PowerShell | Yes | No | No |

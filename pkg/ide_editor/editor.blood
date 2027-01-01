@@ -188,6 +188,22 @@ pub fn HighlightCache.part_before(c: HighlightCache, line: u64) -> ide_syntax.Pa
     if line > c.valid || line >= c.states.len() || !c.states[line].is_mixed() { .Own } else { c.states[line].next_part() }
 }
 
+/// How the line before `line` ends, for what is typed there.
+pub fn HighlightCache.ending_before(c: HighlightCache, line: u64) -> ide_syntax.Ending {
+    if line <= c.valid && line < c.states.len() { c.states[line].ending() } else { .Unknown }
+}
+
+/// What the place at `col` in `line`, whose text is `text`, belongs to in a file with several languages.
+pub fn HighlightCache.part_at(c: HighlightCache, line: u64, text: str, col: u64) -> ide_syntax.Part {
+    let part = c.part_before(line)
+    // A line this long has no code that people type.
+    if part == .Own || col > 100_000u64 { return part }
+    let l = c.states[line].clone()
+    let spans: Vec<syntax.Span> = []
+    ide_syntax.lex_line(mut l, text[..col], mut spans)
+    l.next_part()
+}
+
 fn HighlightCache.resize_storage(mut c: HighlightCache, count: u64) {
     while c.spans.len() > count {
         let _ = c.spans.pop() ?? Vec.new<syntax.Span>()

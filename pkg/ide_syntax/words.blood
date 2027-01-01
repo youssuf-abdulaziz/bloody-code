@@ -2,7 +2,7 @@ namespace ide_syntax
 
 /// The languages that `code.blood` knows.
 @derive(Copy, Eq, Show)
-enum Tongue { Php, Go, Java, CSharp, Ruby, Dart, Scala, Groovy, Lua, PowerShell }
+enum Tongue { Php, Go, Java, CSharp, Ruby, Dart, Scala, Groovy, Lua, PowerShell, Make }
 
 fn is_php_word(w: str) -> bool {
     match w {
@@ -81,6 +81,7 @@ fn Tongue.reserves(t: Tongue, w: str) -> bool {
         .Groovy => is_groovy_word(w)
         .Lua => is_lua_word(w)
         .PowerShell => is_powershell_word(w.lower())
+        .Make => match w { "ifeq" | "ifneq" | "ifdef" | "ifndef" | "else" | "endif" | "include" | "define" | "endef" | "export" | "unexport" | "override" | "vpath" => true, _ => false }
     }
 }
 

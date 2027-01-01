@@ -393,3 +393,39 @@ test "comments and quotes follow the part of a file the caret is in" {
     assert d.buffer.line(2u64) == "// $$a = ''"
     for (path, title) in [("/a.vue", "Vue"), ("/a.blade.php", "PHP"), ("/Dockerfile", "Dockerfile"), ("/.env.local", "Dotenv"), ("/tsconfig.json", "JSON"), ("/a.tsx", "TypeScript JSX"), ("/Gemfile", "Ruby"), ("/a.cs", "C#"), ("/x.unknown", "Plain Text")] { assert Document.new(path, "").language_title() == title }
 }
+
+test "Enter keeps the indentation after strings and attributes of any language" {
+    for (path, before, line, col) in [
+        ("/a.vue", "<template>\n  <a\n", "    :key=\"item.id\"", 4u64), ("/a.vue", "<script>\n", "  import { ref } from 'vue'", 2u64), ("/a.html", "<p\n", "    class=\"flex", 4u64),
+        ("/a.html", "<p class=\"a\n", "      items", 6u64), ("/a.php", "<p\n", "    class=\"<?= $$b ?>\"", 4u64), ("/a.php", "<script>\n", "    var u = '<?= $$u ?>';", 4u64),
+        ("/a.ps1", "", "    $$p = 'C:\\x\\'", 4u64), ("/a.cs", "", "    var a = @\"C:\\x\\\"", 4u64), ("/a.rb", "", "    x = <<~SQL", 4u64),
+    ] {
+        let d = Document.new(path, "${before}${line}")
+        d.caret = pos(d.buffer.line_count() - 1u64, line.len())
+        d.anchor = d.caret
+        d.new_line()
+        assert d.caret.col == col
+    }
+}
+
+test "quotes close in the code of a page, and comments fit it" {
+    for (path, text, line, col) in [
+        ("/a.php", "<p><?= $$row[] ?></p>", 0u64, 12u64), ("/a.php", "<?php echo ", 0u64, 11u64), ("/a.blade.php", "@section()", 0u64, 9u64), ("/a.astro", "---\nimport A from ", 1u64, 14u64), ("/a.html", "<p class=", 0u64, 9u64),
+    ] {
+        let d = Document.new(path, text)
+        d.caret = pos(line, col)
+        d.anchor = d.caret
+        d.type_char("'")
+        assert d.buffer.text().len() == text.len() + 2u64
+    }
+    for (path, text, line, want) in [("/a.blade.php", "@php\n$$a = 1;\n@endphp", 1u64, "// $$a = 1;"), ("/a.astro", "---\na()\n---", 1u64, "// a()"), ("/a.php", "<?php\na();", 0u64, "// <?php")] {
+        let d = Document.new(path, text)
+        d.caret = pos(line, 0u64)
+        d.anchor = if line == 0u64 { pos(1u64, 4u64) } else { d.caret }
+        d.toggle_comment()
+        assert d.buffer.line(line) == want
+        if line == 0u64 { assert d.buffer.line(1u64) == "// a();" }
+        d.toggle_comment()
+        assert d.buffer.text() == text
+    }
+}

@@ -318,3 +318,59 @@ test "a long line of open marks does not take long" {
         assert std.perf.now_ns() - from < 1_000_000_000u64
     }
 }
+
+test "a string with quotes, code or a pattern in it does not go on in the next line" {
+    let wrong = ""
+    for (language, line) in [
+        ("cs", "var q = \"a\".Replace(@\"\"\"\", \"\");"), ("cs", "var q = @\"\"\"C:\\a b\"\" /x\";"), ("cs", "var q = $$\"{a[\"x\"]} {{ it's\" + $$@\"{b}\";"),
+        ("rb", "  validates :a, format: { with: /\\A[^\"]+\\z/ }"), ("rb", "x = { :format => /['\"]/ }"), ("rb", "a = %q(it's (not) b) + %w[a' b].x"), ("rb", "a = %r{^['\"]?x}"), ("rb", "puts \"a #{ok ? \"it's\" : \"no\"} b\""),
+        ("ps1", "$$x = $$y.Replace(\"`\"\", \"\")"), ("ps1", "$$x = 'C:\\x\\'"), ("ps1", "$$x = \"$$($$a[\"b\"]) c\""), ("makefile", "$$(error Don't do that)"),
+        ("groovy", "if (name ==~ /src\\/*/) {"), ("groovy", "a = \"$${b(\"it's\")}\""), ("dart", "var a = '$${b['c']}';"), ("ini", "; it's a comment"),
+        ("php", "<?php $$a = \"{$$b[\"c\"]} d\";"),
+    ] {
+        let l = start(language)
+        let spans: Vec<syntax.Span> = []
+        lex_line(mut l, line, mut spans)
+        covers(line, spans)
+        if l.ending() != .Closed { wrong.push("${language}: ${line}; ") }
+    }
+    assert wrong == ""
+    assert tone("rb", "x = <<~sql\n  don't\nsql\ndef after; end", "", "def") == .Keyword
+    assert tone("rb", "x = %w[a\n  b]\ndef after; end", "", "b]") == .StringLit
+    assert tone("rb", "x = a % (b)", "", "(b") == .Punctuation
+}
+
+test "PHP in a string of a script or a style does not end the string" {
+    let text = "<script>\nvar url = '<?= base_url(\"x\") ?>'; alert(1);\ngo(\"<?php echo $$u; ?>\", 1);\nlet b = <?= 1 ?> + 2; // <?= 3 ?> c\n</script><style>\n.a { background: url('<?= $$u ?>'); color: red; }\n.b { top: 0 }\n</style>"
+    assert tone("php", text, "", "base_url") == .Function
+    assert tone("php", text, "?>'", ";") == .Punctuation
+    assert tone("php", text, "", "alert") == .Function
+    assert tone("php", text, "?>\", ", "1") == .Number
+    assert tone("php", text, "1 ?> + ", "2") == .Number
+    assert tone("php", text, "3 ?>", " c") == .Comment
+    assert tone("php", text, "", "color") == .Property
+    assert tone("php", text, "", ".b") == .Type
+    assert tone("php", text, "", "top") == .Property
+    assert tone("php", "<script>\nlet a = '<?php\necho 1; ?>'; b(2)\n</script><p>x", "</", "p>") == .Keyword
+}
+
+test "templates have code in braces, between marks and in indented styles" {
+    let text = "{#if a > 1}\n<button on:click={() => { count += 1 }} class=\"big\" disabled={a > 1}>{count + 2} it</button>\n{/if}"
+    assert tone("svelte", text, "", "#if") == .Keyword
+    assert tone("svelte", text, "+= ", "1") == .Number
+    assert tone("svelte", text, "", "class") == .Property
+    assert tone("svelte", text, "", "disabled") == .Property
+    assert tone("svelte", text, "count + ", "2") == .Number
+    assert tone("svelte", text, "2}", "it") == .Plain
+    assert tone("astro", "---\nimport A from 'a'\n---\n<A x={1} />", "", "import") == .Keyword
+    assert tone("astro", "---\nimport A from 'a'\n---\n<A x={1} />", "", "A x") == .Type
+    assert tone("php", "<p>\n@php\n  $$a = 1;\n@endphp\n<b>", "", "$$a") == .Variable
+    assert tone("php", "<p>\n@php\n  $$a = 1;\n@endphp\n<b>", "<", "b>") == .Keyword
+    assert tone("md", "```php\nfunction a() { return '<b>'; }\n```", "", "function") == .Keyword
+    let sass = ".a\n  color: red\n  &:hover\n    top: 1px\nli\n  left: 0"
+    assert tone("sass", sass, "", "color") == .Property
+    assert tone("sass", sass, "", "top") == .Property
+    assert tone("sass", sass, "1px", "li") == .Keyword || tone("sass", sass, "", "li") == .Keyword
+    assert tone("vue", "<style lang=\"sass\">\n${sass}\n</style>", "", "left") == .Property
+    assert tone("ini", "[a]\nb = 1", "", "b") == .Property
+}

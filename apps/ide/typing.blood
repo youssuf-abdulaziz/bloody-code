@@ -70,7 +70,7 @@ fn Document.in_text(d: Document) -> bool {
         .Comment => inside || !(line[..at.col].ends_with("*/") || line[..at.col].ends_with("-->"))
         .StringLit => {
             if inside || at.col < line.len() { return inside }
-            if d.cache.is_open_before(at.line + 1u64) { return true }
+            match d.cache.ending_before(at.line + 1u64) { .Open | .Indented | .Cut => { return true }, .Closed => { return false }, .Unknown => {} }
             // The end of a string that began on a line before.
             if d.cache.is_open_before(at.line) && d.string_start(line) == 0u64 { return false }
             !d.string_ends(line)
@@ -193,14 +193,13 @@ fn Document.wants_closer(d: Document, b: u8, next: u8) -> bool {
     if d.in_text() { return false }
     if !is_quote(b) { return true }
     if d.language.len() == 0u64 { return false }
-    let prose = d.comment_at(d.caret.line).1 == " -->"
+    // Markdown has more apostrophes than quotes.
+    if d.cache.part_at(d.caret.line, d.buffer.line(d.caret.line), d.caret.col) is .Own && comment_of(d.path, d.language).1 == " -->" { return false }
     // Rust has lifetimes, such as `'a`.
     if b == '\'' && d.language.lower() == "rs" { return false }
     let at = d.caret
-    if at.col == 0u64 { return !prose }
+    if at.col == 0u64 { return true }
     let before = d.buffer.line(at.line).byte(at.col - 1u64)
-    // Text has apostrophes, and only what an attribute says is quoted.
-    if prose { return before == '=' && d.cache.part_before(at.line) is .Markup }
     !is_word_byte(before) && before != b && before != '\\'
 }
 
@@ -287,7 +286,8 @@ fn Document.new_line(mut d: Document) {
         if more { add.push(" ") }
     } else if in_text {
         // Spaces would become a part of a string.
-        if d.cache.tone_at(at.line, at.col - 1u64) == .StringLit { add = "\n" }
+        let harmless = d.cache.part_before(at.line) is .Markup || d.cache.ending_before(at.line) is .Indented || d.cache.ending_before(at.line + 1u64) is .Indented
+        if !harmless && d.cache.tone_at(at.line, at.col - 1u64) == .StringLit { add = "\n" }
     } else {
         let n = head.len()
         while n > 0u64 && is_blank(head.byte(n - 1u64)) { n -= 1u64 }
@@ -417,9 +417,9 @@ fn comment_of(path: str, language: str) -> (str, str) {
     let name = file_name(path).lower()
     if name == "dockerfile" || name == "makefile" || name == ".gitignore" || name.starts_with(".env") { return ("#", "") }
     match language.lower() {
-        "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "ksh" | "toml" | "yaml" | "yml" | "rb" | "pl" | "r" | "ps1" | "psm1" | "rake" | "gemspec" | "ruby" | "python" | "graphql" | "gql" | "mk" | "cmake" | "conf" | "ini" | "env" | "cfg" | "properties" | "editorconfig" | "ex" | "exs" | "nix" | "dockerfile" | "makefile" => ("#", "")
+        "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "ksh" | "toml" | "yaml" | "yml" | "rb" | "pl" | "r" | "ps1" | "psm1" | "rake" | "gemspec" | "ru" | "psd1" | "dotenv" | "mak" | "ruby" | "python" | "graphql" | "gql" | "mk" | "cmake" | "conf" | "ini" | "env" | "cfg" | "properties" | "editorconfig" | "ex" | "exs" | "nix" | "dockerfile" | "makefile" => ("#", "")
         "sql" | "lua" | "hs" | "elm" => ("--", "")
-        "html" | "htm" | "xhtml" | "xml" | "svg" | "xaml" | "xsl" | "xsd" | "csproj" | "plist" | "md" | "mdx" | "markdown" | "vue" | "svelte" | "astro" | "hbs" | "handlebars" | "ejs" => ("<!-- ", " -->")
+        "html" | "htm" | "xhtml" | "xml" | "svg" | "xaml" | "xsl" | "xsd" | "csproj" | "fsproj" | "vbproj" | "props" | "targets" | "resx" | "xslt" | "wsdl" | "rss" | "atom" | "plist" | "md" | "mdx" | "markdown" | "vue" | "svelte" | "astro" | "hbs" | "handlebars" | "ejs" => ("<!-- ", " -->")
         "css" | "pcss" => ("/* ", " */")
         "bat" | "cmd" => ("rem", "")
         _ => ("//", "")
@@ -429,6 +429,9 @@ fn comment_of(path: str, language: str) -> (str, str) {
 /// What a comment starts with on this line, and what ends it. A page, a Vue file and a PHP file have several
 /// languages in them.
 fn Document.comment_at(d: Document, line: u64) -> (str, str) {
+    let text = d.buffer.line(line).trim().clone()
+    // The first line of a PHP file, also when it is a comment already.
+    if (text.starts_with("<?php") || text.starts_with("// <?php")) && !text.contains("?>") { return ("//", "") }
     match d.cache.part_before(line) {
         .Own => comment_of(d.path, d.language)
         .Markup => ("<!-- ", " -->")

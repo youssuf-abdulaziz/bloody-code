@@ -22,11 +22,13 @@ fn Lexer.lex_markup(mut l: Lexer, line: str, i: u64, mut out: Vec<syntax.Span>) 
 }
 
 fn Lexer.lex_until(mut l: Lexer, line: str, i: u64, mark: str, tone: syntax.Tone, mut out: Vec<syntax.Span>) -> u64 {
-    let e = line.len()
-    if find_mark(line, i, mark) is .Some(k) { e = k + mark.len(); l.place = .Text }
-    // PHP runs also in a comment of the page.
-    let k = i
-    while k < e { if l.php_at(line, k) { l.place = if tone == .Comment { .Comment } else { .Cdata }; e = k; break }; k += 1u64 }
+    let e = i
+    while e < line.len() {
+        if is_at(line, e, mark) { e += mark.len(); l.place = .Text; break }
+        // PHP runs also in a comment of the page.
+        if l.php_at(line, e) { break }
+        e += 1u64
+    }
     put(mut out, i, e, tone)
     e
 }
@@ -35,6 +37,20 @@ fn Lexer.lex_until(mut l: Lexer, line: str, i: u64, mark: str, tone: syntax.Tone
 fn Lexer.lex_expression(mut l: Lexer, line: str, i: u64, mut out: Vec<syntax.Span>) -> u64 {
     let n = line.len()
     let e = i
+    if l.end == '{' {
+        while e < n {
+            let b = line.byte(e)
+            if b == '"' || b == '\'' || b == '`' { let (k, closed) = text_end(line, e + 1u64, b, '\\', 0u8); if closed { e = k; continue } }
+            if b == '{' && l.braces < 255u8 { l.braces += 1u8 }
+            if b == '}' { l.braces -= 1u8; if l.braces == 0u8 { break } }
+            e += 1u64
+        }
+        if e > i { lex_known(mut l.known, line, i, e, mut out) }
+        if e == n { return n }
+        put(mut out, e, e + 1u64, .Punctuation)
+        l.place = if l.in_tag { .Tag } else { .Text }
+        return e + 1u64
+    }
     while e < n && !(if l.end == '}' { line.byte(e) == '}' && byte_at(line, e + 1u64) == '}' } else { line.byte(e) == l.end }) { e += 1u64 }
     if e > i { lex_known(mut l.known, line, i, e, mut out) }
     if e == n { return n }
@@ -44,7 +60,8 @@ fn Lexer.lex_expression(mut l: Lexer, line: str, i: u64, mut out: Vec<syntax.Spa
     e + 1u64
 }
 
-fn Lexer.start_expression(mut l: Lexer, end: u8) { l.place = .Expression; l.end = end; l.known = syntax.start("ts") }
+/// `end` is the quote that ends the code, `}` for `}}`, and `{` for one `}` that closes the first brace.
+fn Lexer.start_expression(mut l: Lexer, end: u8) { l.place = .Expression; l.end = end; l.braces = 1u8; l.in_tag = false; l.known = syntax.start(if l.kind == .Braces { "tsx" } else { "ts" }) }
 
 fn Lexer.lex_between(mut l: Lexer, line: str, i: u64, mut out: Vec<syntax.Span>) -> u64 {
     let n = line.len()
@@ -71,7 +88,7 @@ fn Lexer.lex_between(mut l: Lexer, line: str, i: u64, mut out: Vec<syntax.Span>)
             l.opens = .Nothing
             if next != '/' && l.kind != .Xml {
                 let name = line[from..e].lower()
-                if name == "script" { l.opens = .Script; l.script = 0u8 } else if name == "style" { l.opens = .Style; l.more = false }
+                if name == "script" { l.opens = .Script; l.script = 0u8 } else if name == "style" { l.opens = .Style; l.more = false; l.script = 0u8 }
             }
             return e
         }
@@ -79,12 +96,19 @@ fn Lexer.lex_between(mut l: Lexer, line: str, i: u64, mut out: Vec<syntax.Span>)
         return i + 1u64
     }
     if l.kind == .Vue && b == '{' && next == '{' { put(mut out, i, i + 2u64, .Punctuation); l.start_expression('}'); return i + 2u64 }
+    if l.kind == .Braces && b == '{' {
+        put(mut out, i, i + 1u64, .Punctuation)
+        l.start_expression('{')
+        // `{#if ...}`, `{:else}`, `{/if}` and `{@html ...}` of Svelte.
+        if next == '#' || next == ':' || next == '/' || next == '@' { let e = word_end(line, i + 2u64); if e > i + 2u64 { put(mut out, i + 1u64, e, .Keyword); return e } }
+        return i + 1u64
+    }
     if b == '&' {
         let e = if next == '#' { word_end(line, i + 2u64) } else { word_end(line, i + 1u64) }
         if byte_at(line, e) == ';' { put(mut out, i, e + 1u64, .Constant); return e + 1u64 }
     }
     let e = i + 1u64
-    while e < n && line.byte(e) != '<' && line.byte(e) != '&' && !(l.kind == .Vue && line.byte(e) == '{') { e += 1u64 }
+    while e < n && line.byte(e) != '<' && line.byte(e) != '&' && !((l.kind == .Vue || l.kind == .Braces) && line.byte(e) == '{') { e += 1u64 }
     put(mut out, i, e, .Plain)
     e
 }
@@ -92,13 +116,13 @@ fn Lexer.lex_between(mut l: Lexer, line: str, i: u64, mut out: Vec<syntax.Span>)
 /// The value of an attribute from `at`, without quotes.
 fn value_at(line: str, at: u64) -> str {
     let quote = byte_at(line, at)
-    if quote == '"' || quote == '\'' { let (e, closed) = text_end(line, at + 1u64, quote, true); return if closed { line[at + 1u64..e - 1u64].lower() } else { "" } }
+    if quote == '"' || quote == '\'' { let (e, closed) = text_end(line, at + 1u64, quote, '\\', 0u8); return if closed { line[at + 1u64..e - 1u64].lower() } else { "" } }
     line[at..name_end(line, at)].lower()
 }
 
 /// Takes note of what the attributes of a script or style say about its language.
 fn Lexer.note_language(mut l: Lexer, name: str, value: str) {
-    if l.opens == .Style { if name == "lang" { l.more = value != "css" }; return }
+    if l.opens == .Style { if name == "lang" { l.more = value != "css"; l.script = if value == "sass" { SASS } else { 0u8 } }; return }
     if name != "lang" && name != "type" { return }
     l.script = match value {
         "ts" | "typescript" | "text/typescript" => 1u8
@@ -119,10 +143,11 @@ fn Lexer.lex_tag(mut l: Lexer, line: str, i: u64, mut out: Vec<syntax.Span>) -> 
     if b == '>' {
         put(mut out, i, i + 1u64, .Punctuation)
         l.place = .Text
-        if l.opens == .Script { l.part = .Script; l.known = syntax.start(script_name(l.script)) } else if l.opens == .Style { l.part = .Style; l.style = Style {} }
+        if l.opens == .Script { l.part = .Script; l.known = syntax.start(script_name(l.script)) } else if l.opens == .Style { l.part = .Style; l.style = Style { lines: l.script == SASS } }
         l.opens = .Nothing
         return i + 1u64
     }
+    if b == '{' && l.kind == .Braces { put(mut out, i, i + 1u64, .Punctuation); l.start_expression('{'); l.in_tag = true; return i + 1u64 }
     if b == '"' || b == '\'' { l.place = .Value; l.end = b; put(mut out, i, i + 1u64, .StringLit); return i + 1u64 }
     if b == '=' { put(mut out, i, i + 1u64, .Operator); return i + 1u64 }
     // A value without quotes.

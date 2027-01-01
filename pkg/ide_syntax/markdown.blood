@@ -14,6 +14,8 @@ fn Lexer.change_to(mut l: Lexer, language: str, fence: u8, fence_len: u64) {
     let inner = start(language)
     // Markdown in Markdown stays without colors.
     if inner.text { inner = plain() }
+    // Most examples leave `<?php` out.
+    if inner.kind == .Php { inner.part = .Php }
     inner.text = true
     inner.fence = fence
     inner.fence_len = std.num.min<u64>(fence_len, 255u64).to_u8()
