@@ -79,6 +79,8 @@ fn all_prefs() -> Vec<Pref> {
         Pref { key: "editor.insertSpaces", group: "Editor", name: "Insert Spaces", about: "Tab writes spaces in files that do not show their own indentation.", control: .Switch }
         Pref { key: "editor.lineNumbers", group: "Editor", name: "Line Numbers", about: "Numbers beside the lines.", control: .Choice { options: [("On", "\"on\""), ("Off", "\"off\"")] } }
         Pref { key: "editor.wordWrap", group: "Editor", name: "Word Wrap", about: "Goes on with a long line below it. It is remembered, but does nothing yet.", control: .Choice { options: [("Off", "\"off\""), ("On", "\"on\"")] } }
+        Pref { key: "editor.cursorBlinking", group: "Editor", name: "Cursor Blinking", about: "Whether the text cursor blinks. It stands still while you type, and when the system asks for less motion.", control: .Choice { options: [("On", "\"blink\""), ("Off", "\"solid\"")] } }
+        Pref { key: "editor.cursorStyle", group: "Editor", name: "Cursor Style", about: "The shape of the text cursor.", control: .Choice { options: [("Line", "\"line\""), ("Thin Line", "\"line-thin\""), ("Block", "\"block\""), ("Block Outline", "\"block-outline\""), ("Underline", "\"underline\""), ("Thin Underline", "\"underline-thin\"")] } }
         Pref { key: "files.eol", group: "Files", name: "Line Endings", about: "For new files. Automatic is what the system uses.", control: .Choice { options: [("Automatic", "\"auto\""), ("LF", "\"\\n\""), ("CRLF", "\"\\r\\n\"")] } }
         Pref { key: "files.encoding", group: "Files", name: "Encoding", about: "For new files.", control: .Choice { options: [("UTF-8", "\"utf8\""), ("UTF-8 with BOM", "\"utf8bom\"")] } }
         Pref { key: "files.trimTrailingWhitespace", group: "Files", name: "Trim Trailing Whitespace", about: "Removes spaces at the ends of lines when saving.", control: .Switch }
@@ -102,6 +104,8 @@ fn Settings.value_of(s: Settings, key: str) -> str {
         "editor.insertSpaces" => "${s.spaces}"
         "editor.lineNumbers" => if s.numbers { "\"on\"" } else { "\"off\"" }
         "editor.wordWrap" => if s.wrap { "\"on\"" } else { "\"off\"" }
+        "editor.cursorBlinking" => if s.blinks { "\"blink\"" } else { "\"solid\"" }
+        "editor.cursorStyle" => match s.caret { .Line => "\"line\"", .LineThin => "\"line-thin\"", .Block => "\"block\"", .BlockOutline => "\"block-outline\"", .Underline => "\"underline\"", .UnderlineThin => "\"underline-thin\"" }
         "files.eol" => match s.crlf { .None => "\"auto\"", .Some(crlf) => if crlf { "\"\\r\\n\"" } else { "\"\\n\"" } }
         "files.encoding" => if s.bom { "\"utf8bom\"" } else { "\"utf8\"" }
         "files.trimTrailingWhitespace" => "${s.trim}"

@@ -30,6 +30,8 @@ int64_t ide_dialog_light(void) { return -1; }
 
 int64_t ide_dialog_still(void) { return -1; }
 
+int64_t ide_dialog_caret_beat(void) { return -1; }
+
 #ifndef __linux__
 int64_t ide_dialog_show_icon(void) { return -1; }
 #endif

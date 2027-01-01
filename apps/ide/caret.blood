@@ -1,0 +1,71 @@
+namespace ide
+
+// The blinking of the text caret. The window is only drawn again when the caret comes or goes, so an idle
+// window still does nothing in between, and one without the keyboard nothing at all.
+
+/// Half a blink in milliseconds, when the system does not say.
+const CARET_BEAT_MS: u64 = 500u64
+
+/// What the caret was at the last turn. Any change of it starts the blinking again.
+@derive(Copy, Eq)
+struct CaretSeen {
+    doc: u64
+    at: ide_text.Position
+    revision: u64
+    state: ide_editor.CaretState
+}
+
+struct Blink {
+    /// Milliseconds the caret is shown and then hidden, or 0 when it stands still.
+    beat: u64 = CARET_BEAT_MS
+    /// When it was last changed, and what it was then.
+    from: u64 = 0
+    seen: Option<CaretSeen> = .None
+    hidden: bool = false
+    /// What has the keyboard. `App.focus` stays on the editor while one of the buttons has it.
+    keys: ui.Id = ui.Id.none()
+}
+
+/// Whether what is typed now goes into the text.
+fn App.types_here(s: App) -> bool { s.in_front && s.blink.keys == pane_id(.Editor) && s.focus_id() == pane_id(.Editor) }
+
+fn App.caret_state(s: App) -> ide_editor.CaretState {
+    if s.carry is .Some(_) { return .Shown }
+    if !s.types_here() { .Away } else if s.blink.hidden { .Hidden } else { .Shown }
+}
+
+fn App.caret_blinks(s: App) -> bool {
+    if !s.settings.blinks || s.blink.beat == 0u64 || s.still || s.carry is .Some(_) || s.welcome() || !s.types_here() { return false }
+    let d = s.docs[s.active]
+    let (first, end) = ide_editor.visible_range(d.rows(), d.vp)
+    let row = d.row_of(d.caret.line)
+    d.decorations.preedit.len() == 0u64 && row >= first && row < end
+}
+
+/// Lets the caret come or go when it is time, while `keys` has the keyboard. Returns true when it has to be
+/// drawn again.
+fn App.tend_caret(mut s: App, time: u64, keys: ui.Id) -> bool {
+    s.blink.keys = keys
+    let d = s.docs[s.active]
+    let seen = CaretSeen { doc: d.id, at: d.caret, revision: d.buffer.revision(), state: if s.types_here() { .Shown } else { .Away } }
+    let was = s.blink.seen
+    if was != .Some(seen) { s.blink.seen = .Some(seen); s.blink.from = time }
+    let hidden = s.caret_blinks() && (time - s.blink.from) / (s.blink.beat * MS) % 2u64 == 1u64
+    let turned = hidden != s.blink.hidden
+    s.blink.hidden = hidden
+    turned || (was is .Some(w) && w.state != seen.state)
+}
+
+/// Nanoseconds until the caret comes or goes. `.None` while it stands still.
+fn App.caret_wait(s: App, time: u64) -> Option<u64> {
+    if !s.caret_blinks() { return .None }
+    let beat = s.blink.beat * MS
+    .Some(beat - (time - s.blink.from) % beat)
+}
+
+/// How long to wait for input, so that the caret is on time.
+fn App.wait_for_caret(s: App, wait_ms: u64, time: u64) -> u64 {
+    let .Some(ns) = s.caret_wait(time) else { return wait_ms }
+    // Rounded up, or the last part of a millisecond would be spent in empty turns.
+    std.num.min<u64>(wait_ms, (ns + MS - 1u64) / MS)
+}

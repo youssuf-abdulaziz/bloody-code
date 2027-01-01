@@ -20,6 +20,9 @@ pub service Dialogs {
     fn prefers_light() -> Option<bool>
     /// Whether the user turned off animations for the whole system. False when the system does not say.
     fn prefers_still() -> bool
+    /// How many milliseconds the text cursor is shown, and then hidden, when it blinks. 0 when the user wants
+    /// it to stand still, and `.None` when the system does not say.
+    fn caret_beat_ms() -> Option<u64>
     /// Gives the window the icon of the app, where the system does not take it from the program or from the menu.
     fn show_icon()
     /// Files and folders dropped on the window since the last call. Cheap enough to ask all the time.
@@ -94,6 +97,7 @@ pub extern service DialogSys {
     fn reveal(path: [u8]) -> i64 = "ide_dialog_reveal"
     fn light() -> i64 = "ide_dialog_light"
     fn still() -> i64 = "ide_dialog_still"
+    fn caret_beat() -> i64 = "ide_dialog_caret_beat"
     fn show_icon() -> i64 = "ide_dialog_show_icon"
     fn dropped(mut out: [u8]) -> i64 = "ide_dialog_dropped"
     fn text_room(left: i64, top: i64, right: i64, bottom: i64) -> i64 = "ide_dialog_text_room"
@@ -159,6 +163,10 @@ pub layer Dialogs.Live: Dialogs needs { DialogSys } {
         if code < 0i64 { .None } else { .Some(code == 1i64) }
     }
     fn prefers_still() -> bool { DialogSys.still() == 1i64 }
+    fn caret_beat_ms() -> Option<u64> {
+        let ms = DialogSys.caret_beat()
+        if ms < 0i64 { .None } else { .Some(ms.to_u64()) }
+    }
     fn show_icon() { let _ = DialogSys.show_icon() }
     fn dropped() -> Vec<str> {
         let none: Vec<u8> = []
