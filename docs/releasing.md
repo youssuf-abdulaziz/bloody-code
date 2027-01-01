@@ -5,6 +5,7 @@
 3. **Tag.** `git tag v0.1.0 && git push origin v0.1.0` on `main`. The workflow [release.yml](../.github/workflows/release.yml) builds both systems with the scripts below and puts the files into a draft release, with the text from `CHANGELOG.md`.
 4. **Try the files** of the draft on both systems: the setup program, the portable versions, the `.deb` and the installer.
 5. **Publish** the draft.
+6. **Website.** Its links follow the newest release by themselves. Bring the version, names and sizes written in `website/public/index.html` up to date too, for visitors without JavaScript.
 
 Without GitHub's machines, run `tools\windows\package.ps1` on Windows and `tools/linux/package.sh` on Linux, and add what they put in `dist` to the release by hand.
 
