@@ -29,7 +29,9 @@ const INCLUDED_NAME: str = "servers"
 const JSON_SETTINGS: str = "json-settings.json"
 const PLAIN_JSON_SETTINGS: str = "{\"json\":{\"validate\":{\"enable\":true}}}"
 /// Bytes of a schema that a file names.
-const MAX_SCHEMA: u64 = 4_000_000u64
+const MAX_SCHEMA: u64 = 2_000_000u64
+/// Bytes of all schemas that one run of the server may have.
+const MAX_SCHEMAS: u64 = 20_000_000u64
 
 /// How a server is started.
 @derive(Eq, Show)
@@ -156,7 +158,7 @@ fn Document.protocol(d: Document) -> str {
 /// with one value in each line, and the server would find mistakes everywhere.
 fn json_name(path: str) -> Option<str> {
     let name = file_name(path).lower()
-    let commented: Vec<str> = [".babelrc", ".eslintrc", ".jshintrc", ".jscsrc", ".swcrc", ".hintrc", "babel.config.json", ".eslintrc.json", ".babelrc.json", "devcontainer.json", "language-configuration.json", SETTINGS_NAME]
+    let commented: Vec<str> = [".babelrc", ".eslintrc", ".jshintrc", ".jscsrc", ".swcrc", ".hintrc", "babel.config.json", ".eslintrc.json", ".babelrc.json", "devcontainer.json", ".devcontainer.json", "tslint.json", "typedoc.json", "api-extractor.json", "keybindings.json", "launch.json", "tasks.json", "language-configuration.json", SETTINGS_NAME]
     if name.ends_with(".jsonc") || name.ends_with(".code-workspace") || commented.contains(name) { return .Some("jsonc") }
     if !name.ends_with(".json") && !name.ends_with(".webmanifest") { return .None }
     let config = name.starts_with("tsconfig.") || name.starts_with("tsconfig-") || name.starts_with("jsconfig.") || name.starts_with("jsconfig-")
@@ -166,6 +168,13 @@ fn json_name(path: str) -> Option<str> {
 /// The folder that the server for a file works in. Most want to see the whole open folder, and find the
 /// projects in it by themselves.
 fn App.server_root(s: App, lane: u64, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    if s.project_root(lane, path) is .Some(root) { return .Some(root) }
+    // A file by itself. Only what came with the app starts for that.
+    if included_server(lane, s.included) is .Some(_) { .Some(folder_of(path)) } else { .None }
+}
+
+/// The folder of the project that a file belongs to.
+fn App.project_root(s: App, lane: u64, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     if lane == BLOOD_LANE { return blood_root(path) }
     if s.tree.root.len() > 0u64 && is_within(path, s.tree.root) { return .Some(s.tree.root.clone()) }
     let marks = root_marks(lane)
@@ -174,12 +183,10 @@ fn App.server_root(s: App, lane: u64, path: str) -> Option<str> needs { std.sys.
     loop {
         let up = folder_of(folder)
         // A stray file there must not make a project of everything the user has.
-        if up.len() == 0u64 || up == folder || same_folder(folder, home) { break }
+        if up.len() == 0u64 || up == folder || same_folder(folder, home) { return .None }
         for m in marks { if std.sys.Fs.exists(join_path(folder, m)) ?? false { return .Some(folder) } }
         folder = up
     }
-    // A file by itself. Only what came with the app starts for that.
-    if included_server(lane, s.included) is .Some(_) { .Some(folder_of(path)) } else { .None }
 }
 
 /// How to start a server that came with the app, when it has one for this lane. Those never start a program that
@@ -210,7 +217,12 @@ fn App.json_settings(s: App) -> str needs { std.sys.Fs } {
 /// Tells the server for JSON what it waits for.
 fn App.answer_json(mut s: App) needs { std.sys.Fs } {
     if std.mem.replace(mut s.language.unset, false) { let settings = s.json_settings(); s.language.say(ide_lsp.did_configure(settings)) }
-    for (id, uri) in move std.mem.take(mut s.language.wanted) { let schema = s.schema_for(uri); s.language.say(ide_lsp.content(id, schema)) }
+    if s.language.wanted.len() == 0u64 { return }
+    // One at a time, because the window waits for it.
+    let (id, uri) = s.language.wanted.remove(0u64) ?? return
+    let schema = if s.language.given > MAX_SCHEMAS { "{}" } else { s.schema_for(uri) }
+    s.language.given += schema.len()
+    s.language.say(ide_lsp.content(id, schema))
 }
 
 /// The schema that the server for JSON wants. Only files of the project count, and everything else is a schema
@@ -220,8 +232,25 @@ fn App.schema_for(s: App, uri: str) -> str needs { std.sys.Fs } {
     if !is_within(path, s.language.root) { return "{}" }
     let real = std.sys.Fs.resolve(path) ?? return "{}"
     let about = std.sys.Fs.stat(real) ?? return "{}"
-    if !is_within(real, s.language.real) || about.len > MAX_SCHEMA { return "{}" }
+    if !is_within(real, s.language.real) || about.kind != .File || about.len > MAX_SCHEMA { return "{}" }
     std.sys.Fs.read_text(real) ?? "{}"
+}
+
+/// Says once that the TypeScript of a project is an older one, which the server of the app does not use. `own` is
+/// whether its own server is installed.
+fn App.tell_older(mut s: App, real: str, own: bool) needs { std.sys.Fs } {
+    if s.language.lane != TYPESCRIPT_LANE || older_typescript(project_modules(s.shown_in(real), real)) is .None { return }
+    let how = if own { "" } else { "install typescript-language-server with npm, then " }
+    s.status = "This project has an older TypeScript, but version 7 of the app checks it. To use its own: ${how}run \"Allow Language Servers in This Folder\""
+}
+
+/// Goes on with the server of the app when the one of the project ended right after its start.
+fn App.fall_back(mut s: App) needs { std.sys.Fs, std.sys.Env } {
+    if s.language.phase != .Failed || !s.language.gave_up || s.language.included { return }
+    if included_server(s.language.lane, s.included) is .None { s.language.gave_up = false; return }
+    let root = s.language.root.clone()
+    s.start_language(root)
+    s.status = "The ${lane_title(s.language.lane)} language server of this project stopped, so the one of the app is used. The output has the details."
 }
 
 fn is_file(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
@@ -456,7 +485,7 @@ fn App.allow_servers(mut s: App, folder: str, on: bool) {
     if path.len() > 0u64 { s.jobs.push(.Trust { path, trust: move trust }) }
     s.heed_answer(folder, on)
     for n in 0u64..s.others.len() { s.change_places(n); s.heed_answer(folder, on); s.change_places(n) }
-    s.status = if on { "Language servers may run in ${file_name(folder)}" } else { "Language servers are off in ${file_name(folder)}" }
+    s.status = if on { "Language servers may run in ${file_name(folder)}" } else if s.included.len() > 0u64 { "Only the language servers of the app run in ${file_name(folder)}" } else { "Language servers are off in ${file_name(folder)}" }
 }
 
 /// Makes the server in use look at the answer about a folder, when one of its files is shown.
@@ -467,7 +496,7 @@ fn App.heed_answer(mut s: App, folder: str, on: bool) {
     // One that runs goes on after a yes, and one that waits or was not wanted is looked at again.
     if on && !s.language.refused && s.language.phase != .Waiting && !s.language.included { return }
     // What came with the app goes on after a no.
-    if !on && s.language.included { return }
+    if !on && s.language.included { s.language.searched.clear(); s.language.lack = ""; return }
     s.stop_language()
 }
 
@@ -482,9 +511,11 @@ fn App.decide_servers(mut s: App) needs { std.sys.Fs, std.sys.Env } {
     let .Some(on) = std.mem.take(mut s.decision) else { return }
     let d = s.docs[s.active]
     let root = s.tree.root.clone()
-    if d.lane() is .Some(lane) && lane != BLOOD_LANE { root = s.server_root(lane, d.path) ?? "" }
+    if d.lane() is .Some(lane) && lane != BLOOD_LANE { root = s.project_root(lane, d.path) ?? "" }
     let folder = if root.len() > 0u64 { std.sys.Fs.resolve(root) ?? "" } else { "" }
     if folder.len() == 0u64 { s.status = "Open a folder first"; return }
+    // Reads what was said before, or that would take the place of this answer later.
+    let _ = s.trusts(folder)
     s.allow_servers(folder, on)
 }
 

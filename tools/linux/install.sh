@@ -52,6 +52,8 @@ if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-datab
 echo "Bloody Code $(cat "$to/version.txt") is installed. It is in the menu, and in a terminal it is: bloody-code"
 missing=$(ldd "$to/bloody-code" 2>/dev/null | sed -n 's/^[[:space:]]*\(.*\) => not found$/  \1/p')
 if [ -n "$missing" ]; then echo "It does not start yet, because these libraries are missing:"; echo "$missing"; fi
+missing=$(ldd "$to/servers/node" 2>/dev/null | sed -n 's/^[[:space:]]*\(.*\) => not found$/  \1/p')
+if [ -n "$missing" ]; then echo "Errors and help in CSS, HTML and JSON need these libraries, which are missing:"; echo "$missing"; fi
 case ":$PATH:" in
     *":$prefix/bin:"*) ;;
     *) echo "$prefix/bin is not in your PATH. Add it, for example in ~/.profile, or sign in again: many systems add it when it exists." ;;

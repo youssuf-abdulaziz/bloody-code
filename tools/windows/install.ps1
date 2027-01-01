@@ -42,7 +42,8 @@ $servers = Join-Path $Target 'servers'
 # Nothing to copy when everything was unpacked into the place itself.
 if ((Get-Item -LiteralPath $Target).FullName.TrimEnd('\', '/') -ne (Get-Item -LiteralPath $PSScriptRoot).FullName.TrimEnd('\', '/')) {
     # The language servers first, so that a new program never looks for them in vain.
-    $parts = Join-Path $PSScriptRoot 'servers'
+    # Its whole name, because the folder for temporary files can come with a short one.
+    $parts = (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'servers')).FullName
     foreach ($file in Get-ChildItem -LiteralPath $parts -Recurse -File) {
         $to = Join-Path $servers $file.FullName.Substring($parts.Length + 1)
         if ($file.Extension -eq '.exe') { Copy-Program $file.FullName $to; continue }

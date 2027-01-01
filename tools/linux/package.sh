@@ -98,7 +98,7 @@ Priority: optional
 Maintainer: Bloody Code <noreply@github.com>
 Homepage: https://github.com/youssuf-abdulaziz/bloody-code
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
-Depends: libc6 (>= 2.35), libgcc-s1, libwayland-client0 (>= 1.20), libxkbcommon0, libxcb1, libxcb-randr0, libfreetype6, libharfbuzz0b, libfontconfig1, libvulkan1
+Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, libatomic1, libwayland-client0 (>= 1.20), libxkbcommon0, libxcb1, libxcb-randr0, libfreetype6, libharfbuzz0b, libfontconfig1, libvulkan1
 Recommends: mesa-vulkan-drivers | vulkan-icd, fonts-dejavu-core
 Description: Fast code editor written in Blood
  A small native editor for the Blood language and for text files, with the

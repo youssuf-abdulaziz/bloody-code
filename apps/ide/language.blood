@@ -125,6 +125,10 @@ struct Language {
     /// It has not been told its settings yet, and the schemas that it asked for.
     unset: bool = false
     wanted: Vec<(str, str)> = []
+    /// Bytes of the schemas that it got.
+    given: u64 = 0
+    /// The one of the project ended right after its start.
+    gave_up: bool = false
     /// How Vue's server is started beside it. Empty when this one does not know Vue files.
     beside: Vec<str> = []
     /// The folders where that was looked for since it started.
@@ -329,7 +333,11 @@ fn App.launcher(mut s: App, root: str) -> Option<Launcher> needs { std.sys.Fs, s
     let included = included_server(s.language.lane, s.included)
     let found = if s.language.lane == VUE_LANE { s.find_beside() } else { find_server(s.language.lane, s.shown_in(real), real) }
     // One of the project only runs after a yes. Until then, and when there is none, it is the one of the app.
-    if move included is .Some(own) { if allowed != .Some(true) || found is .Err(_) { s.language.warned = told; return .Some(own) } }
+    if move included is .Some(own) { if allowed != .Some(true) || s.language.gave_up || found is .Err(_) {
+        s.language.warned = true
+        if !told { s.tell_older(real, found is .Ok(_)) }
+        return .Some(own)
+    } }
     match move found {
         .Err(why) => {
             s.language.why = why.clone()
@@ -379,7 +387,7 @@ fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
     let name = if lane == BLOOD_LANE { s.server_name() } else { "" }
     let run = s.next_run()
     let last = std.mem.replace(mut s.language, Language {})
-    s.language = Language { lane, run, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, asks: last.asks && last.root == root, out: move last.out, last_id: last.last_id }
+    s.language = Language { lane, run, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, asks: last.asks && last.root == root, gave_up: last.gave_up && last.root == root, out: move last.out, last_id: last.last_id }
     s.drop_marks(.None)
     let .Some(Launcher { program, args, options, beside, included }) = s.launcher(root) else { s.language.out.push(.Stop); return }
     s.language.beside = beside
@@ -430,6 +438,7 @@ fn App.restart_language(mut s: App) {
     }
     s.stop_language()
     s.language.warned = false
+    s.language.gave_up = false
     for i in 0u64..s.docs.len() { s.docs[i].rooted = "" }
     s.status = if s.docs[s.active].is_served() || root.len() > 0u64 { "" } else { "A language server starts with the first file that it knows" }
 }
@@ -568,7 +577,7 @@ fn App.tell_files(mut s: App) {
         let revision = s.docs[i].buffer.revision()
         let .Some(k) = s.language.told_at(s.docs[i].id) else {
             // One at a time as they are shown, because the server checks everything for each.
-            if i != s.active || s.cycle is .Some(_) || !is_within(s.docs[i].path, s.language.root) || s.docs[i].buffer.byte_len() > MAX_TOLD { continue }
+            if i != s.active || s.cycle is .Some(_) || !(is_within(s.docs[i].path, s.language.root) || s.language.included) || s.docs[i].buffer.byte_len() > MAX_TOLD { continue }
             let uri = ide_lsp.uri_of(s.docs[i].path)
             s.language.say(ide_lsp.did_open(uri, s.docs[i].protocol(), 1u64, s.docs[i].buffer.text()))
             s.language.told.push(Told { id: s.docs[i].id, path: s.docs[i].path.clone(), uri, revision, latest: revision, disk: s.docs[i].disk })
@@ -885,7 +894,7 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
             s.language.jump = .None
             s.language.symbols = .None
             s.drop_marks(.None)
-            if steady { s.restart_language() } else { let lane = s.language.lane; s.notify("The ${s.language.title()} stopped: ${reason}.", .RestartLanguage { lane }) }
+            if steady { s.restart_language() } else { s.language.gave_up = true; let lane = s.language.lane; s.notify("The ${s.language.title()} stopped: ${reason}.", .RestartLanguage { lane }) }
         }
     }
 }
@@ -898,13 +907,14 @@ fn App.show_help(mut s: App, at: ide_text.Position, text: str) {
 }
 
 /// Does what is due for the server in use.
-fn App.tend_server(mut s: App) needs { std.sys.Fs } {
+fn App.tend_server(mut s: App) needs { std.sys.Fs, std.sys.Env } {
     if s.is_left_behind() {
         if (s.language.phase == .Waiting || s.language.included) && s.asked_folder == s.language.real { s.drop_question() }
         s.language.asks = false
         s.stop_language()
         return
     }
+    s.fall_back()
     if s.language.phase == .Ready { s.answer_json(); s.compare_version(); s.tell_note(); s.tell_files() }
 }
 
@@ -918,7 +928,7 @@ fn App.tend_language(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
     s.tend_vue()
     for n in 0u64..s.others.len() { s.change_places(n); s.tend_server(); s.change_places(n) }
     if s.language.phase == .Ready && !s.docs[s.active].is_vue() { s.want_symbols() }
-    s.want_help() || status != s.status || looked != s.language.has_looked()
+    s.want_help() || s.language.wanted.len() > 0u64 || status != s.status || looked != s.language.has_looked()
 }
 
 /// The version of Blood that a project asks for, or an empty text.

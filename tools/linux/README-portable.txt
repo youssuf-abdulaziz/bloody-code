@@ -16,4 +16,5 @@ with AVX2, and a Vulkan driver. When no window opens, bin/bloody-code --wait
 says why.
 
 The folder servers has the language servers for JavaScript, TypeScript, CSS,
-HTML and JSON, and Node.js to run them. Their licenses are in NOTICES.txt there.
+HTML and JSON, and Node.js to run them, which needs libatomic.so.1 (libatomic1
+on Ubuntu and Debian, libatomic on Fedora). Their licenses are in NOTICES.txt there.

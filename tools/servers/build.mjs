@@ -106,7 +106,7 @@ try {
     execFileSync('npm', ['ci', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: work, stdio: 'inherit', shell: process.platform === 'win32' });
     const modules = join(work, 'node_modules');
     const servers = join(modules, 'vscode-langservers-extracted');
-    const { build } = await import(pathToFileURL(join(modules, 'esbuild', 'lib', 'main.js')));
+    const { build, stop } = await import(pathToFileURL(join(modules, 'esbuild', 'lib', 'main.js')));
     const made = await build({
         entryPoints: Object.fromEntries(['css', 'html', 'json'].map((kind) => [kind, join(servers, 'lib', `${kind}-language-server`, 'node', `${kind}ServerMain.js`)])),
         outdir: out,
@@ -132,6 +132,10 @@ try {
             },
         }],
     });
+    // Its helper would still run, and Windows deletes no program that does.
+    await stop();
+    // Without this Node looks in the folders above for what kind of scripts these are.
+    writeFileSync(join(out, 'package.json'), '{"type":"commonjs"}\n');
     const types = dirname(createRequire(join(servers, 'package.json')).resolve('typescript'));
     mkdirSync(join(out, 'lib'));
     for (const file of readdirSync(types)) if (/^lib\..*\.d\.ts$/.test(file)) cpSync(join(types, file), join(out, 'lib', file));
@@ -159,12 +163,13 @@ try {
         const schema = JSON.parse(await get(`${github}/SchemaStore/schemastore/${SCHEMAS}/src/schemas/json/${title}.json`, 'sha256', hash));
         // A file can name its schema itself, and then only that address counts.
         const places = ['https://json.schemastore.org', 'http://json.schemastore.org', 'https://www.schemastore.org', 'https://schemastore.org'].flatMap((site) => [`${site}/${title}`, `${site}/${title}.json`]);
-        places.forEach((uri, i) => known.push(i === 0 ? { uri, fileMatch, schema } : { uri, schema: { $ref: places[0] } }));
+        places.forEach((url, i) => known.push(i === 0 ? { url, fileMatch, schema } : { url, schema: { $ref: places[0] } }));
     }
     writeFileSync(join(out, 'json-settings.json'), JSON.stringify({ json: { validate: { enable: true }, schemas: known } }));
     for (const [file, hash] of [['LICENSE', 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'], ['NOTICE', '8ef971b09c8988fab0872f534432611ba90611ed93da61cb9cf2722c69a570ef']]) notice(`SchemaStore, the schemas in json-settings.json, ${file}`, 'https://github.com/SchemaStore/schemastore', (await get(`${github}/SchemaStore/schemastore/${SCHEMAS}/${file}`, 'sha256', hash)).toString());
 
     writeFileSync(join(out, 'NOTICES.txt'), `The language servers in this folder are not part of Bloody Code. Each keeps its own license.\n\n${notices.join('\n')}`);
 } finally {
-    rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+    // What went wrong before says more than this.
+    try { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { console.warn(`${work} is still there: ${e.message}`); }
 }
