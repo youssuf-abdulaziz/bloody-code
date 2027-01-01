@@ -39,4 +39,4 @@ On Windows, with Python 3.10 or newer:
 python tools/bench-vs-code.py --work NEW_FOLDER --bloody BLOODY_EXE --code CODE_EXE --phase start
 ```
 
-The phases are `probe` (one start of each, with pictures to look at), `start`, `memory` and `size`. Run `start` before `memory`, because only `start` has a warm-up. `--bloody` is `bloody-code.exe` of an unpacked portable version, and `--code` is `Code.exe`. VS Code adds the test folder to the recent list of its taskbar icon; the head of the script says how to put that back.
+The phases are `probe` (two starts of each, with pictures to look at), `start`, `memory` and `size`. Run `start` before `memory`, because `memory` has no warm-up of its own. `--bloody` is `bloody-code.exe` of an unpacked portable version, and `--code` is `Code.exe`. VS Code adds the test folder to the recent list of its taskbar icon; the head of the script says how to put that back.
