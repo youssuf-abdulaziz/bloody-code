@@ -346,9 +346,11 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
         s.refocus = false
         let _ = r.send(mut s, ui.app.MAIN, .FocusPane { pane: s.focus }, |mut s, move msg, mut cmds| update(mut s, move msg, mut cmds))
     }
+    // Asking the view what the mouse is over would draw it again for every move.
     let keys = ui.Id.none()
+    let over = ui.Id.none()
     if r.find_slot(ui.app.MAIN) is .Some(ix) {
-        if r.take_slot(ix) is .Some(w) { keys = w.session.scene.focused(); r.restore_slot(ix, move w) }
+        if r.take_slot(ix) is .Some(w) { keys = w.session.scene.focused(); over = w.session.scene.hovered(); r.restore_slot(ix, move w) }
     }
     let time = now()
     if s.tend_caret(time, keys) { r.invalidate(ui.app.MAIN) }
@@ -359,7 +361,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     measure_tabs(mut r, mut s)
     if s.tabs.first != first { r.invalidate(ui.app.MAIN) }
     s.drop_edges()
-    let shape = s.pointer()
+    let shape = s.pointer(over)
     let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_cursor(shape) }
     s.diary.busy = now() - began
     // The window stays hidden until its first picture is there, so it never shows in another place.

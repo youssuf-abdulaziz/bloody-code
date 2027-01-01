@@ -41,6 +41,7 @@ This folder is about Phase 1 only. [Phase 0](../phase-0/report.md) has its own, 
 | Access rules and the hidden flag of a file on saving | [#47](https://github.com/youssuf-abdulaziz/bloody-code/pull/47) |
 | Limits for the queues, less motion | [#54](https://github.com/youssuf-abdulaziz/bloody-code/pull/54) |
 | Text dropped from other programs | [#55](https://github.com/youssuf-abdulaziz/bloody-code/pull/55) |
+| I-beam pointer over text | [#58](https://github.com/youssuf-abdulaziz/bloody-code/pull/58) |
 | Blinking text cursor and its shapes | [#57](https://github.com/youssuf-abdulaziz/bloody-code/pull/57) |
 | Setup program, portable version, packages for Linux, command `bloody-code`, icon | [#48](https://github.com/youssuf-abdulaziz/bloody-code/pull/48) |
 | New logo: icon, welcome screen, setup program | [#53](https://github.com/youssuf-abdulaziz/bloody-code/pull/53) |

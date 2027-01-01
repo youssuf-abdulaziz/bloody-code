@@ -409,8 +409,8 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
                         if s.cycle is .Some(_) && e.kind is .Mods && !(e.mods.cmd || e.mods.ctrl) { return .Send(.EndCycle) }
                         // A captured pointer moving is a drag; an uncaptured one is only passing over.
                         if e.kind is .Move && !s.dragging {
-                            // Told only when it is on another name, because every message draws the window again.
-                            return if s.name_under(e.x, e.y) != s.help.over { .Send(.EditorHover { x: e.x, y: e.y }) } else { .Pass }
+                            // Told only when it is on another name or crosses the edge of the line numbers, because every message draws the window again.
+                            return if s.name_under(e.x, e.y) != s.help.over || (e.x.to_f64() < s.gutter()) != s.over_gutter { .Send(.EditorHover { x: e.x, y: e.y }) } else { .Pass }
                         }
                         if e.kind is .Leave && s.help.over is .None { return .Pass }
                         if e.kind is .Up { .. } && s.carry is .Some(_) { return .Send(.EditorDrop { copy: e.mods.opt || e.mods.ctrl || (e.mods.cmd && !(std.os.target() is .MacOs)) }) }

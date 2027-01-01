@@ -1,0 +1,68 @@
+namespace ide
+
+/// The shape of the pointer after the mouse went to this place.
+fn Bench.pointer_at(mut b: Bench, x: f32, y: f32) -> ui.PointerCursor {
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    b.frame()
+    b.s.pointer(b.w.hovered())
+}
+
+test "the pointer is an I-beam over text, and an arrow beside it" {
+    let b = bench("one\ntwo\n")
+    let (x, y) = b.at_cell(1.0, 0.0)
+    assert b.pointer_at(x, y) == .Text
+    // The line numbers, and back.
+    assert b.pointer_at(b.s.main_left() + 3.0, y) == .Default
+    assert b.pointer_at(x, y) == .Text
+    // Below the last line is still text to click in.
+    assert b.pointer_at(x, 400.0) == .Text
+    // The menus and the status bar.
+    assert b.pointer_at(x, 10.0) == .Default && b.pointer_at(x, 592.0) == .Default
+}
+
+test "the pointer is an I-beam over fields and the terminal, and an arrow over what is in front of the text" {
+    let b = bench("one\n")
+    let (x, y) = b.at_cell(1.0, 5.0)
+    b.s.find.open = true
+    b.frame()
+    assert b.s.pointer(find_field_id(false)) == .Text && b.s.pointer(find_field_id(true)) == .Text
+    b.s.find.open = false
+    assert b.s.pointer(pane_id(.Terminal)) == .Text
+    // A program that wants the mouse for itself.
+    b.s.terminal_mouse = true
+    assert b.s.pointer(pane_id(.Terminal)) == .Default
+    for id in [pick_field_id(), prefs_field_id(), outline_field_id(), name_field_id()] { assert b.s.pointer(id) == .Text }
+    assert b.s.pointer(pane_id(.Tree)) == .Default
+    b.s.keys_shown = true
+    b.frame()
+    assert b.pointer_at(x, y) == .Default
+}
+
+test "the pointer stays an I-beam while text is selected, and is an arrow while it is dragged" {
+    let b = bench("one two\nthree\n")
+    b.click(3.0, 1.0, true)
+    assert b.s.dragging && b.s.pointer(ui.Id.none()) == .Text
+    let b = bench("one two\nthree\n")
+    b.s.docs[0].select(pos(0, 0), pos(0, 3))
+    b.click(1.0, 0.0, true)
+    let (x, y) = b.at_cell(2.0, 1.0)
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    assert b.s.carry is .Some(_) && b.s.pointer(pane_id(.Editor)) == .Default
+}
+
+test "the welcome screen has no text to click in" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory } {
+        let b = opened([])
+        assert b.s.welcome() && b.s.pointer(pane_id(.Editor)) == .Default
+    }
+}
+
+test "a jump over the edge of the line numbers takes the help along" {
+    let b = bench("one\ntwo\n")
+    let (x, y) = b.at_cell(1.0, 0.0)
+    let _ = b.pointer_at(b.s.main_left() + 3.0, y)
+    let _ = b.pointer_at(x, y)
+    assert b.s.help.over == .Some(pos(0u64, 0u64))
+    let _ = b.pointer_at(b.s.main_left() + 3.0, y)
+    assert b.s.help.over is .None
+}
