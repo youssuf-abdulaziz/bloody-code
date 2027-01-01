@@ -601,7 +601,7 @@ fn Edit.reordered(e: Edit, b: TextBuffer, redo: bool) -> Option<Reorder> {
 pub fn TextBuffer.set_first_caret(mut b: TextBuffer, index: u64, before: Position) {
     if index >= b.undo.len() { return }
     let e = b.undo[index].clone()
-    let after = if e.carets is .Some(c) { c.1 } else { advance(b, e.line, e.col, e.inserted.len()) }
+    let after = if e.carets is .Some(c) { c.1 } else { Position { line: e.line, col: e.col } }
     b.undo[index].carets = .Some((before, after))
 }
 

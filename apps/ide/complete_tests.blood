@@ -152,7 +152,7 @@ test "an offer with places to fill in, and an import that comes with it" {
         b.keys("1\t")
         assert b.s.docs[0u64].selected_text() == "x"
         // An answer about a text that changed since is left out.
-        b.s.chosen = [Chosen { run: b.s.language.run, id: 7, since: now(), doc: b.s.docs[0u64].id, at: pos(1u64, 0u64), before: "other", behind: "", lines: 1, label: "call", steps: 0 }]
+        b.s.chosen = [Chosen { run: b.s.language.run, id: 7, since: now(), doc: b.s.docs[0u64].id, at: pos(1u64, 0u64), before: "other", behind: "", lines: 1, label: "call", name: "", revision: 0 }]
         b.hear(.Chosen { id: 7, edits: [edit_at(0, 0, "no")] })
         assert !b.seen().contains("no")
     }
@@ -401,5 +401,66 @@ test "each server says for itself whether it has more" {
         b.hear(.Items { id: first, partly: true, items: [offered("order", "order")] })
         b.s.hear_server(ide_lsp.Answer { run, event: .Items { id: 7, partly: false, items: [] } })
         assert b.s.suggest.partly == [b.s.language.run] && b.s.suggest.list == ["order"]
+    }
+}
+
+test "several changes of an import block that take text away do not stop the app" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("import aaaaaaaa, b\n|\n", [])?
+        let call = offered("call", "call")
+        call.edits = [ide_lsp.Edit { start: ide_lsp.Spot { line: 0, character: 0 }, end: ide_lsp.Spot { line: 0, character: 15 }, text: "" }, edit_at(0, 18, ", call")]
+        b.accept("c", call)
+        assert b.seen() == ", b, call\ncall|\n"
+        b.key(.Char { ch: 122u32 }, CTRL)
+        assert b.seen() == "import aaaaaaaa, b\nc|\n"
+        let d = listing("import (\na\nb\n)\n|", [])?
+        call.edits = [ide_lsp.Edit { start: ide_lsp.Spot { line: 0, character: 8 }, end: ide_lsp.Spot { line: 3, character: 0 }, text: "a, b" }, edit_at(4, 0, "x\n")]
+        d.accept("c", call)
+        d.s.docs[0u64].history(false)
+        d.s.docs[0u64].history(true)
+        assert d.seen() == "import (a, b)\nx\ncall|"
+    }
+}
+
+test "the words of the file come for a slow server too when more than one letter is typed" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        for silent in [true, false] {
+            let b = listing("counter\n|\n", [])?
+            b.keys("c")
+            let _ = b.pause()
+            b.s.suggest.sent_at = 0u64
+            let _ = b.s.want_suggest()
+            b.keys("ou")
+            if silent { let _ = b.s.want_suggest() } else { b.offer(false, []) }
+            assert b.s.suggest.open && b.s.suggest.list == ["counter"]
+        }
+    }
+}
+
+test "brackets around a snippet are stepped over from all of its places" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("|\n", [])?
+        b.keys("f(")
+        let call = offered("call", "call($${1:a}, $${2:b})$$0")
+        call.snippet = true
+        b.accept("c", call)
+        b.keys("1\t2\t)")
+        assert b.seen() == "f(call(1, 2))|\n"
+        let (text, stops) = expand("$${TM_SELECTED_TEXT:$${1:body}}", "    ", "")
+        assert text == "body" && stops.len() == 2u64 && stops[0u64].len == 4u64
+    }
+}
+
+test "an import does not come when the name was undone" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        for more in ["", "l"] {
+            let b = listing("|\n", [])?
+            b.accept("p", offered("plus", "plus"))
+            let id = b.s.chosen[0u64].id
+            b.key(.Char { ch: 122u32 }, CTRL)
+            b.keys(more)
+            b.hear(.Chosen { id, edits: [edit_at(0, 0, "import\n")] })
+            assert b.seen() == "p${more}|\n"
+        }
     }
 }

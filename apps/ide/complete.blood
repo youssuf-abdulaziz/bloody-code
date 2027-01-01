@@ -43,8 +43,9 @@ struct Chosen {
     behind: str
     lines: u64
     label: str
-    /// How many steps could be undone right after it.
-    steps: u64
+    /// The name that was put in, and the revision of the text right after it.
+    name: str
+    revision: u64
 }
 
 /// What an item is, for the list.
@@ -206,8 +207,9 @@ fn App.open_words(mut s: App) {
         s.suggest.words = s.docs[i].words_near()
         s.fill_suggest(s.typed_part())
         if s.suggest.open { s.drop_help() }
+        if s.suggest.is_live() { s.suggest.worded = true }
     } else if s.suggest.listings.len() == 0u64 { s.close_suggest() }
-    if s.suggest.is_live() { s.suggest.worded = true } else if asked { s.status = NO_WORDS }
+    if asked && !s.suggest.is_live() { s.status = NO_WORDS }
 }
 
 /// The offers that fit what is typed, the best first.
@@ -264,7 +266,7 @@ fn App.take_offer(mut s: App, index: u64) {
     s.docs[i].colored = false
     s.reveal_caret()
     if !all { s.status = no_import(item.label) }
-    let chosen = Chosen { run, id: 0u64, since: now(), doc: s.docs[i].id, at: start, before, behind, lines, label: item.label, steps: s.docs[i].buffer.stats().undo }
+    let chosen = Chosen { run, id: 0u64, since: now(), doc: s.docs[i].id, at: start, before, behind, lines, label: item.label, name: s.docs[i].name_at(start), revision: s.docs[i].buffer.revision() }
     if asks { s.ask_choice(run, item.raw, move chosen) }
     if item.more { s.await_list("") }
 }
@@ -300,7 +302,9 @@ fn App.follow_mark(mut s: App, text: str) {
 
 fn App.keep_chosen(mut s: App, move chosen: Chosen) {
     let list: Vec<Chosen> = []
-    for c in move std.mem.take(mut s.chosen) { if now() - c.since < CHOICE_NS && list.len() + 1u64 < MAX_CHOSEN { list.push(move c) } }
+    for c in move std.mem.take(mut s.chosen) { if now() - c.since < CHOICE_NS { list.push(move c) } }
+    // The oldest one goes.
+    while list.len() >= MAX_CHOSEN { list = list[1u64..].to_vec() }
     list.push(move chosen)
     s.chosen = move list
 }
@@ -337,14 +341,25 @@ fn App.take_choice(mut s: App, id: u64, edits: Vec<ide_lsp.Edit>) {
     let count = s.docs[i].buffer.line_count()
     // The lines after it are counted from the end, because what was put in can have several.
     let same = now() - c.since < CHOICE_NS && count >= c.lines && c.at.col <= s.docs[i].buffer.line_len(c.at.line) && s.docs[i].text_up_to(c.at) == c.before && s.docs[i].text_below(c.at.line + count - c.lines) == c.behind
+    // It was undone.
+    if same && s.docs[i].name_at(c.at).len() < c.name.len() { return }
     if !same { s.status = no_import(c.label); return }
+    let latest = s.docs[i].buffer.revision() == c.revision
     let steps = s.docs[i].buffer.stats().undo
     let end = s.docs[i].buffer.line_len(c.at.line + count - c.lines)
     if !s.docs[i].apply_edits(c.at, pos(c.at.line + count - c.lines, end), edits, s.language.utf8, count - c.lines) { s.status = no_import(c.label) }
     // It goes back together with the name, when nothing was typed since.
-    s.docs[i].buffer.join_since(if steps == c.steps && steps > 0u64 { steps - 1u64 } else { steps })
+    s.docs[i].buffer.join_since(if latest && steps > 0u64 { steps - 1u64 } else { steps })
     s.docs[i].colored = false
     if i == s.active { s.reveal_caret() }
+}
+
+/// The name that begins at a place.
+fn Document.name_at(d: Document, at: ide_text.Position) -> str {
+    let line = d.buffer.line(at.line)
+    let end = at.col
+    while end < line.len() && is_word_byte(line.byte(end)) { end += 1u64 }
+    line[at.col..end].clone()
 }
 
 fn Document.text_up_to(mut d: Document, at: ide_text.Position) -> str {
