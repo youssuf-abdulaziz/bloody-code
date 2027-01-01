@@ -43,7 +43,8 @@ pub struct Symbol {
 @derive(Show)
 pub enum Event {
     /// The answer to `initialize`. With `utf8` characters are bytes. `version` is the server's, or empty.
-    Ready { utf8: bool, version: str }
+    /// With `pulls` it tells problems only when it is asked with `problems_of`.
+    Ready { utf8: bool, version: str, pulls: bool }
     /// Help about a place in the text, in Markdown.
     Hover { id: u64, text: str }
     /// Where something is defined.
@@ -54,8 +55,10 @@ pub enum Event {
     Nothing { id: u64 }
     /// All problems of one file, in place of those before.
     Problems { uri: str, version: Option<u64>, problems: Vec<Problem> }
-    /// It asks something. `id` is written as it came.
-    Asks { id: str, method: str }
+    /// All problems of the file that `problems_of` asked about.
+    Report { id: u64, problems: Vec<Problem> }
+    /// It asks something. `id` is written as it came, and `items` is how many settings it asks for.
+    Asks { id: str, method: str, items: u64 }
     /// A line it wrote beside its messages, which is where servers say what went wrong.
     Complains { text: str }
     /// Not for us.
@@ -69,6 +72,10 @@ pub const INITIALIZE_ID: u64 = 1
 /// Symbols read from one answer, and how deep they may be inside each other.
 const MAX_SYMBOLS: u64 = 10_000u64
 const MAX_DEPTH: u64 = 16u64
+/// Settings that one question can ask for.
+const MAX_ITEMS: u64 = 1_000u64
+/// Of a longer reason only the start is kept.
+const MAX_REASON: u64 = 300u64
 
 priv fn quoted(text: str) -> str { std.json.encode(text) }
 
@@ -79,7 +86,7 @@ priv fn request(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\
 /// The first message. The server stops by itself when `process` ends.
 pub fn initialize(root: str, process: u64) -> str {
     let uri = quoted(uri_of(root))
-    let can = "{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"publishDiagnostics\":{\"versionSupport\":true}}}"
+    let can = "{\"workspace\":{\"diagnostics\":{\"refreshSupport\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"diagnostic\":{\"relatedDocumentSupport\":false}}}"
     request(INITIALIZE_ID, "initialize", "{\"processId\":${process},\"clientInfo\":{\"name\":\"Bloody Code\"},\"rootUri\":${uri},\"workspaceFolders\":[{\"uri\":${uri},\"name\":\"root\"}],\"capabilities\":${can}}")
 }
 
@@ -110,10 +117,28 @@ pub fn folding(id: u64, uri: str) -> str { request(id, "textDocument/foldingRang
 /// Asks what a file declares.
 pub fn symbols(id: u64, uri: str) -> str { request(id, "textDocument/documentSymbol", "{\"textDocument\":{\"uri\":${quoted(uri)}}}") }
 
+/// Asks what is wrong in a file, which servers that do not tell by themselves want.
+pub fn problems_of(id: u64, uri: str) -> str { request(id, "textDocument/diagnostic", "{\"textDocument\":{\"uri\":${quoted(uri)}}}") }
+
 pub fn cancel(id: u64) -> str { note("$/cancelRequest", "{\"id\":${id}}") }
 
-/// Says no to something the server asked, with `id` as it came.
-pub fn refuse(id: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":-32601,\"message\":\"Not supported\"}}" }
+/// The answer to something the server asked, with `id` as it came. What needs no more than a nod gets one,
+/// because some servers give up when it is refused. No setting has a value.
+pub fn reply(id: str, method: str, items: u64) -> str {
+    match method {
+        "client/registerCapability" | "client/unregisterCapability" | "window/workDoneProgress/create" | "window/showMessageRequest" | "workspace/diagnostic/refresh" => accept(id, "null")
+        "workspace/configuration" => {
+            let list: Vec<str> = []
+            for _ in 0u64..std.num.min<u64>(items, MAX_ITEMS) { list.push("null") }
+            accept(id, "[${std.text.join(list, ",")}]")
+        }
+        _ => refuse(id)
+    }
+}
+
+priv fn accept(id: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${id},\"result\":${result}}" }
+
+priv fn refuse(id: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":-32601,\"message\":\"Not supported\"}}" }
 
 priv fn shutdown() -> str { "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"shutdown\"}" }
 
@@ -146,12 +171,29 @@ priv fn read_marked(c: std.json.Cursor, mut out: str) fails { std.json.Bad } {
     }
 }
 
+/// Takes pictures out of Markdown, which some servers write out as long data.
+priv fn without_pictures(text: str) -> str {
+    let out = ""
+    let from = 0u64
+    loop {
+        let start = from + (text[from..].find("![") ?? break)
+        let middle = start + (text[start..].find("](") ?? break)
+        let end = middle + (text[middle..].find(")") ?? break)
+        out.push(text[from..start])
+        from = end + 1u64
+    }
+    out.push(text[from..])
+    out
+}
+
 /// Reads a list of symbols and those inside of them.
 priv fn read_symbols(list: std.json.Cursor, depth: u64, mut out: Vec<Symbol>) fails { std.json.Bad } {
     let rest = list
     while rest.next_elem()? is .Some(one) {
         if out.len() >= MAX_SYMBOLS { return }
-        let range = one.field("range")?
+        // Some servers send a flat list of names with their places.
+        let range = if one.opt_field("location")? is .Some(place) { place.field("range")? } else { one.field("range")? }
+        let named = if one.opt_field("selectionRange")? is .Some(r) { r } else { range }
         out.push(Symbol {
             name: one.str_or("name", "")?
             detail: one.str_or("detail", "")?
@@ -159,7 +201,7 @@ priv fn read_symbols(list: std.json.Cursor, depth: u64, mut out: Vec<Symbol>) fa
             depth
             start: read_spot(range.field("start")?)?
             end: read_spot(range.field("end")?)?
-            at: read_spot(one.field("selectionRange")?.field("start")?)?
+            at: read_spot(named.field("start")?)?
         })
         if depth < MAX_DEPTH && one.opt_field("children")? is .Some(inside) { read_symbols(inside, depth + 1u64, mut out)? }
     }
@@ -171,7 +213,7 @@ priv fn read_result(id: u64, c: std.json.Cursor) -> Event fails { std.json.Bad }
         let places: Vec<Place> = []
         let list = c
         while list.next_elem()? is .Some(one) {
-            if one.opt_field("selectionRange")? is .Some(_) {
+            if one.opt_field("selectionRange")? is .Some(_) || one.opt_field("location")? is .Some(_) {
                 let symbols: Vec<Symbol> = []
                 read_symbols(c, 0u64, mut symbols)?
                 return .Symbols { id, symbols }
@@ -185,20 +227,23 @@ priv fn read_result(id: u64, c: std.json.Cursor) -> Event fails { std.json.Bad }
     if !(kind is .Object) { return .Nothing { id } }
     if c.opt_field("capabilities")? is .Some(can) {
         let version = if c.opt_field("serverInfo")? is .Some(info) { info.str_or("version", "")? } else { "" }
-        return .Ready { utf8: can.str_or("positionEncoding", "utf-16")? == "utf-8", version }
+        let pulls = if can.opt_field("diagnosticProvider")? is .Some(p) { p.kind()? is .Object } else { false }
+        return .Ready { utf8: can.str_or("positionEncoding", "utf-16")? == "utf-8", version, pulls }
     }
+    if c.opt_field("items")? is .Some(items) && items.kind()? is .Array { return .Report { id, problems: read_problem_list(items)? } }
     if c.opt_field("contents")? is .Some(contents) {
         let text = ""
         read_marked(contents, mut text)?
+        text = without_pictures(text)
         return if text.trim().len() == 0u64 { .Nothing { id } } else { .Hover { id, text } }
     }
     if c.opt_field("uri")? is .Some(_) || c.opt_field("targetUri")? is .Some(_) { return .Places { id, places: [read_place(c)?] } }
     .Nothing { id }
 }
 
-priv fn read_problems(c: std.json.Cursor) -> Event fails { std.json.Bad } {
+priv fn read_problem_list(from: std.json.Cursor) -> Vec<Problem> fails { std.json.Bad } {
     let problems: Vec<Problem> = []
-    let list = c.field("diagnostics")?
+    let list = from
     while list.next_elem()? is .Some(one) {
         let range = one.field("range")?
         let code = match one.opt_field("code")? {
@@ -213,7 +258,28 @@ priv fn read_problems(c: std.json.Cursor) -> Event fails { std.json.Bad } {
             code
         })
     }
-    .Problems { uri: c.field("uri")?.as_str()?, version: c.opt_u64("version")?, problems }
+    problems
+}
+
+priv fn read_problems(c: std.json.Cursor) -> Event fails { std.json.Bad } {
+    .Problems { uri: c.field("uri")?.as_str()?, version: c.opt_u64("version")?, problems: read_problem_list(c.field("diagnostics")?)? }
+}
+
+/// How many settings a question of the server is about.
+priv fn count_items(c: std.json.Cursor) -> u64 fails { std.json.Bad } {
+    let .Some(params) = c.opt_field("params")? else { return 0u64 }
+    if !(params.kind()? is .Object) { return 0u64 }
+    let .Some(list) = params.opt_field("items")? else { return 0u64 }
+    let n = 0u64
+    while list.next_elem()? is .Some(_) { n += 1u64 }
+    n
+}
+
+/// Why the server refused to start, in its own words when it has some.
+priv fn refusal(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    let .Some(error) = c.opt_field("error")? else { return "it could not start for this folder" }
+    let text = error.str_or("message", "")?.replace("\n", " ").trim().clone()
+    if text.len() == 0u64 { "it could not start for this folder" } else if text.len() > MAX_REASON { "it could not start: ${text[..std.text.floor_char_boundary(text, MAX_REASON)]}…" } else { "it could not start: ${text}" }
 }
 
 /// Reads one message.
@@ -221,8 +287,10 @@ pub fn Event.read(body: str) -> Event fails { std.json.Bad } {
     let c = std.json.Cursor.new(std.bytes.of_str(body))
     let id = c.opt_field("id")?
     if c.opt_str("method")? is .Some(method) {
-        if id is .Some(k) { return .Asks { id: std.text.from_utf8_lossy(k.raw()?), method } }
+        if id is .Some(k) { return .Asks { id: std.text.from_utf8_lossy(k.raw()?), method, items: count_items(c)? } }
         if method == "textDocument/publishDiagnostics" { return read_problems(c.field("params")?)? }
+        // Errors and warnings are for the log. The rest is small talk.
+        if method == "window/showMessage" { let said = c.field("params")?; if said.u64_or("type", 4u64)? <= 2u64 { return .Complains { text: said.str_or("message", "")?.replace("\n", " ") } } }
         return .Other
     }
     let .Some(k) = id else { return .Other }
@@ -230,7 +298,7 @@ pub fn Event.read(body: str) -> Event fails { std.json.Bad } {
     if !(k.kind()? is .Number) { return .Other }
     let n = k.as_u64()?
     let .Some(result) = c.get_field("result")? else {
-        if n == INITIALIZE_ID { return .Stopped { why: "it could not start for this folder" } }
+        if n == INITIALIZE_ID { return .Stopped { why: refusal(c)? } }
         return .Nothing { id: n }
     }
     read_result(n, result)?

@@ -196,7 +196,16 @@ struct App {
     remove_program: bool = false
     problems: ProblemList = ProblemList {}
     outline: Outline = Outline {}
+    /// The language server of the shown file, or of the last one that had one. `others` run beside it.
     language: Language = Language {}
+    others: Vec<Language> = []
+    mail: Vec<ide_lsp.Letter> = []
+    /// Where the user lets servers run, once it was read, and the folder they are asked about.
+    trusted: Vec<Trust> = []
+    trusts_read: bool = false
+    asked_folder: str = ""
+    /// The server that a message in the corner is about.
+    stopped_lane: u64 = 0
     help: Help = Help {}
     suggest: Suggest = Suggest {}
     /// When a word of that list was clicked.

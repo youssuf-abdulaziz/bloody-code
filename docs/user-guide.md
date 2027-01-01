@@ -44,6 +44,23 @@ Help > Keyboard Shortcuts shows them in the app. They cannot be changed yet.
 | `Ctrl+Shift+B`, `Ctrl+F5` | Check the Blood project, run the open file |
 | `Ctrl+,` | Settings |
 
+## Errors and help in your language
+
+Errors, help on a name, `F12` and the outline come from language servers, which are programs of their own. The app uses the one in your project, or the one on your computer:
+
+| Language | To get it |
+|---|---|
+| JavaScript, TypeScript, React | `npm install -g typescript` (version 7 or later), or `typescript-language-server` beside an older TypeScript |
+| PHP | `npm install -g intelephense` (free to use, with paid extras and a license of its own) |
+| Python | `npm install -g pyright` |
+| CSS, SCSS, Less, HTML | `npm install -g vscode-langservers-extracted` |
+| Svelte | `npm install -g svelte-language-server` |
+| Go | `go install golang.org/x/tools/gopls@latest` |
+| Rust | `rustup component add rust-analyzer` |
+| C, C++, Objective-C | clangd, a part of LLVM |
+
+Those from npm need [Node.js](https://nodejs.org), except TypeScript 7. Open the folder of your project, not only a file. The first time, the app asks whether servers may run in that folder, because some run code from it. Say yes only to projects you trust. "Restart Language Server" in the list of commands asks again, and looks again for a server that you installed in the meantime. Packages of a Python environment are only found when `pyrightconfig.json` names it. Vue has no server here yet.
+
 ## Blood projects
 
 In a folder with `workspace.blood` or `package.blood` the app runs `blood lsp`, which it looks up in `PATH` or at `blood.lsp.path` in your settings. Errors and warnings are underlined and counted in the status bar, a few seconds after a change. Rest the mouse on a name for help. "Blood: Test" in the list of commands runs the tests.

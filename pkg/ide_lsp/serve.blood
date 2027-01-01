@@ -8,6 +8,15 @@ pub enum Ask {
     Stop
 }
 
+/// Something for one of the servers that run side by side. Each lane has one at a time.
+pub struct Letter {
+    pub lane: u64
+    pub ask: Ask
+}
+
+/// How many servers can run side by side.
+pub const LANES: u64 = 12u64
+
 pub struct Answer {
     /// The number of the server that says it.
     pub run: u64
@@ -31,6 +40,23 @@ const MAX_UNTOLD: u64 = 67_108_864u64
 
 /// Runs one server at a time until `asks` closes. Made for a thread of its own.
 pub fn serve(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>) needs { std.sys.Process, std.tasks.Tasks } { serve_within(asks, answers, MAX_UNTOLD) }
+
+/// Runs a server in each lane until `letters` closes. One that hangs or ends does not touch the others.
+pub fn serve_all(letters: std.sync.Channel<Letter>, answers: std.sync.Channel<Answer>) needs { std.sys.Process, std.tasks.Tasks } {
+    let lanes: Vec<std.sync.Channel<Ask>> = []
+    for _ in 0u64..LANES { lanes.push(std.sync.Channel.new(0u64)) }
+    scope {
+        let servers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for i in 0u64..LANES { servers.push(fork { serve(lanes[i], answers) }) }
+        loop {
+            let Letter { lane, ask } = letters.recv() ?? break
+            if lane < LANES { let _ = lanes[lane].send(move ask) }
+        }
+        for lane in lanes { lane.close() }
+        for server in move servers { server.join_ok() }
+    }
+    for lane in move lanes { std.sync.Channel.release(move lane) }
+}
 
 priv fn serve_within(asks: std.sync.Channel<Ask>, answers: std.sync.Channel<Answer>, limit: u64) needs { std.sys.Process, std.tasks.Tasks } {
     let next = next_ask(asks)

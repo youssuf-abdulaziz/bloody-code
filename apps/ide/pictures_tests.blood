@@ -207,6 +207,9 @@ test "the editor, its panels and what lies over them look as they did" {
         b.s.warn_with("The Blood language server stopped: it was killed.", .RestartLanguage)
         shots.push(("notices", b.picture()))
         b.s.notice_act(.CloseAll)
+        b.s.ask_trust("/home/me/shop", "PHP")
+        shots.push(("may-servers-run", b.picture()))
+        b.s.notice_act(.CloseAll)
         b.s.open_pick(">fold")
         shots.push(("commands", b.picture()))
         b.s.pick = .None

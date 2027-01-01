@@ -32,16 +32,27 @@ fn App.problem_rows(s: App) -> u64 { (s.panel_body() / PROBLEM_ROW_H).to_u64() }
 fn App.problem_count(s: App) -> u64 {
     let n = 0u64
     for f in s.language.files { n += f.marks.len() }
+    for o in s.others { for f in o.files { n += f.marks.len() } }
     for l in s.logs { for f in l.found { n += f.marks.len() } }
     n
 }
 
-/// The file and the problem in row `row`: first what the language server says, then what the commands found.
-fn App.problem_in(s: App, row: u64) -> Option<(str, Mark)> {
-    let left = row
-    for f in s.language.files {
+/// The problem after `left` others, or takes as many as there are off `left`.
+fn pick_problem(files: Vec<FileMarks>, mut left: u64) -> Option<(str, Mark)> {
+    for f in files {
         if left < f.marks.len() { return .Some((f.path.clone(), f.marks[left].clone())) }
         left -= f.marks.len()
+    }
+    .None
+}
+
+/// The file and the problem in row `row`: first what the language servers say, then what the commands found.
+fn App.problem_in(s: App, row: u64) -> Option<(str, Mark)> {
+    let left = row
+    // Always in the same order, whichever file is shown.
+    for lane in 0u64..ide_lsp.LANES {
+        if s.language.lane == lane { if pick_problem(s.language.files, mut left) is .Some(found) { return .Some(found) } }
+        for o in s.others { if o.lane == lane { if pick_problem(o.files, mut left) is .Some(found) { return .Some(found) } } }
     }
     for l in s.logs { for f in l.found {
         if left < f.marks.len() { return .Some((f.path.clone(), f.marks[left].clone())) }
@@ -162,7 +173,7 @@ fn draw_problems(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(16.0, 4.0) }) { mut v => v.text_box("text", "Blood could not check this project: ${s.language.trouble}", .Fill, .Hug, text) }
         } else if n == 0u64 {
             v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: PROBLEM_ROW_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-                let none = match s.language.phase { .Ready => if s.language.checked { "No problems found" } else if s.language.sent_at != 0u64 { "Blood checks the project…" } else { "No open file was checked" }, .Starting => "The Blood language server is starting", .Off => "Problems show here while a Blood file is open", .Failed => "The Blood language server does not run" }
+                let none = match s.language.phase { .Ready => if s.language.checked { "No problems found" } else if s.language.sent_at != 0u64 { "Checking the project…" } else { "No open file was checked" }, .Starting => "The ${s.language.title()} is starting", .Off => "Problems show here while a file with a language server is open", .Failed | .Waiting => s.language.why.clone() }
                 v.text("text", none, dim)
             }
         }
@@ -184,11 +195,11 @@ fn draw_problems(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
 /// What the status bar says about problems. No errors means nothing while the project was not checked.
 fn App.problems_label(s: App) -> str {
     let l = s.language
-    let (errors, warnings) = l.counts()
+    let (errors, warnings) = s.server_counts()
     for log in s.logs { for f in log.found { errors += f.marks.len() } }
     let counts = "Errors: ${errors}   Warnings: ${warnings}"
     if l.phase == .Off { return counts }
-    if l.phase == .Failed { return if errors > 0u64 { counts } else { "Not checked" } }
+    if l.phase == .Failed || l.phase == .Waiting { return if errors > 0u64 { counts } else { "Not checked" } }
     if l.phase == .Starting { return "Checking…" }
     if !l.checked && l.trouble.len() == 0u64 && errors + warnings == 0u64 { return if l.sent_at != 0u64 { "Checking…" } else { "Not checked" } }
     if l.trouble.len() == 0u64 { counts } else if errors + warnings == 0u64 { "Not checked" } else { "${counts}   Not checked" }

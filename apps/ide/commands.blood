@@ -96,7 +96,7 @@ fn Command.title(c: Command) -> str {
         .ShowHelp => "Edit: Show Hover"
         .GoBack => "Go: Back"
         .GoForward => "Go: Forward"
-        .RestartLanguage => "Blood: Restart Language Server"
+        .RestartLanguage => "Restart Language Server"
         .ClearNotices => "Notifications: Clear All Notifications"
         .OpenLog => "Developer: Open Log File"
         .CheckProject => "Blood: Check Workspace"

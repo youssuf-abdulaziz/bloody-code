@@ -1,0 +1,61 @@
+namespace ide
+
+// Works with the language servers that are installed, in a folder that BLOODY_CODE_SERVERS names. Without that
+// there is nothing to test. Every file in the folder should have a mistake, and may call a function `plus`.
+
+fn Bench.try_server(mut b: Bench, beside: Beside, path: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ide_dialogs.Dialogs } {
+    let name = file_name(path)
+    b.s.open_path(path)
+    b.serve_all()
+    b.frame()
+    let _ = b.s.tend_language()
+    if b.s.asked_folder.len() > 0u64 { b.s.allow_servers(true) }
+    if !b.live(beside, .Marked) { return "${name}: no problems, ${b.s.language.why}${b.s.status}; " }
+    let at: Option<ide_text.Position> = .None
+    for i in 0u64..b.s.docs[b.s.active].buffer.line_count() {
+        let col = b.s.docs[b.s.active].buffer.line(i).find("plus(1)") ?? continue
+        at = .Some(pos(i, col))
+    }
+    let .Some(call) = at else { return "" }
+    // A tab in front takes several cells.
+    let d = b.s.docs[b.s.active]
+    let cell = ide_editor.cell_at(d.buffer.line(call.line), call.col, d.tab_size).to_f64() + 1.0
+    let (x, y) = b.at_cell(cell, call.line.to_f64())
+    b.w.input_with(mut b.s, .Move { x, y }, no_terminal, on)
+    if !b.live(beside, .Helped) { return "${name}: no help; " }
+    b.click(cell, call.line.to_f64(), false)
+    b.key(.F { n: 12u8 }, ui.Mods {})
+    if !b.live(beside, .Landed) || b.caret().0 >= call.line { return "${name}: F12 went to line ${b.caret().0}, ${b.s.status}; " }
+    if !b.live(beside, .Declared) { return "${name}: no symbols; " }
+    ""
+}
+
+@timeout(ms: 300000)
+test "the installed language servers find mistakes, help and definitions" {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host, ide_dialogs.Dialogs.Memory } {
+        let root = std.sys.Env.var("BLOODY_CODE_SERVERS") ?? return
+        let b = opened([root.clone()])
+        b.s.language.process = std.sys.Process.pid().to_u64()
+        let beside = Beside { asks: std.sync.Channel.new(0u64), answers: std.sync.Channel.new(0u64), checks: std.sync.Channel.new(0u64), tests: std.sync.Channel.new(0u64), says: std.sync.Channel.new(0u64) }
+        let wrong = ""
+        scope {
+            let server = fork { ide_lsp.serve_all(beside.asks, beside.answers) }
+            for folder in [root.clone(), join_path(root, "src")] {
+                for e in std.sys.Fs.list(folder) ?? [] {
+                    if lane_for(Document.new(join_path(folder, e.name), "").language_title()) is .Some(_) { wrong.push(b.try_server(beside, join_path(folder, e.name))) }
+                }
+            }
+            // All of them still run.
+            for o in b.s.others { if o.lane != BLOOD_LANE && o.phase != .Ready { wrong.push("${lane_title(o.lane)} is ${o.phase}; ") } }
+            beside.asks.close()
+            server.join_ok()
+        }
+        let Beside { asks, answers, checks, tests, says } = move beside
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+        std.sync.Channel.release(move checks)
+        std.sync.Channel.release(move tests)
+        std.sync.Channel.release(move says)
+        assert wrong == ""
+    }
+}
