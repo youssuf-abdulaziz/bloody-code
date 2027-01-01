@@ -210,6 +210,18 @@ fn App.problems_label(s: App) -> str {
 @derive(Eq, Show)
 enum HelpPart { Code { text: str }, Rule, Text { text: str } }
 
+/// A line without the marks for code and bold text, and without those around words such as `*@param*`.
+fn without_marks(line: str) -> str {
+    let out = line.replace("`", "").replace("**", "")
+    loop {
+        let at = out.find("*@") ?? break
+        if at + 2u64 >= out.len() || !is_word_byte(out.byte(at + 2u64)) { break }
+        let end = at + 1u64 + (out[at + 1u64..].find("*") ?? break)
+        out = "${out[..at]}${out[at + 1u64..end]}${out[end + 1u64..]}"
+    }
+    out
+}
+
 /// Reads the little Markdown that servers send.
 fn help_parts(text: str) -> Vec<HelpPart> {
     let out: Vec<HelpPart> = []
@@ -232,7 +244,7 @@ fn help_parts(text: str) -> Vec<HelpPart> {
         // Lines of one paragraph belong together, but not those of a list.
         let item = line.starts_with("- ") || line.starts_with("* ")
         if part.len() > 0u64 { part.push(if code || item { "\n" } else { " " }) }
-        part.push(if code { line } else { line.replace("`", "").replace("**", "") })
+        part.push(if code { line } else { without_marks(line) })
     }
     if part.trim().len() > 0u64 { out.push(if code { .Code { text: move part } } else { .Text { text: part.trim().clone() } }) }
     out

@@ -323,6 +323,8 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     if s.tend_tools() { redraw = true }
     if s.tend_language() { redraw = true }
     if s.want_suggest() { redraw = true }
+    if s.want_call() { redraw = true }
+    if s.want_about() { redraw = true }
     if s.chord_is_old(now()) { redraw = true }
     if s.drop_notices(now()) { redraw = true }
     if s.find_due() {
@@ -355,7 +357,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut term: Terminals,
     let time = now()
     if s.tend_caret(time, keys) { r.invalidate(ui.app.MAIN) }
     let rest = s.wait_for_caret(wait_ms, time)
-    r.set_idle_wait_ms(if term.is_live() || s.runs_tool() || s.tree.waiting > 0u64 || (s.index.waiting && s.pick is .Some(_)) || s.waits_for_language() || s.keeps_asks() || s.suggest.is_due() { std.num.min<u64>(rest, TERMINAL_WAIT_MS) } else { rest })
+    r.set_idle_wait_ms(if term.is_live() || s.runs_tool() || s.tree.waiting > 0u64 || (s.index.waiting && s.pick is .Some(_)) || s.waits_for_language() || s.keeps_asks() || s.suggest.is_due() || s.call.is_due() || s.about.is_due() { std.num.min<u64>(rest, TERMINAL_WAIT_MS) } else { rest })
     let first = s.tabs.first
     s.lay_tabs()
     measure_tabs(mut r, mut s)

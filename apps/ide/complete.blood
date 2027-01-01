@@ -269,6 +269,8 @@ fn App.take_offer(mut s: App, index: u64) {
     let chosen = Chosen { run, id: 0u64, since: now(), doc: s.docs[i].id, at: start, before, behind, lines, label: item.label, name: s.docs[i].name_at(start), revision: s.docs[i].buffer.revision() }
     if asks { s.ask_choice(run, item.raw, move chosen) }
     if item.more { s.await_list("") }
+    // What goes into the brackets that came along.
+    if s.docs[i].is_behind_bracket() && s.has_signer("(") { s.await_call("(") }
 }
 
 fn no_import(label: str) -> str { "The import for ${label} could not be added here" }

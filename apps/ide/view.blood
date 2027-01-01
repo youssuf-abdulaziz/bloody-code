@@ -366,6 +366,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     v.key(.F { n: 12u8 }, ui.Mods {}, .GoToDefinition)
     // Cmd+Space belongs to macOS.
     v.key(.Space, if std.os.target() is .MacOs { ui.Mods { ctrl: true } } else { ctrl }, .Suggest { act: .Show })
+    v.key(.Space, ui.Mods { cmd: true, shift: true }, .ShowCall { on: true })
     // Shift makes another character of the key on some systems.
     for ch in [91u32, 123u32] { v.key(.Char { ch }, ui.Mods { cmd: true, shift: true }, .Fold { act: .Fold }) }
     for ch in [93u32, 125u32] { v.key(.Char { ch }, ui.Mods { cmd: true, shift: true }, .Fold { act: .Unfold }) }
@@ -387,7 +388,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
     }
     v.key(.F { n: 3u8 }, ui.Mods {}, .Find { act: .Next })
     v.key(.F { n: 3u8 }, ui.Mods { shift: true }, .Find { act: .Previous })
-    if s.prefs is .Some(_) || s.keys_shown || s.bar is .Some(_) {} else if s.carry is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorUp) } else if s.chord { v.key(.Escape, ui.Mods {}, .EndChord) } else if s.suggest.open || (s.suggest.is_live() && !s.find.open && s.help.shown is .None) { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.focus == .Editor && s.docs[s.active].filling is .Some(_) { v.key(.Escape, ui.Mods {}, .EndSnippet) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
+    if s.prefs is .Some(_) || s.keys_shown || s.bar is .Some(_) {} else if s.carry is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorUp) } else if s.chord { v.key(.Escape, ui.Mods {}, .EndChord) } else if s.suggest.open || (s.suggest.is_live() && !s.find.open && s.help.shown is .None) { v.key(.Escape, ui.Mods {}, .Suggest { act: .Close }) } else if s.focus == .Editor && (s.call_shows() || (s.call.is_live() && s.call.sign is .None && !s.find.open && s.docs[s.active].filling is .None)) { v.key(.Escape, ui.Mods {}, .ShowCall { on: false }) } else if s.focus == .Editor && s.docs[s.active].filling is .Some(_) { v.key(.Escape, ui.Mods {}, .EndSnippet) } else if s.help.shown is .Some(_) { v.key(.Escape, ui.Mods {}, .EditorLeave) } else if s.find.open { v.key(.Escape, ui.Mods {}, .Find { act: .Close }) }
     let root = v.style(ui.Style { bg: .Some(color(t.canvas)) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
@@ -443,6 +444,7 @@ fn draw(s: App, mut v: ui.View<Msg>, terminal: |mut ui.View<Msg>| -> ()) {
         draw_hints(s, t, mut v)
         if s.find.open { draw_find(s, t, mut v) }
         if s.help.shown is .Some(h) { draw_help(s, h, t, mut v) }
+        if s.call.sign is .Some(c) { draw_call(s, c, t, mut v) }
         if s.suggest.open { draw_suggest(s, t, mut v) }
         if s.tree.menu is .Some(m) { draw_menu(m, t, mut v) }
         if s.bar is .Some(b) { draw_open_menu(s, b, t, mut v) }

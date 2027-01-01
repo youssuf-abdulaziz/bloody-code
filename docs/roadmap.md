@@ -29,7 +29,7 @@
 
 ## Product principles
 
-1. **An editor for all languages.** What the app can do for a language must not depend on which one it is. Features are built on language servers, grammars and tasks that any language can bring, and tried first with the most used ones: JavaScript, TypeScript, React, Vue and PHP.
+1. **An editor for all languages.** What the app can do for a language must not depend on which one it is. Features are built on language servers, grammars and tasks that any language can bring, and tried first with the most used ones: JavaScript, TypeScript, React, Vue and PHP. As in VS Code, a few languages are to work fully without installing anything (JavaScript, TypeScript, React, HTML, CSS and JSON), and the others get more from extensions.
 2. **Written in Blood, not Blood-only at any cost.** All application code is Blood. Running unmodified JS extensions is the single deliberate exception, isolated in a separate process.
 3. **The editor is the product.** File tree and terminal do not compensate for a laggy, fragile text editor. Editor correctness and latency budgets are release gates, not backlog items.
 4. **Compatible where users feel it.** Command IDs, default shortcuts, workspace files, settings semantics, and CLI behavior follow VS Code. Internal architecture does not.
@@ -145,6 +145,7 @@ Comes before the rest of the phase, and goes out in releases as soon as each ste
 - **Language servers:** one for each language and project folder, side by side. A list of known servers, starting with `typescript-language-server`, one for PHP, Vue's and Python's; settings for any other. A missing server is named once, with how to get it. The app asks once for each folder before a server starts that can run code of the project. What a server can't do is hidden.
 - **From the servers:** errors, help, definition, references, outline, completion with imports, help for parameters, rename, formatting, quick fixes.
 - **Tasks:** scripts of `package.json` and `composer.json` can be run from the app, as `blood` commands can.
+- **Nothing to install for the basics:** errors, help and completion for JavaScript, TypeScript, React, HTML, CSS and JSON work after installing the app, with at most one question, as they do in VS Code. Most of their servers are JavaScript programs, and the one Node.js of this plan comes with the extension host in Phase 5, so how they run before that is an open decision of this phase. All other languages get theirs from extensions once those run (Phases 5 and 6), and from a language server on the computer until then.
 - **Language settings:** comments, brackets, indentation and words for each language from one registry, and `[language]` sections in the settings.
 - **TextMate grammars:** the engine planned for Phase 4 comes here, so that the grammars of VS Code can color many more languages. Each one that the app brings along gets a license check.
 
@@ -167,6 +168,7 @@ Comes before the rest of the phase, and goes out in releases as soon as each ste
 - [ ] Performance budgets hold at 100 MB file size / 1M lines for navigation and at 100k files for quick open and search.
 - [ ] Default shortcuts for the top 50 commands match VS Code on all three OSes.
 - [ ] In a real project of each, JavaScript, TypeScript, React, Vue and PHP have colors, errors, help, definition and completion from their language servers, with a recorded acceptance script for each.
+- [ ] On a computer without Node.js or language servers, JavaScript, TypeScript, HTML, CSS and JSON have errors, help and completion after at most one question.
 - [ ] Two-week dogfood on repositories in at least four languages other than Blood, with no P0 editor bugs.
 - [ ] All three platform artifacts install, update, and uninstall cleanly; no data-loss bugs.
 - [ ] Release as `0.2.0` (public preview), reaching **D1 Daily driver**.

@@ -1,0 +1,201 @@
+namespace ide
+
+/// A project whose server knows how functions are called. `|` is the caret.
+fn calling(text: str) -> Bench needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let b = listing(text, [])?
+    b.s.language.signs = .Some(["(", ","])
+    let _ = b.sent()
+    b
+}
+
+fn sign(label: str, from: u64, to: u64) -> ide_lsp.Signature { ide_lsp.Signature { label: label.clone(), from, to, note: "", doc: "", index: 0, count: 1 } }
+
+/// Lets the caret rest. Returns what the server hears.
+fn Bench.rest(mut b: Bench) -> str {
+    let _ = b.s.want_call()
+    if b.s.call.since is .Some(_) { b.s.call.since = .Some(0u64) }
+    let _ = b.s.want_call()
+    b.frame()
+    b.sent()
+}
+
+fn Bench.sign(mut b: Bench, sign: ide_lsp.Signature) {
+    assert b.s.call.asks.len() == 1u64
+    b.hear(.Called { id: b.s.call.asks[0u64].id, sign: sign.clone() })
+    b.frame()
+}
+
+test "a bracket brings up how the function is called, and it follows the caret" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = calling("|\n")?
+        b.keys("plus")
+        assert !b.s.call.is_live()
+        b.keys("(")
+        let said = b.rest()
+        assert said.contains("didChange") && said.contains("textDocument/signatureHelp") && said.contains("\"triggerCharacter\":\"(\",\"isRetrigger\":false")
+        b.sign(sign("plus(a: number, b: number)", 5, 14))
+        assert b.s.call.sign is .Some(c) && c.to == 14u64
+        // Nothing is asked while the caret stays.
+        assert !b.rest().contains("signatureHelp")
+        b.keys("1, ")
+        assert b.rest().contains("\"triggerKind\":3,\"isRetrigger\":true")
+        b.sign(sign("plus(a: number, b: number)", 16, 25))
+        // Out of the brackets there is no call.
+        b.keys("2)")
+        let _ = b.rest()
+        assert b.s.call.sign is .Some(_)
+        b.hear(.Nothing { id: b.s.call.asks[0u64].id })
+        assert !b.s.call.is_live() && !b.rest().contains("signatureHelp")
+    }
+}
+
+test "the box goes away with Escape, a selection, another file and without a server" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        for way in 0u64..4u64 {
+            let b = calling("plus(|)\n")?
+            b.key(.Space, ui.Mods { cmd: true, shift: true })
+            assert b.rest().contains("\"triggerKind\":1")
+            b.sign(sign("plus(a)", 5, 6))
+            match way {
+                0 => b.key(.Escape, ui.Mods {})
+                1 => b.key(.Left, ui.Mods { shift: true })
+                2 => b.key(.Char { ch: 110u32 }, CTRL)
+                _ => { b.s.language.phase = .Failed; b.keys("1") }
+            }
+            let _ = b.rest()
+            assert !b.s.call.is_live()
+        }
+        // A late answer shows nothing, and a question that waits is called off.
+        let b = calling("plus(|)\n")?
+        b.s.show_call(true)
+        let _ = b.rest()
+        let id = b.s.call.asks[0u64].id
+        b.s.show_call(false)
+        assert b.sent().contains("cancelRequest")
+        b.hear(.Called { id, sign: sign("plus(a)", 5, 6) })
+        assert !b.s.call.is_live()
+    }
+}
+
+test "comments bring nothing up, and a taken name with brackets does" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = calling("// |\n")?
+        b.keys("plus(")
+        assert !b.s.call.is_live()
+        let c = calling("|\n")?
+        let call = offered("call", "call($${1:a})")
+        call.snippet = true
+        c.accept("c", call)
+        assert c.rest().contains("signatureHelp")
+        c.sign(sign("call(a)", 5, 6))
+        let _ = c.rest()
+        assert c.s.call.sign is .Some(_)
+    }
+}
+
+test "a long call is cut around the parameter" {
+    let c = sign("a_rather_long_name(first: number, second: number, third: number)", 34, 48)
+    assert call_parts(c, 100u64) == ("a_rather_long_name(first: number, ", "second: number", ", third: number)")
+    let (front, name, back) = call_parts(c, 30u64)
+    assert front.starts_with("…") && front.ends_with("umber, ") && name == "second: number" && back.ends_with("…")
+    // Places that a server gets wrong do no harm.
+    assert call_parts(sign("é(ü)", 1, 900), 30u64) == ("", "é(ü)", "")
+    assert call_parts(sign("f()", 0, 0), 30u64) == ("", "", "f()")
+}
+
+test "how help for a call looks" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = calling("let a = 1\n\n\n\n\n\n\n\n\nplus(1, |)\n")?
+        b.s.show_call(true)
+        let _ = b.rest()
+        let c = sign("plus(a: number, b: number): number", 16, 25)
+        c.note = "What is *added*."
+        c.doc = "Adds two numbers."
+        c.count = 2u64
+        b.sign(c)
+        provide { std.sys.Host } { assert differs("call", b.picture()) == "" }
+    }
+}
+
+test "marks around words of a description are left out" {
+    assert without_marks("*@param* `values` **All** of 2*3*@ *@") == "@param values All of 2*3*@ *@"
+    assert without_marks("*@returns* a * b *@see* c") == "@returns a * b @see c"
+}
+
+test "a scrolled away call, a stopped server and another program take the box away" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        for way in 0u64..4u64 {
+            let text = "plus(|)\n"
+            for _ in 0u64..90u64 { text = "\n${text}\n" }
+            let b = calling(text)?
+            b.s.show_call(true)
+            let _ = b.rest()
+            b.sign(sign("plus(a)", 5, 6))
+            b.s.reveal_caret()
+            assert b.s.call_shows()
+            match way {
+                // Below the text that is in view, where a panel can be.
+                0 => { b.s.docs[0u64].vp.first_line = 0u64; assert !b.s.call_shows(); b.frame(); continue }
+                1 => { b.s.language.phase = .Failed }
+                2 => {
+                    b.keys("1")
+                    let _ = b.rest()
+                    b.s.call.sent_at = 0u64
+                    // A new place is asked about, however long the last question waits.
+                    b.keys("2")
+                    let _ = b.s.want_call()
+                    assert b.rest().contains("signatureHelp")
+                    b.s.call.sent_at = 0u64
+                }
+                _ => { b.s.in_front = true; assert b.s.goes_behind(false) }
+            }
+            let _ = b.s.want_call()
+            assert !b.s.call.is_live()
+        }
+    }
+}
+
+test "asking for a call says when there is none, and Escape calls it off" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = calling("plus(one|)\n")?
+        b.key(.Left, ui.Mods { shift: true })
+        b.key(.Space, ui.Mods { cmd: true, shift: true })
+        assert b.rest().contains("signatureHelp")
+        b.hear(.Nothing { id: b.s.call.asks[0u64].id })
+        assert b.s.status == NO_CALL
+        b.keys("x")
+        assert b.s.status == ""
+        b.keys("(")
+        let _ = b.rest()
+        b.key(.Escape, ui.Mods {})
+        assert !b.s.call.is_live() && b.sent().contains("cancelRequest")
+    }
+}
+
+test "the boxes stay inside of a small window" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let long = ""
+        for _ in 0u64..40u64 { long.push("many words ") }
+        let c = sign("plus(a)", 5, 6)
+        c.note = long.clone()
+        for part in call_notes(c, 226.0) { if part is .Text { text } { assert text.len() <= 4u64 + CALL_LINES * 28u64 } }
+        assert about_height([.Text { text: long.clone() }, .Code { text: "a\nb" }]) > 200.0
+    }
+}
+
+test "a call that gets no answer says so, and closing the find bar calls it off" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = calling("plus(|)\n")?
+        b.s.show_call(true)
+        let _ = b.rest()
+        b.s.call.sent_at = 0u64
+        assert b.s.want_call() && b.s.status == NO_CALL && !b.s.call.is_live()
+        let c = calling("plus|\n")?
+        c.s.find_act(.Open { replace: false })
+        c.s.focus = .Editor
+        c.keys("(")
+        let _ = c.rest()
+        c.key(.Escape, ui.Mods {})
+        assert !c.s.find.open && !c.s.call.is_live()
+    }
+}

@@ -234,3 +234,30 @@ test "what fits at a place is read in all its forms" {
     assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"completionProvider\":{\"triggerCharacters\":[\".\"],\"resolveProvider\":true}}}}")? is .Ready { completes: .Some(c), .. } && c.marks == ["."] && c.resolves
     assert complete(3u64, "file:///a", Spot { line: 1, character: 2 }, ".").ends_with("\"position\":{\"line\":1,\"character\":2},\"context\":{\"triggerKind\":2,\"triggerCharacter\":\".\"}}}")
 }
+
+/// What an answer says about a call.
+priv fn read_sign(body: str) -> Option<Signature> {
+    let event = Event.read("{\"id\":9,\"result\":${body}}") ?? return .None
+    if event is .Called { sign, .. } { .Some(sign.clone()) } else { .None }
+}
+
+test "how a function is called" {
+    // Places as numbers of UTF-16 units.
+    let .Some(a) = read_sign("{\"signatures\":[{\"label\":\"x()\"},{\"label\":\"é𝄞(a: b, c: d)\",\"documentation\":{\"kind\":\"markdown\",\"value\":\"Doc\"},\"parameters\":[{\"label\":[4,8]},{\"label\":[10,14],\"documentation\":\"Of c\"}]}],\"activeSignature\":1,\"activeParameter\":1}") else { assert false; return }
+    assert a.label[a.from..a.to] == "c: d" && a.note == "Of c" && a.doc == "Doc" && a.index == 1u64 && a.count == 2u64
+    // Places as text, where a name can also stand in the name of the function.
+    let .Some(b) = read_sign("{\"signatures\":[{\"label\":\"add(a, d)\",\"parameters\":[{\"label\":\"a\"},{\"label\":\"d\"}],\"activeParameter\":1}]}") else { assert false; return }
+    assert b.from == 7u64 && b.to == 8u64
+    // Behind the last parameter, or with none, nothing is marked.
+    assert read_sign("{\"signatures\":[{\"label\":\"f(a)\",\"parameters\":[{\"label\":\"a\"}]}],\"activeParameter\":5,\"activeSignature\":7}") is .Some(c) && c.to == c.from && c.index == 0u64
+    assert read_sign("{\"signatures\":[{\"label\":\"f()\"}],\"activeParameter\":-1,\"activeSignature\":null}") is .Some(_)
+    assert read_sign("{\"signatures\":[{\"label\":\"f(a)\",\"parameters\":[{\"label\":\"a\"}],\"activeParameter\":null}]}") is .Some(d) && d.to == d.from
+    assert read_sign("{\"signatures\":[{\"label\":\"(method) f(d: x)\",\"parameters\":[{\"label\":\"d\"}]}]}") is .Some(e) && e.from == 11u64
+    assert read_sign("{\"signatures\":[{\"label\":\"(a, b) -> (b, a)\",\"parameters\":[{\"label\":\"a\"},{\"label\":\"b\"}],\"activeParameter\":null}],\"activeParameter\":1}") is .Some(g) && g.from == 4u64 && g.to == 5u64
+    // What cannot be read does not take the rest along.
+    assert read_sign("{\"signatures\":[{\"label\":\"f(a)\",\"documentation\":{\"value\":7},\"parameters\":[{}]}]}") is .Some(f) && f.to == 0u64 && f.doc == ""
+    assert Event.read("{\"id\":9,\"result\":[{\"label\":\"c\",\"detail\":7,\"documentation\":{\"value\":7}}]}")? is .Items { items: list, .. } && list.len() == 1u64
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"signatureHelpProvider\":{\"triggerCharacters\":[7,\"(\"]},\"completionProvider\":{\"triggerCharacters\":[null,\".\"]}}}}")? is .Ready { signs: .Some(k), completes: .Some(o), .. } && k == ["("] && o.marks == ["."]
+    assert read_sign("{\"signatures\":[]}") is .None && read_sign("null") is .None
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\"]}}}}")? is .Ready { signs: .Some(m), .. } && m == ["("]
+}

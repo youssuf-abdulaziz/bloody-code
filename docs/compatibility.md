@@ -126,7 +126,7 @@ VSIX install from file and Open VSX; install/enable/disable/uninstall; themes, i
 |---|---|---|
 | LSP client lifecycle, diagnostics, hover, definition, symbols, folding | D0 | D0 against `blood lsp`; other servers at D1 |
 | Completion, signature help, references, rename, formatting, code actions, code lens, document links, linked editing, call hierarchy, inlay hints, document/workspace symbols | D1 / D2 | Driven by server capability; what a server lacks is hidden, not faked |
-| A language server for each language, side by side | D1 | A built-in list and settings; language extensions register more in Phase 4/5 |
+| A language server for each language, side by side | D1 | A built-in list and settings; language extensions bring more in Phases 5 and 6 |
 | Multiple language servers per document | D1 / D4 | First where a language needs it, such as Vue |
 | Declarative language extensions: grammars, language configuration, snippets, `configurationDefaults`, JSON validation | D3 | |
 | Diagnostic tags, related information, multi-source diagnostics, Problems filters | D1 | |
