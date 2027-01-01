@@ -370,7 +370,7 @@ test "Vue's server runs beside TypeScript's, and asks it through the app" {
     }
 }
 
-/// A project in `/web` with TypeScript 7, and a package of it with Vue and an older one. Node is in `/bin`.
+/// A project in `/web` with TypeScript 7, and a package of it with Vue and an older one.
 fn many_projects() -> Bench needs { std.sys.Fs } fails { std.sys.IoError } {
     let b = web_project()?
     put_file("/web/node_modules/typescript/package.json", "{\"version\":\"7.1.2\"}")?
@@ -410,10 +410,12 @@ test "what makes TypeScript's server know Vue is found, and both servers use the
 }
 
 test "a Vue file brings its project's servers, whichever file was shown first" {
-    let vars = std.sys.EnvMap.from([("PATH", "/bin")])?
+    // A program is only looked for in folders with a drive there.
+    let (programs, node) = if std.os.target() is .Windows { ("C:\\bin", "C:\\bin\\node.exe") } else { ("/bin", "/bin/node") }
+    let vars = std.sys.EnvMap.from([("PATH", programs)])?
     provide { std.sys.MemFs, std.sys.Env.Fixed(move vars), ide_dialogs.Dialogs.Memory } {
         let b = many_projects()?
-        put_file(if std.os.target() is .Windows { "/bin/node.exe" } else { "/bin/node" }, "")?
+        put_file(node, "")?
         let _ = b.s.tend_language()
         b.hear(.Ready { utf8: false, version: "", pulls: true })
         put_file("/web/lone/d.vue", "")?
