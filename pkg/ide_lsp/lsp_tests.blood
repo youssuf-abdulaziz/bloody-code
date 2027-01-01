@@ -253,6 +253,7 @@ test "how a function is called" {
     assert read_sign("{\"signatures\":[{\"label\":\"f()\"}],\"activeParameter\":-1,\"activeSignature\":null}") is .Some(_)
     assert read_sign("{\"signatures\":[{\"label\":\"f(a)\",\"parameters\":[{\"label\":\"a\"}],\"activeParameter\":null}]}") is .Some(d) && d.to == d.from
     assert read_sign("{\"signatures\":[{\"label\":\"(method) f(d: x)\",\"parameters\":[{\"label\":\"d\"}]}]}") is .Some(e) && e.from == 11u64
+    assert read_sign("{\"signatures\":[{\"label\":\"(a, b) -> (b, a)\",\"parameters\":[{\"label\":\"a\"},{\"label\":\"b\"}],\"activeParameter\":null}],\"activeParameter\":1}") is .Some(g) && g.from == 4u64 && g.to == 5u64
     // What cannot be read does not take the rest along.
     assert read_sign("{\"signatures\":[{\"label\":\"f(a)\",\"documentation\":{\"value\":7},\"parameters\":[{}]}]}") is .Some(f) && f.to == 0u64 && f.doc == ""
     assert Event.read("{\"id\":9,\"result\":[{\"label\":\"c\",\"detail\":7,\"documentation\":{\"value\":7}}]}")? is .Items { items: list, .. } && list.len() == 1u64

@@ -520,3 +520,23 @@ test "entries that look the same have descriptions of their own" {
         assert b.s.about_parts() == [HelpPart.Text { text: "Second." }]
     }
 }
+
+test "the description does not cover the line that is written" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let text = "|\n"
+        for _ in 0u64..16u64 { text = "\n${text}" }
+        let b = listing(text, [])?
+        let _ = b.s.resize(880.0, 600.0)
+        b.keys("m")
+        let _ = b.pause()
+        b.offer(false, [offered("map", "map")])
+        let top = b.s.suggest_place().0
+        let (under, start, _) = b.s.about_place(true, 250.0)
+        // On the right it goes up until it fits.
+        assert under && start < top && start + 250.0 <= 600.0
+        let (hangs, _, bottom) = b.s.about_place(false, 250.0)
+        assert !hangs && bottom < top
+        let (fits, same, _) = b.s.about_place(false, 20.0)
+        assert fits && same == top
+    }
+}

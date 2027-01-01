@@ -450,7 +450,11 @@ priv fn read_parameter(sign: std.json.Cursor, label: str, index: u64) -> (u64, u
     // Names before the bracket are not parameters.
     let behind = 0u64
     // Some labels begin with what it is, as in "(method) f(a)".
-    if label.starts_with("(") { behind = label.find(")") ?? 0u64 }
+    if label.starts_with("(") {
+        let close = label.find(")") ?? label.len() - 1u64
+        let rest = label[close + 1u64..].trim_start().clone()
+        if rest.len() > 0u64 && rest.byte(0u64) != '(' && (rest.byte(0u64) | 32u8) >= 'a' && (rest.byte(0u64) | 32u8) <= 'z' && rest.contains("(") { behind = close }
+    }
     behind += label[behind..].find("(") ?? 0u64
     if behind < label.len() && label.byte(behind) == '(' { behind += 1u64 }
     while list.next_elem()? is .Some(one) {
@@ -486,7 +490,9 @@ priv fn read_called(id: u64, c: std.json.Cursor, from: std.json.Cursor) -> Event
     let index = if picked is .Some(_) { wanted } else { 0u64 }
     let .Some(sign) = (if picked is .Some(_) { picked } else { first }) else { return .Nothing { id } }
     let label = sign.field("label")?.as_str()?
-    let active = read_choice(sign, "activeParameter")? ?? read_choice(c, "activeParameter")? ?? 0u64
+    // What the signature says itself comes first, unless it is nothing.
+    let own = read_choice(sign, "activeParameter")?
+    let active = if own is .Some(n) && n != std.u64.MAX { n } else { read_choice(c, "activeParameter")? ?? own ?? 0u64 }
     // The label helps without it too.
     let (start, end, note) = try { read_parameter(sign, label, active)? } catch { std.json.Bad { .. } => (0u64, 0u64, "") }
     .Called { id, sign: Signature { label, from: start, to: end, note, doc: read_doc(sign), index, count } }

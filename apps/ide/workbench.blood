@@ -887,7 +887,7 @@ fn editor_input(mut s: App, msg: Msg) {
         .MenuKey { key } => s.menu_key(key)
         .EndEdit { keep } => { s.focus = .Tree; if keep { s.end_edit(true) } else { s.status = ""; s.drop_edit() } }
         .TreeDown { y, clicks } => { s.finish_composing(); s.tree_down(y, clicks) }
-        .Find { act } => s.find_act(act)
+        .Find { act } => { if act is .Close && s.call.sign is .None { s.close_call() }; s.find_act(act) }
         .Pick { act } => s.pick_act(act)
         .Save { rename } => {
             s.finish_composing()

@@ -121,13 +121,20 @@ fn App.want_call(mut s: App) -> bool {
     let d = s.docs[s.active]
     let (id, revision, caret, selects) = (d.id, d.buffer.revision(), d.caret, d.caret != d.anchor)
     // A place of a snippet is selected, and it is a parameter all the same.
-    let gone = s.call.doc != id || s.focus != .Editor || (selects && d.filling is .None) || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown || (s.call.asks.len() > 0u64 && now() - s.call.sent_at > CALL_PATIENCE_NS) || !s.has_signer("")
+    let gone = s.call.doc != id || s.focus != .Editor || (selects && d.filling is .None) || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown || !s.has_signer("")
     if gone { let shown = s.call.sign is .Some(_); s.close_call(); return shown }
     if s.call.revision != revision || s.call.at != caret {
         let mark = if s.call.since is .Some(_) { s.call.mark.clone() } else { "" }
         s.await_call(mark)
     }
-    let .Some(since) = s.call.since else { return false }
+    let .Some(since) = s.call.since else {
+        if s.call.asks.len() == 0u64 || now() - s.call.sent_at <= CALL_PATIENCE_NS { return false }
+        // No answer came.
+        let shown = s.call.sign is .Some(_) || s.call.asked
+        if s.call.asked { s.status = NO_CALL }
+        s.close_call()
+        return shown
+    }
     if now() - since < (if s.docs[s.active].buffer.byte_len() > LONG_TEXT { ASK_CALL_LONG_NS } else { ASK_CALL_AFTER_NS }) { return false }
     s.call.since = .None
     s.ask_calls()

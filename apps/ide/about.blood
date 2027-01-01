@@ -116,18 +116,29 @@ fn App.about_parts(s: App) -> Vec<HelpPart> {
     out
 }
 
+/// Whether the box hangs from its upper end, and where its two ends are. It can be higher than the list. To the
+/// right of it that may go past the line that is written, but on the left the text stands there.
+fn App.about_place(s: App, right: bool, high: f32) -> (bool, f32, f32) {
+    let (top, rows) = s.suggest_place()
+    let d = s.docs[s.active]
+    let y = MAIN_TOP + s.banner_height() + ide_editor.row_y(d.vp, d.row_of(s.suggest.start.line), s.metrics).to_f32()
+    let end = s.height - STATUS_H
+    let under = top >= y
+    if right && !s.call_shows() { return (under, std.f32.max(std.f32.min(top, end - high), 0.0), std.f32.min(std.f32.max(top + suggest_height(rows), high), end)) }
+    // Above the line when it does not fit below and there is more room.
+    if under && high > end - top && y - 2.0 > end - top && !s.call_shows() { return (false, 0.0, y - 2.0) }
+    (under, top, std.f32.min(top + suggest_height(rows), end))
+}
+
 /// The box, on the side of the list where there is room.
 fn draw_about(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let parts = s.about_parts()
     if parts.len() == 0u64 { return }
     let (x, w) = s.suggest_sides()
-    let left = if x + w + 4.0 + ABOUT_W <= s.width { x + w + 4.0 } else if x >= ABOUT_W + 4.0 { x - ABOUT_W - 4.0 } else { return }
-    let (top, rows) = s.suggest_place()
-    let under = top >= MAIN_TOP + s.banner_height() + ide_editor.row_y(s.docs[s.active].vp, s.docs[s.active].row_of(s.suggest.start.line), s.metrics).to_f32()
-    // It can be higher than the list, and then it goes past the line that is written.
-    let high = about_height(parts)
-    let start = std.f32.max(std.f32.min(top, s.height - STATUS_H - high), 0.0)
-    let bottom = std.f32.min(std.f32.max(top + suggest_height(rows), high), s.height - STATUS_H)
+    let right = x + w + 4.0 + ABOUT_W <= s.width
+    if !right && x < ABOUT_W + 4.0 { return }
+    let left = if right { x + w + 4.0 } else { x - ABOUT_W - 4.0 }
+    let (under, start, bottom) = s.about_place(right, about_height(parts))
     let place = v.style(ui.Style { overlay: true, blocks_input: false })
     let panel = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.xy(12.0, 8.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
     let code = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
