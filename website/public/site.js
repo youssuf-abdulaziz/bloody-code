@@ -26,6 +26,7 @@ function tabs(group, first = 0) {
       show(to, true);
     });
   });
+  buttons.forEach((b) => { document.getElementById(b.getAttribute('aria-controls')).tabIndex = 0; });
   show(first);
 }
 
@@ -57,7 +58,10 @@ function bar(cell) {
 const system = navigator.userAgentData?.platform || navigator.platform || '';
 const agent = navigator.userAgent;
 const linux = /linux/i.test(system) && !/android/i.test(agent);
-one('.mac').hidden = !/mac/i.test(system);
+const note = /android|iphone|ipad/i.test(agent) ? 'Bloody Code runs on computers with Windows or Linux, not on a phone.'
+  : /mac/i.test(system) ? 'there is no package for macOS yet. these are for Windows and Linux.' : '';
+one('.mac').textContent = note;
+one('.mac').hidden = !note;
 all('[data-tabs]').forEach((g) => tabs(g, g.dataset.tabs === 'system' && linux ? (/fedora|arch|suse/i.test(agent) ? 2 : 1) : 0));
 let wide = innerWidth;
 addEventListener('resize', () => {
@@ -153,6 +157,8 @@ board.addEventListener('keydown', (e) => {
     press(choice);
   } else {
     light(keys);
+    choices.forEach((c) => c.button.setAttribute('aria-pressed', false));
+    said.textContent = keys.length > held.length ? 'not on this short list.' : '';
   }
 });
 
@@ -181,7 +187,7 @@ kill.addEventListener('click', () => {
     draft.disabled = true;
     draft.value = '';
     copied.textContent = '';
-    fate.textContent = '';
+    fate.textContent = 'the app is gone.';
     kill.textContent = 'start it again';
     return;
   }
@@ -189,8 +195,10 @@ kill.addEventListener('click', () => {
   draft.disabled = false;
   draft.value = copy;
   copied.textContent = 'brought back';
-  const lost = typed === copy ? 0 : Math.max(1, Math.abs(typed.length - copy.length));
-  fate.textContent = lost ? `back, without the last ${lost === 1 ? 'character' : `${lost} characters`}.` : 'back, with every character.';
+  const lost = typed.length - copy.length;
+  if (typed === copy) fate.textContent = 'back, with every character.';
+  else if (!typed.startsWith(copy)) fate.textContent = 'back, without your last change.';
+  else fate.textContent = `back, without the last ${lost === 1 ? 'character' : `${lost} characters`}.`;
   typed = copy;
   kill.textContent = 'kill the app';
 });

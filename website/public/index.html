@@ -52,7 +52,7 @@
       <button role="tab" id="t-deb" aria-controls="p-deb">Ubuntu, Debian</button>
       <button role="tab" id="t-lin" aria-controls="p-lin">Other Linux</button>
     </div>
-    <p class="mac" hidden>there is no package for macOS yet. these are for Windows and Linux.</p>
+    <p class="mac" hidden></p>
 
     <section role="tabpanel" id="p-win" aria-labelledby="t-win">
       <p class="act"><a class="button" data-asset="windows-x64-setup.exe" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-windows-x64-setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Download for Windows</a>
@@ -77,7 +77,7 @@
 
 <figure class="window">
   <picture>
-    <source media="(max-width: 700px)" srcset="img/editor-narrow.png" width="760" height="858">
+    <source media="(max-width: 700px)" srcset="img/editor-narrow.png" width="560" height="588">
     <img src="img/editor.png" width="1440" height="900" alt="The Bloody Code window: menus and a file tree, Blood code with syntax colors, and a terminal in which 485 tests have passed.">
   </picture>
   <figcaption>Bloody Code with its own source open. the app is written in Blood, from the file tree to the terminal.</figcaption>
@@ -86,7 +86,7 @@
 <section class="band" id="fast">
   <div class="rail">
     <h2>REALLY FAST</h2>
-    <p><b class="stamp">5.7 ms</b> from a key to its picture, in a file with a million lines.</p>
+    <p><b class="stamp">5.7 ms</b> to draw the key you typed, in a file with a million lines.</p>
     <p><a class="red" href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/docs/phase-1/measurements.md">all measurements<svg class="out" aria-hidden="true"><use href="#out"/></svg></a></p>
   </div>
   <div class="body" data-tabs>
@@ -97,22 +97,22 @@
       <button role="tab" id="t-find" aria-controls="p-find">Finding</button>
     </div>
     <div role="tabpanel" id="p-type" aria-labelledby="t-type">
-      <table class="chart"><thead><tr><th scope="col">a file with</th><td aria-hidden="true"></td><th scope="col">measured</th><th scope="col">our limit</th></tr></thead><tbody>
+      <table class="chart"><thead><tr><th scope="col">a file with</th><th scope="col">share of our limit</th><th scope="col">measured</th><th scope="col">limit</th></tr></thead><tbody>
         <tr><th scope="row">10,000 lines</th><td data-bar="5.3/16"></td><td>5.3 ms</td><td>16 ms</td></tr>
         <tr><th scope="row">100,000 lines</th><td data-bar="5.4/33"></td><td>5.4 ms</td><td>33 ms</td></tr>
         <tr><th scope="row">1,000,000 lines</th><td data-bar="5.7/33"></td><td>5.7 ms</td><td>33 ms</td></tr>
       </tbody></table>
-      <p class="note">from a key press until the graphics card has finished the picture. 95 of 100 keys were at least this fast.</p>
+      <p class="note">from the moment a key is due in the app until the graphics card has finished the picture. 95 of 100 keys were at least this fast. the keyboard, Windows and the screen add their own time.</p>
     </div>
     <div role="tabpanel" id="p-start" aria-labelledby="t-start">
-      <table class="chart"><thead><tr><th scope="col">start with</th><td aria-hidden="true"></td><th scope="col">measured</th><th scope="col">our limit</th></tr></thead><tbody>
+      <table class="chart"><thead><tr><th scope="col">start with</th><th scope="col">share of our limit</th><th scope="col">measured</th><th scope="col">limit</th></tr></thead><tbody>
         <tr><th scope="row">nothing open</th><td data-bar="168/800"></td><td>168 ms</td><td>800 ms</td></tr>
         <tr><th scope="row">10 tabs</th><td data-bar="228/1500"></td><td>228 ms</td><td>1,500 ms</td></tr>
       </tbody></table>
       <p class="note">18 of 20 starts were at least this fast, with the program read from the disk just before. the first start after switching the computer on takes longer, and is not measured.</p>
     </div>
     <div role="tabpanel" id="p-open" aria-labelledby="t-open">
-      <table class="chart"><thead><tr><th scope="col">open</th><td aria-hidden="true"></td><th scope="col">measured</th><th scope="col">our limit</th></tr></thead><tbody>
+      <table class="chart"><thead><tr><th scope="col">open</th><th scope="col">share of our limit</th><th scope="col">measured</th><th scope="col">limit</th></tr></thead><tbody>
         <tr><th scope="row">1 MB file</th><td data-bar="10/200"></td><td>10 ms</td><td>200 ms</td></tr>
         <tr><th scope="row">10 MB file</th><td data-bar="45/800"></td><td>45 ms</td><td>800 ms</td></tr>
         <tr><th scope="row">10,000 files</th><td data-bar="25/1000"></td><td>25 ms</td><td>1,000 ms</td></tr>
@@ -120,7 +120,7 @@
       <p class="note">until the first lines of the file are there, or the file tree of the folder.</p>
     </div>
     <div role="tabpanel" id="p-find" aria-labelledby="t-find">
-      <table class="chart"><thead><tr><th scope="col">find</th><td aria-hidden="true"></td><th scope="col">measured</th><th scope="col">our limit</th></tr></thead><tbody>
+      <table class="chart"><thead><tr><th scope="col">find</th><th scope="col">share of our limit</th><th scope="col">measured</th><th scope="col">limit</th></tr></thead><tbody>
         <tr><th scope="row">one of 50,000 files</th><td data-bar="10/100"></td><td>10 ms</td><td>100 ms</td></tr>
         <tr><th scope="row">a command</th><td data-bar="12/100"></td><td>12 ms</td><td>100 ms</td></tr>
         <tr><th scope="row">text in 1 MB</th><td data-bar="13/100"></td><td>13 ms</td><td>100 ms</td></tr>
@@ -134,7 +134,7 @@
 <section class="band" id="know">
   <div class="rail">
     <h2>ALREADY IN YOUR FINGERS</h2>
-    <p>the shortcuts, command names and settings are those of VS Code. a project&rsquo;s <code>.vscode/settings.json</code> is read too.</p>
+    <p>its shortcuts, commands and settings have the names and keys they have in VS Code. a project&rsquo;s <code>.vscode/settings.json</code> is read too.</p>
     <p><a class="red" href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/docs/user-guide.md#shortcuts">every shortcut<svg class="out" aria-hidden="true"><use href="#out"/></svg></a></p>
   </div>
   <div class="body keys">
@@ -162,6 +162,7 @@
   <div class="rail">
     <h2>MADE FOR BLOOD</h2>
     <p>check, test and run from the editor. errors are underlined a few seconds after you type them, and one key takes you there.</p>
+    <p>this needs Blood 0.0.26 in your <code>PATH</code>. everything else works without it.</p>
     <p>new to the language? <a class="red whole" href="https://blood-lang.org">blood-lang.org<svg class="out" aria-hidden="true"><use href="#out"/></svg></a></p>
   </div>
   <div class="body" data-tabs>
@@ -224,7 +225,7 @@ main.blood:4:5</samp></pre>
     <div class="crash js">
       <div class="crash-bar"><label for="draft">notes.txt, not saved</label><span id="copied"></span></div>
       <div class="crash-text"><textarea id="draft" rows="5" spellcheck="false">remember to save this.
-i never do.</textarea><p id="gone" hidden>the app is gone.</p></div>
+i never do.</textarea><p id="gone" aria-hidden="true" hidden>the app is gone.</p></div>
       <div class="crash-bar"><span id="fate" role="status"></span><button type="button" id="kill">kill the app</button></div>
     </div>
     <p class="note">we killed the real app 20 times in the middle of typing. at most 1.3 seconds of typing were lost, and nothing else.</p>
@@ -234,7 +235,7 @@ i never do.</textarea><p id="gone" hidden>the app is gone.</p></div>
 <section class="band" id="terminal">
   <div class="rail">
     <h2>FROM THE TERMINAL</h2>
-    <p>every download has the command <code>bloody-code</code>.</p>
+    <p>once installed, the command <code>bloody-code</code> works in every new terminal. the portable version has it in its folder <code>bin</code>.</p>
   </div>
   <div class="body commands">
     <div><p>open this folder.</p><div class="box copy"><code>bloody-code .</code></div></div>
@@ -251,9 +252,9 @@ i never do.</textarea><p id="gone" hidden>the app is gone.</p></div>
   </div>
   <div class="body two">
     <div><h3>it has</h3>
-      <ul><li>tabs, file tree and quick open</li><li>find and replace, folding, snippets</li><li>terminal inside the window</li><li>dark and light colors</li><li>settings as a page and as a file</li><li>no telemetry: it sends nothing anywhere</li></ul></div>
+      <ul><li>tabs, file tree and quick open</li><li>find and replace, folding, snippets</li><li>a terminal inside the window</li><li>dark and light colors</li><li>settings as a page and as a file</li><li>no telemetry: it sends nothing anywhere</li></ul></div>
     <div class="missing"><h3>it is missing</h3>
-      <ul><li>search across files, several cursors and split editors, planned next</li><li>extensions, a debugger and a Git view</li><li>syntax colors for anything but Blood</li><li>shortcuts you can change</li><li>macOS</li><li>on Linux: dialogs for choosing files, and screen readers</li></ul></div>
+      <ul><li>search across files, several cursors and split editors, planned next</li><li>extensions, a debugger and a Git view</li><li>syntax colors for anything but Blood</li><li>shortcuts you can change</li><li>macOS</li><li>on Linux: saving a new tab (make files in the tree), deleting files, screen readers, and input methods under Wayland</li></ul></div>
   </div>
 </section>
 
