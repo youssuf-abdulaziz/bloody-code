@@ -132,6 +132,8 @@ struct Language {
     heard: bool = false
     /// What it can say while somebody types.
     completes: Option<ide_lsp.Completes> = .None
+    /// After which marks it wants to be asked how a function is called, when it knows that.
+    signs: Option<Vec<str>> = .None
     /// It tells problems only when it is asked. These questions wait for an answer.
     pulls: bool = false
     pulled: Vec<Pulled> = []
@@ -787,8 +789,9 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
     if answer.body.len() > 0u64 { s.trace("Received", answer.body) }
     if s.return_answer(answer.answers, answer.body) { return }
     match move answer.event {
-        .Ready { utf8, version, pulls, completes } => {
+        .Ready { utf8, version, pulls, completes, signs } => {
             s.language.completes = completes
+            s.language.signs = signs
             s.language.version = version.clone()
             s.language.compared = false
             s.language.note = ""
@@ -810,7 +813,8 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
             if s.language.help is .Some(q) && q.id == id { s.language.help = .None; if fits { s.show_help(q.at, text) } }
         }
         .Items { id, partly, items } => { let _ = s.take_items(id, partly, move items) }
-        .Chosen { id, edits } => s.take_choice(id, edits)
+        .Chosen { id, edits, detail, doc } => { if !s.take_about(id, detail, doc) { s.take_choice(id, edits) } }
+        .Called { id, sign } => { let _ = s.take_call(id, .Some(move sign)) }
         .Places { id, places } => {
             // Nothing fits at the caret.
             if places.len() == 0u64 && s.take_items(id, false, []) { return }
@@ -830,7 +834,7 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
         }
         .Symbols { id, symbols } => { if s.asked_symbols(id) { s.take_symbols(move symbols) } }
         .Nothing { id } => {
-            if s.take_items(id, false, []) { return }
+            if s.take_items(id, false, []) || s.take_call(id, .None) || s.take_about(id, "", "") { return }
             if s.language.pulls { s.take_report(id, .None) } else { s.end_check(id) }
             if s.asked_symbols(id) { s.take_symbols([]) }
             if s.language.help is .Some(q) && q.id == id { s.language.help = .None }

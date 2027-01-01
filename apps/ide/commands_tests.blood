@@ -24,6 +24,7 @@ fn deed(m: Msg) -> str {
         .NextProblem { back } => "problem ${back}"
         .NextRegion { back } => "part ${back}"
         .Suggest { .. } => "suggest"
+        .ShowCall { on } => "call ${on}"
         .Fold { act } => match act { .Fold => "fold", .Unfold => "unfold", _ => "" }
         _ => ""
     }

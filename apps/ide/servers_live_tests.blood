@@ -32,9 +32,17 @@ fn Bench.try_server(mut b: Bench, beside: Beside, path: str) -> str needs { std.
     b.s.docs[i].move_to(pos(call.line, call.col + 4u64), false)
     b.keys("<<u")
     if !b.live(beside, .Listed) { return "${name}: nothing offered, ${b.s.suggest.list}; " }
+    // TypeScript 7.1 has nothing to say about a function of the same file.
+    let silent = b.s.language.lane == TYPESCRIPT_LANE && b.s.language.version.starts_with("7.")
+    if !silent && !b.live(beside, .Described) { return "${name}: nothing said about ${b.s.suggest.list[0u64]}; " }
     b.key(.Tab, ui.Mods {})
     if !b.s.docs[i].buffer.line(call.line)[call.col..].starts_with("plus(") { return "${name}: took ${b.s.docs[i].buffer.line(call.line)}; " }
-    ""
+    // And inside of the brackets it says what goes there.
+    b.s.docs[i].move_to(pos(call.line, call.col + 5u64), false)
+    b.s.show_call(true)
+    if !b.live(beside, .Called) { return "${name}: no help for the call; " }
+    let .Some(sign) = b.s.call.sign else { return "" }
+    if sign.to > sign.from && sign.label.contains("(") { "" } else { "${name}: the call is ${sign.label}, ${sign.from} to ${sign.to}; " }
 }
 
 /// Looks whether something is offered in a style or a page, which have no function to call.

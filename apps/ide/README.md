@@ -176,7 +176,7 @@ window was busy at most without looking at new input. It writes about 70,000 sma
   names of all files on its own thread.
 - `language.blood`: what a language server says about open files. The servers themselves are run by `pkg/ide_lsp`.
 - `servers.blood`: the list of known servers, how each is found, where the user lets them run, and how several share the app. `servers_live_tests.blood` tries the installed ones on a folder that `BLOODY_CODE_SERVERS` names; without it that test does nothing.
-- `suggest.blood`: the list that opens while typing, and the words of the file in it. `complete.blood`: what language servers offer for it.
+- `suggest.blood`: the list that opens while typing, and the words of the file in it. `complete.blood`: what language servers offer for it. `about.blood`: the description beside it. `calls.blood`: how a function is called.
 - `problems.blood`: the list of problems and the help box. `history.blood`: going back and forward.
 - `tools.blood`: `blood check`, `blood test` and what they print. `output.blood`: the panel and the output in it.
 - `notices.blood`: messages in the corner about what did not work. `diary.blood`: the app's log file.

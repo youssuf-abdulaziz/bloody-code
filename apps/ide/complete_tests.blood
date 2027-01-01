@@ -6,7 +6,7 @@ fn listing(text: str, marks: Vec<str>) -> Bench needs { std.sys.Fs, std.sys.Env 
     b.s.trusted = [Trust { folder: "/web", on: true }]
     b.s.trusts_read = true
     b.tell()
-    b.hear(.Ready { utf8: false, version: "", pulls: false, completes: .Some(ide_lsp.Completes { marks: marks.clone(), resolves: true }) })
+    b.hear(.Ready { utf8: false, version: "", pulls: false, completes: .Some(ide_lsp.Completes { marks: marks.clone(), resolves: true }), signs: .None })
     let at = text.find("|") ?? 0u64
     let d = b.s.docs[0u64]
     b.s.docs[0u64].change(ide_editor.Range { start: pos(0u64, 0u64), end: pos(d.buffer.line_count() - 1u64, 0u64) }, "${text[..at]}${text[at + 1u64..]}")
@@ -26,7 +26,7 @@ fn Bench.offer(mut b: Bench, partly: bool, items: Vec<ide_lsp.Item>) {
     b.hear(.Items { id: b.s.suggest.listings[n - 1u64].id, partly, items: items.clone() })
 }
 
-fn offered(label: str, text: str) -> ide_lsp.Item { ide_lsp.Item { label: label.clone(), kind: 3, note: "", text: text.clone(), snippet: false, filter: label.clone(), order: label.clone(), over: .None, edits: [], more: false, raw: "{\"label\":\"${label}\"}" } }
+fn offered(label: str, text: str) -> ide_lsp.Item { ide_lsp.Item { label: label.clone(), kind: 3, note: "", text: text.clone(), snippet: false, filter: label.clone(), order: label.clone(), over: .None, edits: [], more: false, detail: "", doc: "", raw: "{\"label\":\"${label}\"}" } }
 
 fn edit_at(line: u64, character: u64, text: str) -> ide_lsp.Edit { let at = ide_lsp.Spot { line, character }; ide_lsp.Edit { start: at, end: at, text: text.clone() } }
 
@@ -46,7 +46,7 @@ test "what the server offers shows from the first letter on, and its import foll
         assert b.s.chosen.len() == 1u64
         let id = b.s.chosen[0u64].id
         b.keys("(")
-        b.hear(.Chosen { id, edits: [edit_at(0, 0, "import { plusOne } from \"./é\"\n\n")] })
+        b.hear(.Chosen { id, edits: [edit_at(0, 0, "import { plusOne } from \"./é\"\n\n")], detail: "", doc: "" })
         assert b.seen() == "import { plusOne } from \"./é\"\n\nlet a = 1\nplusOne(|)\n"
     }
 }
@@ -153,7 +153,7 @@ test "an offer with places to fill in, and an import that comes with it" {
         assert b.s.docs[0u64].selected_text() == "x"
         // An answer about a text that changed since is left out.
         b.s.chosen = [Chosen { run: b.s.language.run, id: 7, since: now(), doc: b.s.docs[0u64].id, at: pos(1u64, 0u64), before: "other", behind: "", lines: 1, label: "call", name: "", revision: 0 }]
-        b.hear(.Chosen { id: 7, edits: [edit_at(0, 0, "no")] })
+        b.hear(.Chosen { id: 7, edits: [edit_at(0, 0, "no")], detail: "", doc: "" })
         assert !b.seen().contains("no")
     }
 }
@@ -235,7 +235,7 @@ test "brackets that were added are still stepped over after an import and a snip
         b.accept("p", offered("plus", "plus"))
         let id = b.s.chosen[0u64].id
         b.keys("(")
-        b.hear(.Chosen { id, edits: [edit_at(0, 0, "import plus\n")] })
+        b.hear(.Chosen { id, edits: [edit_at(0, 0, "import plus\n")], detail: "", doc: "" })
         b.keys("1)")
         assert b.seen() == "import plus\nplus(1)|\n"
         let c = listing("|\n", [])?
@@ -269,7 +269,7 @@ test "imports go below the name too, and into the order that the server gives" {
         b.accept("c", item)
         let id = b.s.chosen[0u64].id
         b.keys(";")
-        b.hear(.Chosen { id, edits: [edit_at(3, 0, "import c\n")] })
+        b.hear(.Chosen { id, edits: [edit_at(3, 0, "import c\n")], detail: "", doc: "" })
         assert b.seen() == "c(\n);|\n\nimport a\nimport c\nimport b\n"
         // Several at one place, and a text that is replaced there.
         let d = listing("old\n|\n", [])?
@@ -298,7 +298,7 @@ test "an import that comes later goes back with the name, or leaves the caret wh
             b.accept("p", offered("plus", "plus"))
             let id = b.s.chosen[0u64].id
             if typed { b.keys(" 1") }
-            b.hear(.Chosen { id, edits: [edit_at(0, 0, "import\n")] })
+            b.hear(.Chosen { id, edits: [edit_at(0, 0, "import\n")], detail: "", doc: "" })
             b.key(.Char { ch: 122u32 }, CTRL)
             assert b.seen() == (if typed { "x\nplus 1|\n" } else { "x\np|\n" })
         }
@@ -308,10 +308,10 @@ test "an import that comes later goes back with the name, or leaves the caret wh
         let id = c.s.chosen[0u64].id
         c.keys("+")
         c.accept("c", offered("call", "call"))
-        c.hear(.Chosen { id, edits: [edit_at(0, 0, "import plus\n")] })
+        c.hear(.Chosen { id, edits: [edit_at(0, 0, "import plus\n")], detail: "", doc: "" })
         assert c.seen() == "import plus\nplus+call|\n" && c.s.chosen.len() == 1u64
         let second = c.s.chosen[0u64].id
-        c.hear(.Chosen { id: second, edits: [edit_at(0, 0, "import call\n")] })
+        c.hear(.Chosen { id: second, edits: [edit_at(0, 0, "import call\n")], detail: "", doc: "" })
         assert c.s.status == no_import("call")
     }
 }
@@ -459,8 +459,47 @@ test "an import does not come when the name was undone" {
             let id = b.s.chosen[0u64].id
             b.key(.Char { ch: 122u32 }, CTRL)
             b.keys(more)
-            b.hear(.Chosen { id, edits: [edit_at(0, 0, "import\n")] })
+            b.hear(.Chosen { id, edits: [edit_at(0, 0, "import\n")], detail: "", doc: "" })
             assert b.seen() == "p${more}|\n"
         }
+    }
+}
+
+/// Lets an entry stay chosen for a while. Returns what the server hears.
+fn Bench.ponder(mut b: Bench) -> str {
+    let _ = b.s.want_about()
+    if b.s.about.since is .Some(_) { b.s.about.since = .Some(0u64) }
+    let _ = b.s.want_about()
+    b.frame()
+    b.sent()
+}
+
+test "the box beside the list says what the chosen entry is" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("const list = [1]\nlist|\n", ["."])?
+        b.keys(".")
+        let _ = b.pause()
+        let known = offered("at", "at")
+        known.doc = "Known already."
+        b.offer(false, [known, offered("filter", "filter"), offered("map", "map")])
+        let _ = b.sent()
+        assert !b.ponder().contains("resolve") && b.s.about_parts() == [HelpPart.Text { text: "Known already." }]
+        b.key(.Down, ui.Mods {})
+        assert b.ponder().contains("completionItem/resolve") && b.s.about_parts().len() == 0u64
+        let .Some(old) = b.s.about.ask else { assert false; return }
+        // Going on calls the question off, and its answer shows nothing.
+        b.key(.Down, ui.Mods {})
+        assert b.ponder().contains("cancelRequest")
+        b.hear(.Chosen { id: old.id, edits: [], detail: "", doc: "Old" })
+        assert b.s.about_parts().len() == 0u64
+        let .Some(a) = b.s.about.ask else { assert false; return }
+        b.hear(.Chosen { id: a.id, edits: [edit_at(0, 0, "not taken")], detail: "(method) map(f): number[]", doc: "Calls `f` for each." })
+        assert b.s.about_parts().len() == 2u64 && b.seen() == "const list = [1]\nlist.|\n"
+        b.frame()
+        provide { std.sys.Host } { assert differs("about", b.picture()) == "" }
+        // It is taken with what it changes, which is asked for again.
+        b.key(.Enter, ui.Mods {})
+        let _ = b.s.want_about()
+        assert b.seen() == "const list = [1]\nlist.map|\n" && b.s.about.name == "" && b.s.chosen.len() == 1u64
     }
 }

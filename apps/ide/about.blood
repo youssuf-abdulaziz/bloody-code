@@ -1,0 +1,125 @@
+namespace ide
+
+// What the chosen entry of the list is, in a box beside the list. Some servers only say it when they are asked
+// about that one entry.
+
+/// How long an entry stays chosen before the server is asked about it.
+const ASK_ABOUT_AFTER_NS: u64 = 120_000_000u64
+const ABOUT_W: f32 = 340.0
+/// Lines of it. The rest is cut off.
+const ABOUT_LINES: u64 = 12u64
+
+/// The entry that the box is about.
+struct About {
+    /// Which one it is, as `name_of` has it.
+    name: str = ""
+    detail: str = ""
+    doc: str = ""
+    /// Since when it is to be asked about, and the question that waits.
+    since: Option<u64> = .None
+    ask: Option<OfferAsk> = .None
+    sent_at: u64 = 0
+}
+
+/// Whether the box waits for something to show.
+fn About.is_due(a: About) -> bool { a.since is .Some(_) || (a.ask is .Some(_) && now() - a.sent_at < EAGER_NS) }
+
+/// Calls off the question that waits.
+fn App.drop_about(mut s: App) {
+    if std.mem.take(mut s.about.ask) is .Some(a) {
+        if s.language.run == a.run { s.language.say(ide_lsp.cancel(a.id)) }
+        for n in 0u64..s.others.len() { if s.others[n].run == a.run { s.others[n].say(ide_lsp.cancel(a.id)) } }
+    }
+    s.about = About {}
+}
+
+/// Keeps the box at the chosen entry. Returns true when it changed.
+fn App.want_about(mut s: App) -> bool {
+    let at = s.suggest.at
+    if !s.suggest.open || at >= s.suggest.rows.len() || s.suggest.rows[at] >= s.suggest.offers.len() {
+        if s.about.name.len() == 0u64 { return false }
+        s.drop_about()
+        return true
+    }
+    let name = s.suggest.name_of(at)
+    let index = s.suggest.rows[at]
+    if name != s.about.name {
+        s.drop_about()
+        let item = s.suggest.offers[index].item
+        let next = About { name, detail: item.detail.clone(), doc: item.doc.clone(), since: if item.raw.len() > 0u64 && item.doc.len() == 0u64 { .Some(now()) } else { .None } }
+        s.about = move next
+        return true
+    }
+    let .Some(since) = s.about.since else { return false }
+    if now() - since < ASK_ABOUT_AFTER_NS { return false }
+    s.about.since = .None
+    s.about.sent_at = now()
+    let run = s.suggest.offers[index].run
+    let raw = s.suggest.offers[index].item.raw.clone()
+    if s.language.run == run {
+        s.language.last_id += 1u64
+        let id = s.language.last_id
+        s.language.say(ide_lsp.choose(id, raw))
+        s.about.ask = .Some(OfferAsk { run, id, at: 0u64 })
+        return false
+    }
+    for n in 0u64..s.others.len() {
+        if s.others[n].run != run { continue }
+        s.others[n].last_id += 1u64
+        let id = s.others[n].last_id
+        s.others[n].say(ide_lsp.choose(id, raw))
+        s.about.ask = .Some(OfferAsk { run, id, at: 0u64 })
+    }
+    false
+}
+
+/// Takes what the server in use says about the entry. False when it was not asked for that.
+fn App.take_about(mut s: App, id: u64, detail: str, doc: str) -> bool {
+    let .Some(a) = s.about.ask else { return false }
+    if a.run != s.language.run || a.id != id { return false }
+    s.about.ask = .None
+    if detail.len() > 0u64 { s.about.detail = detail.clone() }
+    if doc.len() > 0u64 { s.about.doc = doc.clone() }
+    true
+}
+
+/// What the box has to say that the list does not: how the entry is declared, and its description.
+fn App.about_parts(s: App) -> Vec<HelpPart> {
+    let out: Vec<HelpPart> = []
+    if s.about.name.len() == 0u64 || s.about.name != s.suggest.name_of(s.suggest.at) { return out }
+    let lines = ABOUT_LINES
+    let detail = s.about.detail.trim().clone()
+    if detail.len() > 0u64 && (s.about.doc.len() > 0u64 || detail != s.suggest.note(s.suggest.at)) { out.push(.Code { text: cut_text(detail, 40u64, mut lines) }) }
+    for part in help_parts(s.about.doc) {
+        if lines == 0u64 { break }
+        match part {
+            .Rule => {}
+            .Code { text } => out.push(.Code { text: cut_text(text, 40u64, mut lines) })
+            .Text { text } => out.push(.Text { text: cut_text(text, 46u64, mut lines) })
+        }
+    }
+    out
+}
+
+/// The box, on the side of the list where there is room.
+fn draw_about(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+    let parts = s.about_parts()
+    if parts.len() == 0u64 { return }
+    let (x, w) = s.suggest_sides()
+    let left = if x + w + 4.0 + ABOUT_W <= s.width { x + w + 4.0 } else if x >= ABOUT_W + 4.0 { x - ABOUT_W - 4.0 } else { return }
+    let (top, rows) = s.suggest_place()
+    let under = top >= MAIN_TOP + s.banner_height() + ide_editor.row_y(s.docs[s.active].vp, s.docs[s.active].row_of(s.suggest.start.line), s.metrics).to_f32()
+    let place = v.style(ui.Style { overlay: true, blocks_input: false })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.xy(12.0, 8.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
+    let code = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
+    let text = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0) })
+    // Beside the list, and away from the line that is written.
+    v.col("about", ui.Box { w: .Fill, h: if under { .Fill } else { .Fixed { pt: top + suggest_height(rows) } }, pad: ui.Insets { left, top: if under { top } else { 0.0 }, right: 0.0, bottom: 0.0 }, justify: if under { .Start } else { .End }, style: place }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed { pt: ABOUT_W }, h: .Hug, gap: 2.0, style: panel }) { mut v =>
+            for i in 0u64..parts.len() {
+                let shown = if parts[i] is .Code { text } | .Text { text } { text.clone() } else { "" }
+                v.row_ix(i, ui.Box { w: .Fill, h: .Hug }) { mut v => v.text_box("text", shown, .Fill, .Hug, if parts[i] is .Code { .. } { code } else { text }) }
+            }
+        }
+    }
+}

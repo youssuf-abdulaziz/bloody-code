@@ -50,6 +50,7 @@ enum Command {
     NextPart
     LastPart
     Suggest
+    ShowCall
     Fold
     Unfold
     FoldAll
@@ -72,7 +73,7 @@ enum Command {
     Snippet { index: u64 }
 }
 
-const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .SaveAll, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .ShowOpen, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .AllowServers, .DenyServers, .ClearNotices, .OpenLog, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .NextPart, .LastPart, .Suggest, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .AllFeatures, .SwitchEol, .TogglePanel, .NewTerminal, .KillTerminal, .EnlargePanel, .Grow, .Shrink, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
+const COMMANDS: Vec<Command> = [.NewFile, .OpenFile, .OpenFolder, .OpenPrefs, .OpenSettings, .OpenProjectSettings, .Save, .SaveAs, .SaveAll, .Close, .Undo, .Redo, .ToggleComment, .Find, .Replace, .GoToFile, .GoToLine, .GoToSymbol, .GoToDefinition, .ShowHelp, .GoBack, .GoForward, .ToggleTerminal, .ToggleProblems, .ToggleSidebar, .ShowTree, .ShowOutline, .ShowOpen, .TreeNewFile, .TreeNewFolder, .RefreshTree, .CollapseTree, .RestartLanguage, .AllowServers, .DenyServers, .ClearNotices, .OpenLog, .CheckProject, .RunTests, .RunFile, .StopTools, .ToggleOutput, .NextProblem, .LastProblem, .NextPart, .LastPart, .Suggest, .ShowCall, .Fold, .Unfold, .FoldAll, .UnfoldAll, .Exit, .Cut, .Copy, .Paste, .SelectAll, .ShowCommands, .ShowKeys, .AllFeatures, .SwitchEol, .TogglePanel, .NewTerminal, .KillTerminal, .EnlargePanel, .Grow, .Shrink, .Snippet { index: 0 }, .Snippet { index: 1 }, .Snippet { index: 2 }, .Snippet { index: 3 }, .Snippet { index: 4 }, .Snippet { index: 5 }, .Snippet { index: 6 }, .Snippet { index: 7 }]
 
 fn Command.title(c: Command) -> str {
     match c {
@@ -113,6 +114,7 @@ fn Command.title(c: Command) -> str {
         .NextPart => "View: Focus Next Part"
         .LastPart => "View: Focus Previous Part"
         .Suggest => "Trigger Suggest"
+        .ShowCall => "Trigger Parameter Hints"
         .Fold => "Fold"
         .Unfold => "Unfold"
         .FoldAll => "Fold All"
@@ -197,6 +199,7 @@ fn Command.id(c: Command) -> str {
         .NextPart => "workbench.action.focusNextPart"
         .LastPart => "workbench.action.focusPreviousPart"
         .Suggest => "editor.action.triggerSuggest"
+        .ShowCall => "editor.action.triggerParameterHints"
         .Fold => "editor.fold"
         .Unfold => "editor.unfold"
         .FoldAll => "editor.foldAll"
@@ -250,6 +253,7 @@ fn Command.keys(c: Command) -> str {
         .NextPart => "F6"
         .LastPart => "Shift+F6"
         .Suggest => return "Ctrl+Space"
+        .ShowCall => "Ctrl+Shift+Space"
         .Fold => "Ctrl+Shift+["
         .Unfold => "Ctrl+Shift+]"
         .ToggleTerminal => return "Ctrl+`"
@@ -337,6 +341,7 @@ fn Command.message(c: Command) -> Msg {
         .NextPart => .NextRegion { back: false }
         .LastPart => .NextRegion { back: true }
         .Suggest => .Suggest { act: .Show }
+        .ShowCall => .ShowCall { on: true }
         .Fold => .Fold { act: .Fold }
         .Unfold => .Fold { act: .Unfold }
         .FoldAll => .Fold { act: .FoldAll }

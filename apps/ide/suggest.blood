@@ -351,21 +351,34 @@ fn suggest_height(rows: u64) -> f32 { rows.to_f32() * SUGGEST_ROW_H + 8.0 }
 
 fn rows_in(space: f32) -> u64 { if space < 8.0 { 0u64 } else { ((space - 8.0) / SUGGEST_ROW_H).to_u64() } }
 
+/// The rows of the list that show.
+fn App.suggest_rows(s: App) -> (u64, u64) {
+    let rows = s.suggest_place().1
+    // The window can have grown since the last key.
+    let first = std.num.min<u64>(s.suggest.first, s.suggest.list.len() - std.num.min<u64>(rows, s.suggest.list.len()))
+    (first, std.num.min<u64>(first + rows, s.suggest.list.len()))
+}
+
+/// Where the left side of the list is, and how wide it is.
+fn App.suggest_sides(s: App) -> (f32, f32) {
+    let d = s.docs[s.active]
+    let (first, end) = s.suggest_rows()
+    let widest = 0u64
+    for i in first..end { let note = s.suggest.note(i); widest = std.num.max<u64>(widest, ide_editor.cell_at(s.suggest.list[i], s.suggest.list[i].len(), 4u64) + (if note.len() > 0u64 { ide_editor.cell_at(note, note.len(), 4u64) + 2u64 } else { 0u64 })) }
+    let w = std.f32.min(std.f32.max(widest.to_f32() * 7.8 + 28.0, 180.0), std.f32.min(480.0, s.width))
+    let cell = ide_editor.cell_at(d.buffer.line(s.suggest.start.line), s.suggest.start.col, d.tab_size)
+    let x = s.main_left() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32() - 13.0, 0.0)
+    (std.f32.max(std.f32.min(x, s.width - w - 8.0), 0.0), w)
+}
+
 /// The list. It is only as long as there is room.
 fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let d = s.docs[s.active]
     let row = d.row_of(s.suggest.start.line)
     if s.suggest_is_old() || row < d.vp.first_line { return }
     let (top, rows) = s.suggest_place()
-    // The window can have grown since the last key.
-    let first = std.num.min<u64>(s.suggest.first, s.suggest.list.len() - std.num.min<u64>(rows, s.suggest.list.len()))
-    let end = std.num.min<u64>(first + rows, s.suggest.list.len())
-    let widest = 0u64
-    for i in first..end { let note = s.suggest.note(i); widest = std.num.max<u64>(widest, ide_editor.cell_at(s.suggest.list[i], s.suggest.list[i].len(), 4u64) + (if note.len() > 0u64 { ide_editor.cell_at(note, note.len(), 4u64) + 2u64 } else { 0u64 })) }
-    let w = std.f32.min(std.f32.max(widest.to_f32() * 7.8 + 28.0, 180.0), std.f32.min(480.0, s.width))
-    let cell = ide_editor.cell_at(d.buffer.line(s.suggest.start.line), s.suggest.start.col, d.tab_size)
-    let x = s.main_left() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32() - 13.0, 0.0)
-    x = std.f32.max(std.f32.min(x, s.width - w - 8.0), 0.0)
+    let (first, end) = s.suggest_rows()
+    let (x, w) = s.suggest_sides()
     let place = v.style(ui.Style { overlay: true, blocks_input: false })
     // Blocking would keep clicks from everything else in the window too.
     let panel = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.all(4.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
@@ -377,6 +390,7 @@ fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             suggest_reply(e, .None)
         })
     }
+    draw_about(s, t, mut v)
 }
 
 /// The start of the character at `i`.

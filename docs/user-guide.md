@@ -38,6 +38,7 @@ Help > Keyboard Shortcuts shows them in the app. They cannot be changed yet.
 | `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+W` | Save, save as (only on Windows), close |
 | `Ctrl+F`, `Ctrl+H`, `F3` | Find, replace, next match |
 | `Ctrl+/`, `Ctrl+Space` | Comment lines, offer what fits here |
+| `Ctrl+Shift+Space` | How the function is called whose call the caret is in |
 | `Ctrl+Shift+[`, `Ctrl+Shift+]` | Fold, unfold |
 | `F12`, `Alt+Left`, `Alt+Right` | Go to definition, back, forward |
 | `F8`, `Ctrl+Shift+M` | Next problem, all problems |
@@ -62,7 +63,9 @@ Errors, help on a name, `F12`, the outline and the list of what fits while you t
 
 Those from npm need [Node.js](https://nodejs.org), except TypeScript 7. Open the folder of your project, not only a file. The first time, the app asks whether servers may run in that folder, because some run code from it. Say yes only to projects you trust. The answer counts for the folders in it too. In the list of commands, "Allow Language Servers in This Folder" and "Turn Off Language Servers in This Folder" change it later, and "Restart Language Server" looks again for a server that you installed in the meantime. Packages of a Python environment are only found when `pyrightconfig.json` names it.
 
-The list shows after the first letter of a name, and after signs such as `.`. `Enter` or `Tab` takes the chosen entry, and `Escape` closes the list. A name from another file brings its import along, when the server knows it. If an entry has places to fill in, `Tab` goes to the next one. Without a server, or when it has nothing to offer, the list has the words of the file.
+The list shows after the first letter of a name, and after signs such as `.`. `Enter` or `Tab` takes the chosen entry, and `Escape` closes the list. A name from another file brings its import along, when the server knows it. If an entry has places to fill in, `Tab` goes to the next one. A box beside the list describes the chosen entry. Without a server, or when it has nothing to offer, the list has the words of the file.
+
+After an opening bracket or a comma, a box shows how the function is called, with the parameter at the caret marked. `Escape` closes it, and `Ctrl+Shift+Space` brings it back.
 
 ## Blood projects
 
