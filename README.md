@@ -1,19 +1,19 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo-light.svg" width="420" alt="Bloody Code, Blood Lang IDE">
+    <img src="assets/logo-light.svg" width="420" alt="Bloody Code">
   </picture>
 </p>
 
 # Bloody Code
 
-A small, fast, native code editor that works the way you know from VS Code, written in [Blood](https://github.com/anomalyco/blood).
+A small, fast, native code editor for all your languages that works the way you know from VS Code.
 
-![Bloody Code with a Blood project, its file tree and the terminal](docs/images/editor.png)
+![Bloody Code with a React component, the file tree and passing tests in the terminal](docs/images/editor.png)
 
 - **Familiar.** The shortcuts, command names, settings and `.vscode/settings.json` of VS Code.
-- **Native.** No browser inside. One program of a few megabytes that opens in under a second.
-- **Made for Blood.** Errors while you type, help, go to definition, outline, check, test and run. Any other text file can be edited too.
+- **Native.** One program of a few megabytes that opens in under a second.
+- **For every language.** That is the goal: everything VS Code supports. Today it has colors for JavaScript, TypeScript, React, Python, Rust, C, C++, Swift, Kotlin, SQL, shell, JSON, YAML and TOML. PHP, Vue, HTML, CSS and others open as plain text for now. Errors while you type, help and go to definition work only for [Blood](https://github.com/anomalyco/blood) so far, the language the app is written in.
 - **Careful with your work.** Files are saved in one step, and unsaved text comes back after a crash.
 
 Bloody Code is young: this is version 0.1. There are no extensions, no search across files, no debugger and no Git view yet. The [roadmap](docs/roadmap.md) says what comes next.
@@ -34,7 +34,7 @@ The Windows programs are not signed yet, so Windows may warn before it starts th
 
 ```sh
 bloody-code .                        # open this folder
-bloody-code --goto src/main.blood:12 # open a file at a line
+bloody-code --goto src/app.ts:12     # open a file at a line
 git config --global core.editor "bloody-code --wait"
 ```
 
