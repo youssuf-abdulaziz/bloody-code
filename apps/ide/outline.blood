@@ -200,7 +200,7 @@ fn read_declarations(d: Document) -> Vec<Symbol> {
 /// Asks what the shown file declares, once the server has looked at the text as it is.
 fn App.want_symbols(mut s: App) {
     let i = s.active
-    if !s.docs[i].is_served() { if s.docs[i].symbols.id != 0u64 { s.docs[i].symbols = Symbols {} }; return }
+    if !s.serves(i) { if s.docs[i].symbols.id != 0u64 { s.docs[i].symbols = Symbols {} }; return }
     // An answer that never comes is not waited for for ever.
     if s.language.symbols is .Some(q) { if now() - q.since < BUSY_NS { return } }
     if s.language.sent_at != 0u64 || !s.language.checked { return }
@@ -218,7 +218,7 @@ fn App.want_symbols(mut s: App) {
 fn App.asked_symbols(s: App, id: u64) -> bool { if s.language.symbols is .Some(q) { q.id == id } else { false } }
 
 /// Whether the server knows less than what is in the files. With one mistake anywhere it answers from before it.
-fn App.is_half_read(s: App) -> bool { s.language.trouble.len() > 0u64 || s.language.counts().0 > 0u64 }
+fn App.is_half_read(s: App) -> bool { s.language.lane == BLOOD_LANE && (s.language.trouble.len() > 0u64 || s.language.counts().0 > 0u64) }
 
 /// Takes the answer to the question that waits.
 fn App.take_symbols(mut s: App, move found: Vec<ide_lsp.Symbol>) {
@@ -382,13 +382,14 @@ fn App.symbols_message(s: App) -> str {
     let d = s.docs[s.active]
     if d.symbols.list.len() > 0u64 { return "No matching symbols" }
     if d.large { return "Symbols are off in large files" }
-    if !d.is_blood() { return "Symbols show for Blood files so far" }
+    if d.lane() is .None { return "No language server is known for this file" }
+    if !s.serves(s.active) { return "Reading the file…" }
     let known = s.language.told_at(d.id) is .Some(_)
     match s.language.phase {
-        .Off => "This file is in no Blood project"
-        .Failed => "The Blood language server does not run"
-        .Starting => "Blood is reading the file…"
-        .Ready => if s.language.trouble.len() > 0u64 { "Blood could not check this project" } else if !known { "The Blood language server does not know this file" } else if d.symbols.id == 0u64 { "Blood is reading the file…" } else { "No symbols in this file" }
+        .Off => if d.is_blood() { "This file is in no Blood project" } else { "Open the folder of this file to see its symbols" }
+        .Failed | .Waiting => s.language.why.clone()
+        .Starting => "Reading the file…"
+        .Ready => if s.language.trouble.len() > 0u64 { "Blood could not check this project" } else if !known { "The ${s.language.title()} does not know this file" } else if d.symbols.id == 0u64 { "Reading the file…" } else { "No symbols in this file" }
     }
 }
 

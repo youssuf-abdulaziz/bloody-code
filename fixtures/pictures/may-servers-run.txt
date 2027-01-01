@@ -1,0 +1,61 @@
+ 1 |
+ 1 | File  Edit  Selection View  Go  Run  Terminal  Help
+ 1 |
+ 1 |  **                         ** **  ****            **            **
+ 1 |  **   w                     ** ** * ***   README.md     main.blood
+ 1 |  **
+ 1 |       * src                             1       namespace app
+ 1 |  *
+ 1 |   *     README.md                       2
+ 1 |  *
+ 1 |                                         3       /// Greets.
+ 1 |
+ 1 |                                         4    ▾  fn greet(name: str) -> str {
+ 1 |
+ 1 |                                         5           let words = "Hello"
+ 1 |
+ 1 |                                         6           words
+ 1 |
+ 1 |                                         7       }
+ 1 |
+ 1 |                                         8
+ 1 |
+ 1 |                                         9       fn main() { greet("you") }
+ 1 |
+ 1 |                                         10
+18 |
+ 1 |                                                                                                         **
+ 2 |
+ 1 |                                                                Start the PHP language server in /home/me/shop
+ 4 |
+ 1 |                                                                                    Not in This FolderStart
+ 1 |  **
+ 1 |  **   * OUTLINE
+ 1 |
+ 1 | Ln 4, Col 9Spaces: 4UTF-8  LF  Blood  Files  Terminal  Errors: 1   Warnings: 0
+ 1 |
+
+ 3 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ 3 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ 6 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ 2 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaccccdddddecccccccccecccccccccccccccccccccccccccccccccccccccccc
+ 8 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ 2 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaadddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+18 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ 1 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaagggggggggggggggggggggggggggggggggggggggggggggggaa
+ 1 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaghgggggggggggggggggggggggggggggggggggggggggggggaa
+ 7 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaagggggggggggggggggggggggggggggggggggggggggggggggaa
+ 2 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaagggggggggggggggggggggiiiiiiiiiiiiiiiiigiiiiiiigaa
+ 1 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaagggggggggggggggggggggggggggggggggggggggggggggggaa
+ 1 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ 2 |ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+
+a #141215
+b #1b181d
+c #1f1b22
+d #2b2630
+e #3b2f45
+f #c93145
+g #242027
+h #e5b567
+i #352d39

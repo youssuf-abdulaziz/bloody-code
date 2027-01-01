@@ -55,7 +55,7 @@ struct Lines {
     lists: std.sync.Channel<Listing>
     /// The newest question about a list; the thread stops with an older one.
     latest: std.sync.Atomic<u64>
-    sayings: std.sync.Channel<ide_lsp.Ask>
+    sayings: std.sync.Channel<ide_lsp.Letter>
     replies: std.sync.Channel<ide_lsp.Answer>
     checks: std.sync.Channel<ToolAsk>
     tests: std.sync.Channel<ToolAsk>
@@ -139,7 +139,7 @@ fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: App, mut b: Backups
         s.opened_well()
         let l = Lines.new()
         scope {
-            let server = fork { ide_lsp.serve(l.sayings, l.replies) }
+            let server = fork { ide_lsp.serve_all(l.sayings, l.replies) }
             let checker = fork { run_tools(.Check, l.checks, l.says) }
             let tester = fork { run_tools(.Tests, l.tests, l.says) }
             let lister = fork { read_lists(l.list_asks, l.lists, l.latest) }

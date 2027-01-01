@@ -1,7 +1,8 @@
 namespace ide
 
-// What the Blood language server knows: problems, help about a name, and where it is defined. The server
-// runs on its own thread. It is told about the open files a moment after they change.
+// What the language servers know: problems, help about a name, and where it is defined. They run on threads
+// of their own, and are told about the open files a moment after they change. Most of this is about one server,
+// the one of the shown file; `servers.blood` has the list of them, and lets the others take its place.
 
 /// Bytes of a message that the log shows.
 const MAX_TRACED: u64 = 2_000u64
@@ -21,11 +22,20 @@ const RETRY_NS: u64 = 10_000_000_000u64
 const LOOK_AGAIN_NS: u64 = 5_000_000_000u64
 /// How long an answer is waited for with little sleep.
 const EAGER_NS: u64 = 1_000_000_000u64
+/// A server that said nothing about problems for this long has none to tell.
+const SILENT_NS: u64 = 30_000_000_000u64
 /// Problems kept for one file.
 const MAX_MARKS: u64 = 1000u64
 
 @derive(Copy, Eq, Show)
-enum Phase { Off, Starting, Ready, Failed }
+enum Phase {
+    Off
+    /// The user was asked whether it may run here.
+    Waiting
+    Starting
+    Ready
+    Failed
+}
 
 /// An open file as the server has it.
 struct Told {
@@ -48,6 +58,8 @@ struct Mark {
     old: bool = false
     /// Found by a command, which counts columns in characters.
     chars: bool = false
+    /// The answer to a question, and not what the server said by itself.
+    pulled: bool = false
     /// An error in the code from a command, which the language server may know too. Not a failed test.
     code: bool = false
 }
@@ -55,6 +67,13 @@ struct Mark {
 struct FileMarks {
     path: str
     marks: Vec<Mark>
+}
+
+/// A question about what is wrong in a file, as it was then.
+struct Pulled {
+    id: u64
+    uri: str
+    version: u64
 }
 
 /// A question to the server about a place in a document.
@@ -91,7 +110,23 @@ struct Help {
 }
 
 struct Language {
+    /// Which of the known servers it is.
+    lane: u64 = 0
     phase: Phase = .Off
+    /// Why there is none, for the user.
+    why: str = ""
+    /// `root` without links and detours, which is what the user agrees to.
+    real: str = ""
+    /// The user said no to this folder, and whether to ask them anew all the same.
+    refused: bool = false
+    asks: bool = false
+    /// It said something about problems by itself since it started.
+    heard: bool = false
+    /// It tells problems only when it is asked. These questions wait for an answer.
+    pulls: bool = false
+    pulled: Vec<Pulled> = []
+    /// It wants to be asked again.
+    anew: bool = false
     /// The number of the server, counted up with every start.
     run: u64 = 0
     root: str = ""
@@ -183,6 +218,9 @@ fn Language.place_in(l: Language, d: Document, at: ide_lsp.Spot) -> ide_text.Pos
     pos(at.line, col)
 }
 
+/// What messages call it.
+fn Language.title(l: Language) -> str { "${lane_title(l.lane)} language server" }
+
 fn Language.say(mut l: Language, move body: str) { l.out.push(.Say { run: l.run, body }) }
 
 fn Language.told_at(l: Language, id: u64) -> Option<u64> {
@@ -207,9 +245,7 @@ fn Language.counts(l: Language) -> (u64, u64) {
 /// Shows the problems of a document as underlines.
 fn App.draw_marks(mut s: App, i: u64) {
     let out: Vec<ide_editor.Diagnostic> = []
-    if s.language.marks_of(s.docs[i].path) is .Some(k) && s.docs[i].path.len() > 0u64 {
-        for m in s.language.files[k].marks { if !m.old { out.push(ide_editor.Diagnostic { range: m.range, severity: m.severity }) } }
-    }
+    for m in s.server_marks(s.docs[i].path) { if !m.old { out.push(ide_editor.Diagnostic { range: m.range, severity: m.severity }) } }
     s.docs[i].decorations.diagnostics = move out
 }
 
@@ -237,8 +273,8 @@ fn App.follow_document(mut s: App, i: u64) {
     // A command that runs now looks at the text from before, and says so later.
     for k in 0u64..s.logs.len() { if s.logs[k].running { s.logs[k].edits.push(Edited { path: s.docs[i].path.clone(), edits, lines }) } }
     for k in 0u64..s.logs.len() { for f in 0u64..s.logs[k].found.len() { if same_file(s.logs[k].found[f].path, s.docs[i].path) { follow_edits(mut s.logs[k].found[f].marks, edits, lines) } } }
-    let .Some(k) = s.language.marks_of(s.docs[i].path) else { return }
-    follow_edits(mut s.language.files[k].marks, edits, lines)
+    if s.language.marks_of(s.docs[i].path) is .Some(k) { follow_edits(mut s.language.files[k].marks, edits, lines) }
+    for n in 0u64..s.others.len() { if s.others[n].marks_of(s.docs[i].path) is .Some(k) { follow_edits(mut s.others[n].files[k].marks, edits, lines) } }
     s.draw_marks(i)
 }
 
@@ -254,44 +290,82 @@ fn App.drop_marks(mut s: App, path: Option<str>) {
 /// The server's name in the settings, or the one everybody has.
 fn App.server_name(s: App) -> str { if s.settings.server.len() > 0u64 { s.settings.server.clone() } else { "blood" } }
 
+/// How to start the server in use for `root`, when there is one and it may run there.
+fn App.launcher(mut s: App, root: str) -> Option<Launcher> needs { std.sys.Fs, std.sys.Env } {
+    s.language.phase = .Failed
+    // Said once, and not again for every project.
+    let told = std.mem.replace(mut s.language.warned, true)
+    if s.language.lane == BLOOD_LANE {
+        let .Some(program) = s.find_blood(told) else { s.language.why = "The Blood language server does not run"; return .None }
+        s.language.warned = told
+        return .Some(Launcher { program, args: ["lsp"] })
+    }
+    // A path can lead out of a folder that it seems to be in.
+    let real = std.sys.Fs.resolve(root) ?? ""
+    if real.len() == 0u64 { s.language.why = "${root} cannot be read"; return .None }
+    s.language.real = real.clone()
+    let path = std.sys.Fs.resolve(s.docs[s.active].path) ?? ""
+    match find_server(s.language.lane, if is_within(path, real) { path } else { join_path(real, "x") }, real) {
+        .Err(why) => {
+            s.language.why = why.clone()
+            // Not in the corner, because most languages are good to use without it.
+            if !told { s.status = why.clone() }
+            s.log(.Server, [why])
+            s.logs[Log.Server.index()].unread = false
+            .None
+        }
+        .Ok(found) => {
+            s.language.warned = told
+            match if s.language.asks { Option<bool>.None } else { s.trusts(real) } {
+                .Some(true) => .Some(found)
+                .Some(false) => { s.language.refused = true; s.language.why = "Language servers are off in this folder. Restart Language Server asks again."; .None }
+                .None => {
+                    s.language.phase = .Waiting
+                    s.language.why = "The ${s.language.title()} waits for your answer. \"Allow Language Servers in This Folder\" starts it."
+                    s.ask_trust(real, lane_title(s.language.lane))
+                    .None
+                }
+            }
+        }
+    }
+}
+
 /// Starts the server for `root`. One that runs stops.
 fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
-    let name = s.server_name()
+    let lane = s.language.lane
+    let name = if lane == BLOOD_LANE { s.server_name() } else { "" }
+    let run = s.next_run()
     let last = std.mem.replace(mut s.language, Language {})
-    s.language = Language { run: last.run + 1u64, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, out: move last.out, last_id: last.last_id }
+    s.language = Language { lane, run, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, asks: last.asks && last.root == root, out: move last.out, last_id: last.last_id }
     s.drop_marks(.None)
-    // Said once, and not again for every project.
-    let .Some(program) = s.find_blood(s.language.warned) else {
-        s.language.phase = .Failed
-        s.language.out.push(.Stop)
-        s.language.warned = true
-        return
-    }
-    s.drop_remedy(.RestartLanguage)
-    s.log(.Server, ["> blood lsp   (in ${root})"])
+    let .Some(Launcher { program, args }) = s.launcher(root) else { s.language.out.push(.Stop); return }
+    s.drop_remedy(.RestartLanguage { lane })
+    s.log(.Server, ["> ${if lane == BLOOD_LANE { "blood" } else { program.clone() }} ${std.text.join(args, " ")}   (in ${root})"])
     // A start is no news.
     s.logs[Log.Server.index()].unread = false
     s.language.phase = .Starting
-    s.language.out.push(.Start { run: s.language.run, program, args: ["lsp"], folder: root.clone() })
+    s.language.out.push(.Start { run: s.language.run, program, args, folder: root.clone() })
     s.language.say(ide_lsp.initialize(root, s.language.process))
 }
 
-/// Starts the server when a Blood file needs one, and again when another project or program is wanted.
+/// Starts the server when the shown file needs one, and again when another project or program is wanted.
 fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
-    if s.language.phase != .Off && s.language.program != s.server_name() { s.language.warned = false; s.start_language(s.language.root.clone()); return }
+    if s.language.lane == BLOOD_LANE && s.language.phase != .Off && s.language.program != s.server_name() { s.language.warned = false; s.start_language(s.language.root.clone()); return }
     let i = s.active
     // A tab that is only passed on the way to another does not count.
     if !s.docs[i].is_served() || s.cycle is .Some(_) { return }
+    let .Some(lane) = s.docs[i].lane() else { return }
+    s.turn_to_lane(lane)
     let path = s.docs[i].path.clone()
     if s.language.phase != .Off {
         if is_within(path, s.language.root) { return }
         // A file from elsewhere, such as Blood's own library, does not take the server from the project.
         let mine = s.tree.root.len() > 0u64 && is_within(path, s.tree.root)
-        if !mine { for d in s.docs { if d.is_served() && is_within(d.path, s.language.root) { return } } }
+        if !mine { for d in s.docs { if d.is_served() && d.lane() == .Some(lane) && is_within(d.path, s.language.root) { return } } }
     }
     // Not looked for every time, because the folders above can be on a slow drive.
     if s.docs[i].rooted != path || (s.docs[i].root.len() == 0u64 && now() - s.docs[i].rooted_at > LOOK_AGAIN_NS) {
-        s.docs[i].root = blood_root(path) ?? ""
+        s.docs[i].root = s.server_root(lane, path) ?? ""
         s.docs[i].rooted = path
         s.docs[i].rooted_at = now()
     }
@@ -299,23 +373,44 @@ fn App.choose_language(mut s: App) needs { std.sys.Fs, std.sys.Env } {
     if root.len() > 0u64 && (s.language.phase == .Off || root != s.language.root) { s.start_language(root) }
 }
 
-/// Ends the server. The next Blood file that is shown starts one again.
+/// Ends the server. The next of its files that is shown starts one again.
 fn App.restart_language(mut s: App) {
-    s.drop_remedy(.RestartLanguage)
+    let lane = s.language.lane
+    s.drop_remedy(.RestartLanguage { lane })
     let root = s.language.root.clone()
+    // Somebody who asks for a server may have changed their mind about the folder.
+    if s.language.refused || s.language.phase == .Waiting {
+        s.language.asks = true
+        if s.asked_folder == s.language.real { s.drop_question() }
+    }
+    s.stop_language()
+    s.language.warned = false
+    for i in 0u64..s.docs.len() { s.docs[i].rooted = "" }
+    s.status = if s.docs[s.active].is_served() || root.len() > 0u64 { "" } else { "A language server starts with the first file that it knows" }
+}
+
+/// Ends the server in use, and forgets what it said.
+fn App.stop_language(mut s: App) {
     s.language.phase = .Off
+    s.language.refused = false
+    s.language.heard = false
     s.language.forget_checks()
     // What the old one still says does not count.
-    s.language.run += 1u64
+    s.language.run = s.next_run()
     s.language.told.clear()
     s.language.help = .None
     s.language.jump = .None
     s.language.symbols = .None
     s.drop_marks(.None)
     s.language.out.push(.Stop)
-    s.language.warned = false
-    for i in 0u64..s.docs.len() { s.docs[i].rooted = "" }
-    s.status = if s.docs[s.active].is_blood() || root.len() > 0u64 { "" } else { "The Blood language server starts with the first Blood file" }
+}
+
+/// Whether the open folder is another one than the server works in, and none of its files is open.
+fn App.is_left_behind(s: App) -> bool {
+    let root = s.language.root
+    if s.language.phase == .Off || s.tree.root.len() == 0u64 || root.len() == 0u64 || is_within(root, s.tree.root) || is_within(s.tree.root, root) { return false }
+    for i in 0u64..s.docs.len() { if s.serves(i) { return false } }
+    true
 }
 
 /// A reason with the files of the project named from its folder, so that the cause is not pushed out of sight.
@@ -333,16 +428,49 @@ fn Language.forget_checks(mut l: Language) {
     l.sent_at = 0u64
     l.fence = 0u64
     l.checked = false
+    l.pulled.clear()
+    l.anew = false
 }
 
 /// Sends a question after what the server has to look at. It answers in order, so the answer means that it
 /// looked. One check at a time: what it complains of names no file.
 fn App.await_check(mut s: App, k: u64) {
+    if s.language.pulls { s.pull_problems(k); return }
     s.language.last_id += 1u64
     s.language.sent_at = now()
     s.language.fence = s.language.last_id
     s.language.say(ide_lsp.folding(s.language.last_id, s.language.told[k].uri))
 }
+
+/// Asks a server that does not tell by itself what is wrong in each file it knows, because a change in one can
+/// break another. The one that changed goes first.
+fn App.pull_problems(mut s: App, first: u64) {
+    s.language.sent_at = now()
+    s.language.pulled.clear()
+    for n in 0u64..s.language.told.len() {
+        let k = if n == 0u64 { first } else if n <= first { n - 1u64 } else { n }
+        s.language.last_id += 1u64
+        let id = s.language.last_id
+        s.language.pulled.push(Pulled { id, uri: s.language.told[k].uri.clone(), version: s.language.told[k].version })
+        s.language.say(ide_lsp.problems_of(id, s.language.told[k].uri))
+    }
+    s.language.fence = s.language.last_id
+}
+
+/// Takes the answer to such a question, which is `.None` when the server had none. The last one ends the check.
+fn App.take_report(mut s: App, id: u64, move found: Option<Vec<ide_lsp.Problem>>) {
+    let rest: Vec<Pulled> = []
+    let mine: Option<Pulled> = .None
+    for p in move std.mem.take(mut s.language.pulled) { if p.id == id { mine = .Some(move p) } else { rest.push(move p) } }
+    s.language.pulled = move rest
+    let .Some(asked) = move mine else { return }
+    if move found is .Some(problems) { s.take_problems(asked.uri, .Some(asked.version), move problems, true) }
+    if s.language.pulled.len() == 0u64 { let fence = s.language.fence; s.end_check(fence) }
+}
+
+/// Whether the server has looked at the files, so that no problems mean that there are none. Most answer
+/// questions before they have looked, and then say by themselves what they found.
+fn Language.has_looked(l: Language) -> bool { l.checked && (l.lane == BLOOD_LANE || l.heard || now() - l.started > SILENT_NS) }
 
 /// Whether the server is done with everything it was sent, or takes too long for waiting.
 fn Language.is_free(l: Language) -> bool { l.sent_at == 0u64 || now() - l.sent_at > BUSY_NS }
@@ -364,29 +492,30 @@ fn App.tell_change(mut s: App, k: u64, i: u64) -> bool {
 fn App.tell_files(mut s: App) {
     let time = now()
     let closed = false
-    // Closed, saved under another name, or not Blood anymore.
+    // Closed, saved under another name, or in another language now.
     let k = 0u64
     while k < s.language.told.len() {
         let stays = false
-        if s.index_of(s.language.told[k].id) is .Some(i) { stays = s.docs[i].is_served() && s.docs[i].path == s.language.told[k].path }
+        if s.index_of(s.language.told[k].id) is .Some(i) { stays = s.serves(i) && s.docs[i].path == s.language.told[k].path }
         if stays { k += 1u64; continue }
         let gone = s.language.told[k].path.clone()
         s.language.say(ide_lsp.did_close(s.language.told[k].uri))
         try { let _ = s.language.told.remove(k)? } catch { std.NotFound { .. } => break }
-        s.drop_marks(.Some(gone))
+        // Others than Blood's tell themselves when something in a closed file changes.
+        if s.language.lane == BLOOD_LANE { s.drop_marks(.Some(gone)) } else { s.drop_answers(gone) }
         closed = true
     }
     // Closing makes it look again, and forget what is wrong in the closed file. Another look finds that again.
     if closed { if s.language.told.len() > 0u64 { s.look_again(0u64) } else { s.language.forget_checks() } }
     let due: Option<(u64, u64)> = .None
     for i in 0u64..s.docs.len() {
-        if !s.docs[i].is_served() { continue }
+        if !s.serves(i) { continue }
         let revision = s.docs[i].buffer.revision()
         let .Some(k) = s.language.told_at(s.docs[i].id) else {
             // One at a time as they are shown, because the server checks everything for each.
             if i != s.active || s.cycle is .Some(_) || !is_within(s.docs[i].path, s.language.root) || s.docs[i].buffer.byte_len() > MAX_TOLD { continue }
             let uri = ide_lsp.uri_of(s.docs[i].path)
-            s.language.say(ide_lsp.did_open(uri, "blood", 1u64, s.docs[i].buffer.text()))
+            s.language.say(ide_lsp.did_open(uri, protocol_name(s.docs[i].language_title()), 1u64, s.docs[i].buffer.text()))
             s.language.told.push(Told { id: s.docs[i].id, path: s.docs[i].path.clone(), uri, revision, latest: revision, disk: s.docs[i].disk })
             s.await_check(s.language.told.len() - 1u64)
             continue
@@ -400,9 +529,13 @@ fn App.tell_files(mut s: App) {
     }
     if !s.language.is_free() { return }
     if due is .Some((k, i)) {
+        let saved = s.language.told[k].disk != s.docs[i].disk
         s.language.told[k].disk = s.docs[i].disk
-        // A new version is looked at anyway.
-        if !s.tell_change(k, i) { s.look_again(k) }
+        // A new version is looked at anyway. But some servers look closer at what is saved, such as Rust's.
+        if !s.tell_change(k, i) { s.look_again(k) } else if saved && s.language.lane != BLOOD_LANE { s.language.say(ide_lsp.did_save(s.language.told[k].uri)) }
+    } else if s.language.anew && s.language.told.len() > 0u64 {
+        s.language.anew = false
+        s.await_check(0u64)
     } else if s.language.trouble.len() > 0u64 && s.language.told.len() > 0u64 && time - s.language.ended_at > RETRY_NS {
         // The cause may be gone, such as a package that was missing.
         s.look_again(0u64)
@@ -441,9 +574,9 @@ fn App.go_to_definition(mut s: App, at: ide_text.Position) {
     let word = s.docs[i].word_at(at)
     if word.start == word.end { return }
     if s.docs[i].large { s.status = "Going to a definition is off in large files"; return }
-    if !s.docs[i].is_blood() { s.status = "Going to a definition works in Blood files so far"; return }
+    if s.docs[i].lane() is .None { s.status = "No language server is known for this file"; return }
     let .Some(asked) = s.ask_about(word.start) else {
-        s.status = if s.language.phase == .Starting { "The Blood language server is still starting" } else { "The Blood language server does not know this file" }
+        s.status = if !s.serves(i) { "The language server is still starting" } else { match s.language.phase { .Starting => "The ${s.language.title()} is still starting", .Waiting | .Failed => s.language.why.clone(), _ => "The ${s.language.title()} does not know this file" } }
         return
     }
     if s.language.jump is .Some(old) { s.language.say(ide_lsp.cancel(old.id)) }
@@ -455,9 +588,7 @@ fn App.go_to_definition(mut s: App, at: ide_text.Position) {
 /// Messages of the problems at a place in the shown file.
 fn App.problems_at(s: App, at: ide_text.Position) -> Vec<str> {
     let out: Vec<str> = []
-    if s.docs[s.active].path.len() == 0u64 { return out }
-    let .Some(k) = s.language.marks_of(s.docs[s.active].path) else { return out }
-    for m in s.language.files[k].marks {
+    for m in s.server_marks(s.docs[s.active].path) {
         let r = m.range
         if !m.old && !before(at, r.start) && (before(at, r.end) || at == r.start) { out.push(m.message.clone()) }
     }
@@ -524,7 +655,23 @@ fn App.drop_help(mut s: App) {
     if std.mem.take(mut s.language.help) is .Some(old) { s.language.say(ide_lsp.cancel(old.id)) }
 }
 
-fn App.take_problems(mut s: App, uri: str, version: Option<u64>, move problems: Vec<ide_lsp.Problem>) {
+/// Takes away what the server only says about open files when it is asked.
+fn App.drop_answers(mut s: App, path: str) {
+    let .Some(k) = s.language.marks_of(path) else { return }
+    let kept: Vec<Mark> = []
+    for m in s.language.files[k].marks { if !m.pulled { kept.push(m.clone()) } }
+    if kept.len() == 0u64 { s.drop_marks(.Some(path.clone())); return }
+    s.language.files[k].marks = move kept
+    s.clamp_problems()
+}
+
+/// Whether the same is said about the same place.
+fn has_mark(list: Vec<Mark>, mark: Mark) -> bool {
+    for m in list { if m.range == mark.range && m.message == mark.message { return true } }
+    false
+}
+
+fn App.take_problems(mut s: App, uri: str, version: Option<u64>, move problems: Vec<ide_lsp.Problem>, pulled: bool) {
     let .Some(path) = ide_lsp.path_of(uri) else { return }
     let shown: Option<u64> = .None
     for i in 0u64..s.docs.len() { if s.docs[i].path.len() > 0u64 && same_file(s.docs[i].path, path) { shown = .Some(i) } }
@@ -541,8 +688,10 @@ fn App.take_problems(mut s: App, uri: str, version: Option<u64>, move problems: 
     for p in problems {
         if marks.len() >= MAX_MARKS { break }
         let range = if shown is .Some(i) { ide_editor.Range { start: s.language.place_in(s.docs[i], p.start), end: s.language.place_in(s.docs[i], p.end) } } else { ide_editor.Range { start: pos(p.start.line, p.start.character), end: pos(p.end.line, p.end.character) } }
-        marks.push(Mark { range, severity: if p.severity <= 1u64 { .Error } else if p.severity == 2u64 { .Warning } else { .Info }, message: p.message.clone() })
+        marks.push(Mark { range, severity: if p.severity <= 1u64 { .Error } else if p.severity == 2u64 { .Warning } else { .Info }, message: p.message.clone(), pulled })
     }
+    // Some servers answer questions and also tell by themselves, often the same.
+    if s.language.marks_of(path) is .Some(k) { for m in s.language.files[k].marks { if m.pulled != pulled && !has_mark(marks, m) { marks.push(m.clone()) } } }
     marks.sort_by(|a, b| if before(a.range.start, b.range.start) { .Less } else if before(b.range.start, a.range.start) { .Greater } else { .Equal })
     let kept: Vec<FileMarks> = []
     for f in move std.mem.take(mut s.language.files) { if !same_file(f.path, path) { kept.push(move f) } }
@@ -574,22 +723,38 @@ fn App.answers(s: App, asked: Option<Asked>, id: u64) -> bool {
     q.id == id && q.doc == d.id && q.revision == d.buffer.revision()
 }
 
-/// Takes in what the server says.
+/// Takes in what one of the servers says.
 fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
-    if answer.run != s.language.run { return }
+    if answer.run == s.language.run { s.hear_current(move answer); return }
+    for n in 0u64..s.others.len() {
+        if s.others[n].run != answer.run { continue }
+        s.change_places(n)
+        s.hear_current(move answer)
+        s.change_places(n)
+        return
+    }
+}
+
+fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
     if answer.body.len() > 0u64 { s.trace("Received", answer.body) }
     match move answer.event {
-        .Ready { utf8, version } => {
+        .Ready { utf8, version, pulls } => {
             s.language.version = version.clone()
             s.language.compared = false
             s.language.note = ""
             s.language.utf8 = utf8
             s.language.phase = .Ready
-            s.note(.Info, "language server", "ready after ${since_ms(s.language.started)} ms, from Blood ${version}")
+            s.language.pulls = pulls
+            s.note(.Info, "language server", "${lane_title(s.language.lane)}: ready after ${since_ms(s.language.started)} ms, version ${version}")
             s.language.say(ide_lsp.initialized())
             s.tell_files()
         }
-        .Problems { uri, version, problems } => s.take_problems(uri, version, move problems)
+        .Problems { uri, version, problems } => { s.language.heard = true; s.take_problems(uri, version, move problems, false) }
+        .Report { id, problems } => {
+            // Rust's answers with nothing while it still reads the project.
+            if problems.len() > 0u64 || s.language.lane != RUST_LANE { s.language.heard = true }
+            s.take_report(id, .Some(move problems))
+        }
         .Hover { id, text } => {
             let fits = s.answers(s.language.help, id)
             if s.language.help is .Some(q) && q.id == id { s.language.help = .None; if fits { s.show_help(q.at, text) } }
@@ -611,17 +776,20 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
         }
         .Symbols { id, symbols } => { if s.asked_symbols(id) { s.take_symbols(move symbols) } }
         .Nothing { id } => {
-            s.end_check(id)
+            if s.language.pulls { s.take_report(id, .None) } else { s.end_check(id) }
             if s.asked_symbols(id) { s.take_symbols([]) }
             if s.language.help is .Some(q) && q.id == id { s.language.help = .None }
             if s.language.jump is .Some(q) && q.id == id { s.language.jump = .None; s.status = "No definition found" }
         }
-        .Asks { id, .. } => s.language.say(ide_lsp.refuse(id))
+        .Asks { id, method, items } => {
+            s.language.say(ide_lsp.reply(id, method, items))
+            if method == "workspace/diagnostic/refresh" && s.language.pulls { s.language.anew = true; s.language.heard = true }
+        }
         .Complains { text } => {
             s.language.words = text.clone()
             s.log(.Server, [text.clone()])
             // Other lines are notices, such as about an older version that the project asks for.
-            if s.language.told.len() > 0u64 && text.starts_with("blood lsp: ") && !text.ends_with("; using scratch store") {
+            if s.language.lane == BLOOD_LANE && s.language.told.len() > 0u64 && text.starts_with("blood lsp: ") && !text.ends_with("; using scratch store") {
                 s.language.trouble = s.language.without_root(text.replace("blood lsp: ", "").replace("discover failed: ", ""))
                 s.language.complained = true
             }
@@ -629,8 +797,8 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
         .Other => {}
         .Stopped { why } => {
             let steady = now() - s.language.started > STEADY_NS
-            s.log(.Server, ["The server stopped: ${why}"])
-            s.note(.Error, "language server", "stopped: ${why}")
+            s.log(.Server, ["The ${s.language.title()} stopped: ${why}"])
+            s.note(.Error, "language server", "${lane_title(s.language.lane)}: stopped: ${why}")
             if s.language.jump is .Some(_) { s.status = "" }
             s.language.phase = .Failed
             // It may only have refused to work here.
@@ -643,7 +811,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
             s.language.jump = .None
             s.language.symbols = .None
             s.drop_marks(.None)
-            if steady { s.restart_language() } else { s.notify("The Blood language server stopped: ${reason}.", .RestartLanguage) }
+            if steady { s.restart_language() } else { let lane = s.language.lane; s.notify("The ${s.language.title()} stopped: ${reason}.", .RestartLanguage { lane }) }
         }
     }
 }
@@ -655,12 +823,27 @@ fn App.show_help(mut s: App, at: ide_text.Position, text: str) {
     s.help.shown = .Some(move shown)
 }
 
-/// Does what is due for the server. Returns true when something on screen changed.
+/// Does what is due for the server in use.
+fn App.tend_server(mut s: App) needs { std.sys.Fs } {
+    if s.is_left_behind() {
+        if s.language.phase == .Waiting && s.asked_folder == s.language.real { s.drop_question() }
+        s.language.asks = false
+        s.stop_language()
+        return
+    }
+    if s.language.phase == .Ready { s.compare_version(); s.tell_note(); s.tell_files() }
+}
+
+/// Does what is due for the servers. Returns true when something on screen changed.
 fn App.tend_language(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
     let status = s.status.clone()
+    let looked = s.language.has_looked()
+    s.decide_servers()
     s.choose_language()
-    if s.language.phase == .Ready { s.compare_version(); s.tell_note(); s.tell_files(); s.want_symbols() }
-    s.want_help() || status != s.status
+    s.tend_server()
+    for n in 0u64..s.others.len() { s.change_places(n); s.tend_server(); s.change_places(n) }
+    if s.language.phase == .Ready { s.want_symbols() }
+    s.want_help() || status != s.status || looked != s.language.has_looked()
 }
 
 /// The version of Blood that a project asks for, or an empty text.
@@ -680,7 +863,7 @@ fn wanted_version(root: str) -> str needs { std.sys.Fs } {
 
 /// Says once for each server which Blood it is, and when the project asks for another one.
 fn App.compare_version(mut s: App) needs { std.sys.Fs } {
-    if std.mem.replace(mut s.language.compared, true) || s.language.version.len() == 0u64 { return }
+    if std.mem.replace(mut s.language.compared, true) || s.language.lane != BLOOD_LANE || s.language.version.len() == 0u64 { return }
     let has = s.language.version.clone()
     let unread = s.logs[Log.Server.index()].unread
     s.log(.Server, ["The language server is from Blood ${has}"])
@@ -697,7 +880,7 @@ fn App.tell_note(mut s: App) { if s.language.note.len() > 0u64 && s.status_text(
 fn App.trace(mut s: App, way: str, body: str) {
     if s.settings.trace == .Off { return }
     let ms = (now() - s.language.started) / 1_000_000u64
-    let lines: Vec<str> = ["${ms} ms: ${way} ${ide_lsp.summary(body)}"]
+    let lines: Vec<str> = ["${ms} ms: ${if s.language.lane == BLOOD_LANE { "" } else { "${lane_title(s.language.lane)}: " }}${way} ${ide_lsp.summary(body)}"]
     if s.settings.trace == .Verbose { lines.push(shortened(body)) }
     // Nobody has to look at these.
     let unread = s.logs[Log.Server.index()].unread
@@ -717,20 +900,30 @@ fn shortened(body: str) -> str {
     if end < bytes.len() { "${text}… (${bytes.len()} bytes)" } else { text }
 }
 
-/// Swaps messages with the thread of the server. Returns true when something came.
-fn App.swap_language(mut s: App, asks: std.sync.Channel<ide_lsp.Ask>, answers: std.sync.Channel<ide_lsp.Answer>) -> bool {
+/// Swaps messages with the threads of the servers. Returns true when something came.
+fn App.swap_language(mut s: App, letters: std.sync.Channel<ide_lsp.Letter>, answers: std.sync.Channel<ide_lsp.Answer>) -> bool {
     let changed = false
     for _ in 0u64..MAX_WAITING {
         let .Ok(answer) = answers.try_recv() else { break }
         s.hear_server(move answer)
         changed = true
     }
-    let said: Vec<str> = []
-    if s.settings.trace != .Off { for ask in s.language.out { said.push(if ask is .Say { run, body } && run == s.language.run { body.clone() } else { "" }) } }
-    let went = hand_over(asks, mut s.language.out)
-    for i in 0u64..std.num.min<u64>(went, said.len()) { if said[i].len() > 0u64 { s.trace("Sent", said[i]); changed = true } }
+    if s.collect_mail() { changed = true }
+    for n in 0u64..s.others.len() { s.change_places(n); if s.collect_mail() { changed = true }; s.change_places(n) }
+    let _ = hand_over(letters, mut s.mail)
     if changed { s.settle() }
     changed
+}
+
+/// Takes what the server in use should hear to the mail. Returns true when that was logged.
+fn App.collect_mail(mut s: App) -> bool {
+    let logged = false
+    let lane = s.language.lane
+    for ask in move std.mem.take(mut s.language.out) {
+        if s.settings.trace != .Off && ask is .Say { run, body } && run == s.language.run { s.trace("Sent", body); logged = true }
+        s.mail.push(ide_lsp.Letter { lane, ask: move ask })
+    }
+    logged
 }
 
 /// Whether the user waits for the server.

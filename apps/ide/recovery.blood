@@ -21,6 +21,8 @@ enum Job {
     RemoveOld { old: OldBackup, restored: bool }
     /// Writes down what is open.
     Remember { path: str, space: Space }
+    /// Writes down whether language servers may run in a folder.
+    Trust { path: str, trust: Trust }
     /// Adds lines to the app's log.
     Note { path: str, text: str }
     /// The user saved or discarded everything, so no copy is needed any more.
@@ -195,7 +197,7 @@ fn App.drop_backup(mut s: App, i: u64) {
 /// Forgets copies that were not written yet.
 fn App.drop_copies(mut s: App) {
     let rest: Vec<Job> = []
-    for job in move std.mem.take(mut s.jobs) { if job is .RemoveOld { .. } || job is .Remember { .. } || job is .Note { .. } { rest.push(move job) } }
+    for job in move std.mem.take(mut s.jobs) { if job is .RemoveOld { .. } || job is .Remember { .. } || job is .Trust { .. } || job is .Note { .. } { rest.push(move job) } }
     rest.push(.Finish)
     s.jobs = move rest
 }
@@ -309,6 +311,7 @@ fn Writer.run(mut w: Writer, move job: Job) -> bool needs { std.sys.Fs } {
         .RemoveOld { old, restored } => { if restored { w.waiting.push(move old) } else { remove_old(old) } }
         // The next change tries again.
         .Remember { path, space } => { let _ = write_space(path, move space) ?? () }
+        .Trust { path, trust } => { let _ = write_trust(path, move trust) ?? () }
         // Nothing else fails because of a log.
         .Note { path, text } => append_to_diary(path, text) ?? ()
         .Finish => w.missing.clear()

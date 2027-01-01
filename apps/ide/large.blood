@@ -86,7 +86,7 @@ fn App.use_all_features(mut s: App) {
 }
 
 /// Whether the language server gets to see it.
-fn Document.is_served(d: Document) -> bool { d.is_blood() && !d.large }
+fn Document.is_served(d: Document) -> bool { !d.large && d.lane() is .Some(_) }
 
 fn draw_open(s: App, lossy: bool, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     if s.waiting.len() == 0u64 { return }

@@ -44,8 +44,8 @@ test "something that is not the protocol is an error, not a wait without end" {
 fn show(body: str) -> str fails { std.json.Bad } { "${Event.read(body)?}" }
 
 test "answers are told apart by what is in them" {
-    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-8\"},\"serverInfo\":{\"name\":\"blood\",\"version\":\"0.0.26\"}}}")? is .Ready { utf8: true, version } && version == "0.0.26"
-    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{}}}")? is .Ready { utf8: false, version } && version == ""
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-8\"},\"serverInfo\":{\"name\":\"blood\",\"version\":\"0.0.26\"}}}")? is .Ready { utf8: true, version, pulls: false } && version == "0.0.26"
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{}}}")? is .Ready { utf8: false, version, .. } && version == ""
     assert Event.read("{\"id\":1,\"error\":{\"code\":1,\"message\":\"no\"}}")? is .Stopped { .. }
     assert Event.read("{\"id\":7,\"error\":{\"code\":1,\"message\":\"no\"}}")? is .Nothing { id: 7u64 }
     assert Event.read("{\"id\":7,\"result\":null}")? is .Nothing { .. }
@@ -72,6 +72,14 @@ test "symbols come with those inside of them" {
     assert symbols[1] == Symbol { name: "b", detail: "fn b()", kind: 6, depth: 1, start: Spot { line: 1, character: 0 }, end: Spot { line: 4, character: 1 }, at: Spot { line: 1, character: 0 } }
     assert symbols[2].depth == 0u64
     assert Event.read("{\"id\":9,\"result\":[]}")? is .Places { .. }
+}
+
+test "a flat list of symbols is read, and pictures are left out of help" {
+    let range = "{\"start\":{\"line\":1,\"character\":2},\"end\":{\"line\":4,\"character\":1}}"
+    let .Symbols { symbols, .. } = Event.read("{\"id\":9,\"result\":[{\"name\":\"a\",\"kind\":5,\"location\":{\"uri\":\"u\",\"range\":${range}}}]}")? else { assert false; return }
+    assert symbols.len() == 1u64 && symbols[0].at == Spot { line: 1, character: 2 }
+    let .Hover { text, .. } = Event.read("{\"id\":2,\"result\":{\"contents\":\"a ![b](data:x) c ![d\"}}")? else { assert false; return }
+    assert text == "a  c ![d"
 }
 
 test "text in a message is written as JSON" {
@@ -150,6 +158,52 @@ test "a server that takes nothing is ended before too much waits" {
             t.join_ok()
         }
         std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+    }
+}
+
+test "a server that only answers about problems is known, and its answer read" {
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"diagnosticProvider\":{\"interFileDependencies\":true}}}}")? is .Ready { pulls: true, .. }
+    let spot = "{\"start\":{\"line\":3,\"character\":4},\"end\":{\"line\":3,\"character\":9}}"
+    let .Report { id, problems } = Event.read("{\"id\":8,\"result\":{\"kind\":\"full\",\"items\":[{\"range\":${spot},\"severity\":2,\"message\":\"m\"}]}}")? else { assert false; return }
+    assert id == 8u64 && problems.len() == 1u64 && problems[0].severity == 2u64
+    assert Event.read("{\"id\":8,\"result\":{\"kind\":\"unchanged\",\"resultId\":\"a\"}}")? is .Nothing { id: 8u64 }
+}
+
+test "a place that no text has does not overflow" {
+    let .Problems { problems, .. } = Event.read("{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"u\",\"diagnostics\":[{\"range\":{\"start\":{\"line\":18446744073709551615,\"character\":0},\"end\":{\"line\":1,\"character\":0}},\"message\":\"m\"}]}}")? else { assert false; return }
+    assert problems[0].start.line == MAX_PLACE
+}
+
+test "questions of a server get the answer it can go on with" {
+    let .Asks { id, method, items } = Event.read("{\"id\":4,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{},{}]}}")? else { assert false; return }
+    assert reply(id, method, items) == "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":[null,null]}"
+    assert reply("\"r\"", "client/registerCapability", 0u64) == "{\"jsonrpc\":\"2.0\",\"id\":\"r\",\"result\":null}"
+    assert reply("4", "workspace/applyEdit", 0u64).contains("Not supported")
+    assert Event.read("{\"id\":1,\"error\":{\"code\":1,\"message\":\"no\\ntypescript\"}}")? is .Stopped { why } && why == "it could not start: no typescript"
+    assert Event.read("{\"method\":\"window/showMessage\",\"params\":{\"type\":1,\"message\":\"bad\"}}")? is .Complains { text } && text == "bad"
+    assert Event.read("{\"method\":\"window/showMessage\",\"params\":{\"type\":3,\"message\":\"hi\"}}")? is .Other
+}
+
+test "a server that hangs does not stop the others" {
+    // Needs a shell.
+    if std.os.target() is .Windows { return }
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, std.sys.Host } {
+        let letters: std.sync.Channel<Letter> = std.sync.Channel.new(0u64)
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.new(0u64)
+        let script = "read a; printf 'Content-Length: 22\\r\\n\\r\\n{\"id\":5,\"result\":null}'; sleep 60"
+        scope {
+            let t = fork { serve_all(letters, answers) }
+            let _ = letters.send(Letter { lane: 3, ask: .Start { run: 1, program: "/bin/sh", args: ["-c", "sleep 60"], folder: "/" } })
+            let _ = letters.send(Letter { lane: 3, ask: .Say { run: 1, body: "x".repeat(300_000u64) } })
+            let _ = letters.send(Letter { lane: 0, ask: .Start { run: 2, program: "/bin/sh", args: ["-c", script], folder: "/" } })
+            let _ = letters.send(Letter { lane: 0, ask: .Say { run: 2, body: "{}" } })
+            let first = heard(answers)
+            assert first.run == 2u64 && first.event is .Nothing { id: 5u64 }
+            letters.close()
+            t.join_ok()
+        }
+        std.sync.Channel.release(move letters)
         std.sync.Channel.release(move answers)
     }
 }

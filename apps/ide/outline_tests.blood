@@ -40,7 +40,7 @@ test "symbols are asked for after each look at the file, and only then" {
         let b = blood_project()?
         let _ = b.sent()
         b.s.want_symbols()
-        assert b.sent() == "" && b.s.symbols_message().contains("reading")
+        assert b.sent() == "" && b.s.symbols_message().contains("Reading")
         b.declares(one_and_two())
         assert b.sent().contains("documentSymbol")
         assert b.known() == "fn one() 0; fn two(a: str) -> bool 2; "
@@ -163,7 +163,7 @@ test "Ctrl+Shift+O searches the symbols and goes to one" {
         b.click(5.0, 3.0, false)
         b.key(.Char { ch: 'o' }, CTRL_SHIFT)
         b.refocus()
-        assert b.shown() == "" && b.s.pick is .Some(p) && b.s.pick_message(p).contains("reading")
+        assert b.shown() == "" && b.s.pick is .Some(p) && b.s.pick_message(p).contains("Reading")
         // The answer comes while the box is open.
         b.declares(one_and_two())
         assert b.shown() == "one (fn()); two (fn(a: str) -> bool); "
@@ -218,7 +218,7 @@ test "the outline follows the caret, filters, and goes to a symbol" {
         b.s.set_outline(true)
         b.s.add_document(Document.new("/w/a.txt", "x"))
         b.s.settle()
-        assert b.outlined() == "" && b.s.symbols_message().contains("Blood files")
+        assert b.outlined() == "" && b.s.symbols_message().contains("No language server")
         b.s.select_tab(0u64)
         b.s.settle()
         assert b.outlined() == "*one two "

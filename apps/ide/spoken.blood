@@ -156,7 +156,7 @@ fn App.spoken_mark(s: App) -> str {
     let d = s.docs[s.active]
     if d.path.len() == 0u64 { return "" }
     let found: Vec<FileMarks> = []
-    if s.language.marks_of(d.path) is .Some(k) { found.push(s.language.files[k].clone()) }
+    found.push(FileMarks { path: d.path.clone(), marks: s.server_marks(d.path) })
     for l in s.logs { for f in l.found { if same_file(f.path, d.path) { found.push(f.clone()) } } }
     for f in found { for m in f.marks { if d.landing(m.range.start.line, m.range.start.col, m.chars) == d.caret { return spoken_parts([severity_word(m.severity), first_line(m.message)]) } } }
     ""

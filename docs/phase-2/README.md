@@ -8,16 +8,19 @@ Phase 1 is [not closed yet](../phase-1/README.md#what-is-left): what is left the
 
 ## Where it stands
 
-What `main` does in a file of each language; version 0.1.1 has colors only for the first, fifth and last row. Opening, editing, finding, folding by indentation, completing words from the file and the terminal work in every language. So do comments and brackets; in a page, a Vue or a PHP file, `Ctrl+/` writes the comment of the part that the line belongs to. In languages without colors the app also counts brackets inside of strings.
+What `main` does in a file of each language; version 0.1.1 has colors only for the JavaScript row, for Python, Rust, C, C++ and the row with Kotlin, and for Blood. Opening, editing, finding, folding by indentation, completing words from the file and the terminal work in every language. So do comments and brackets; in a page, a Vue or a PHP file, `Ctrl+/` writes the comment of the part that the line belongs to. In languages without colors the app also counts brackets inside of strings.
 
 | Language | Colors | Errors, help, definitions, outline | Completion that knows the code |
 |---|---|---|---|
-| JavaScript, TypeScript, React (`.jsx`, `.tsx`) | Yes | No | No |
-| Vue, Svelte | Yes | No | No |
-| PHP | Yes, in Blade only the HTML and the PHP in tags or between `@php` and `@endphp` | No | No |
-| HTML, XML, CSS, SCSS, Less, Markdown | Yes | No | No |
-| Python, Rust, C, C++, Kotlin, Swift, SQL, shell, JSON, YAML, TOML | Yes | No | No |
-| Go, Java, C#, Ruby, Dart, Scala, Groovy, Lua, PowerShell | Yes | No | No |
+| JavaScript, TypeScript, React (`.jsx`, `.tsx`) | Yes | Yes | No |
+| Vue | Yes | No | No |
+| Svelte | Yes | Yes | No |
+| PHP | Yes, in Blade only the HTML and the PHP in tags or between `@php` and `@endphp` | Yes | No |
+| HTML, CSS, SCSS, Less | Yes | Errors and the outline; help where the server has some | No |
+| XML, Markdown | Yes | No | No |
+| Python, Rust, C, C++, Go | Yes | Yes | No |
+| Kotlin, Swift, SQL, shell, JSON, YAML, TOML | Yes | No | No |
+| Java, C#, Ruby, Dart, Scala, Groovy, Lua, PowerShell | Yes | No | No |
 | Blood | Yes | Yes | No, its server can't yet |
 
 ## The plan
@@ -25,7 +28,7 @@ What `main` does in a file of each language; version 0.1.1 has colors only for t
 In this order, because each step is useful by itself and the next one builds on it.
 
 1. **Colors** for PHP, Vue, HTML, CSS and Markdown, then Go, Java, C#, Ruby and others. Right names in the status bar, and right comments in files with several languages. *Done; the lexers are in [`pkg/ide_syntax`](../../pkg/ide_syntax/README.md). They look at single words and marks, not at the grammar, so step 6 will still be better in rare places.*
-2. **Language servers for any language.** Today the app knows one server, `blood lsp`. Then it runs one for each language of a project, side by side, with a list of known servers and settings for others. JavaScript, TypeScript and React come first, then PHP, Vue, Python and the rest. Errors, help, definitions and the outline come with it. Vue needs its own server and TypeScript's together. What is special about Blood in `apps/ide/language.blood` moves into one entry of that list.
+2. **Language servers for any language.** The app runs one for each language of a project, side by side, from a list of known servers in `apps/ide/servers.blood`. Errors, help, definitions and the outline come with it. *Done for JavaScript, TypeScript, React, PHP, Python, CSS, HTML, Svelte, Go, Rust, C and C++; each was tried on Linux with its real server. Still to do: Vue, which needs its own server and TypeScript's together; settings to change or add a server; telling servers about files that change outside of the editor; Python environments; a try of each on Windows. Rust's server can report no errors at first in a large project, until it has read all of it.*
 3. **Completion from the server,** with help for the parameters of a call, and imports.
 4. **Rename, references, formatting and quick fixes.**
 5. **Running things:** the scripts of `package.json` and `composer.json`, and other tasks, next to the commands for Blood.

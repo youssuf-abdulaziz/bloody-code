@@ -90,7 +90,7 @@ test "the command list runs what is chosen" {
         // Nothing that needs a folder is offered without one.
         assert b.shown().contains("View: Toggle Terminal") && !b.shown().contains("Explorer: New File")
         b.write_name("tog side")
-        assert b.shown() == "View: Toggle Side Bar; "
+        assert b.shown() == "View: Toggle Side Bar; Turn Off Language Servers in This Folder; "
         b.key(.Enter, ui.Mods {})
         b.refocus()
         assert b.s.pick is .None && b.s.sidebar_open && b.s.run is .None

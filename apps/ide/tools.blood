@@ -747,7 +747,7 @@ fn App.hear_tool(mut s: App, move said: ToolSays) {
 
 /// Whether another part of the list has an error in the code at this line.
 fn App.known_elsewhere(s: App, k: u64, path: str, line: u64) -> bool {
-    if s.language.marks_of(path) is .Some(f) { for m in s.language.files[f].marks { if m.severity == .Error && m.range.start.line == line { return true } } }
+    for m in s.server_marks(path) { if m.severity == .Error && m.range.start.line == line { return true } }
     for other in 0u64..s.logs.len() {
         if other == k { continue }
         for f in s.logs[other].found { if same_file(f.path, path) { for m in f.marks { if m.code && m.range.start.line == line { return true } } } }
@@ -798,7 +798,7 @@ fn App.swap_tools(mut s: App, checks: std.sync.Channel<ToolAsk>, tests: std.sync
 }
 
 /// Whether there was no room for something that a thread should do.
-fn App.keeps_asks(s: App) -> bool { s.tool_asks.len() > 0u64 || s.language.out.len() > 0u64 }
+fn App.keeps_asks(s: App) -> bool { s.tool_asks.len() > 0u64 || s.mail.len() > 0u64 || s.language.out.len() > 0u64 }
 
 fn App.runs_tool(s: App) -> bool {
     for l in s.logs { if l.running { return true } }

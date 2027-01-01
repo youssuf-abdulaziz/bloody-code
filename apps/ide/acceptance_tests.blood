@@ -29,7 +29,7 @@ fn sample_project() -> str needs { std.sys.Fs } {
 
 /// The threads that the window runs beside itself.
 struct Beside {
-    asks: std.sync.Channel<ide_lsp.Ask>
+    asks: std.sync.Channel<ide_lsp.Letter>
     answers: std.sync.Channel<ide_lsp.Answer>
     checks: std.sync.Channel<ToolAsk>
     tests: std.sync.Channel<ToolAsk>
@@ -179,7 +179,7 @@ test "the acceptance script works with the real blood" {
         let beside = Beside { asks: std.sync.Channel.new(0u64), answers: std.sync.Channel.new(0u64), checks: std.sync.Channel.new(0u64), tests: std.sync.Channel.new(0u64), says: std.sync.Channel.new(0u64) }
         let wrong = ""
         scope {
-            let server = fork { ide_lsp.serve(beside.asks, beside.answers) }
+            let server = fork { ide_lsp.serve_all(beside.asks, beside.answers) }
             let checker = fork { run_tools(.Check, beside.checks, beside.says) }
             let tester = fork { run_tools(.Tests, beside.tests, beside.says) }
             wrong = b.act_out(beside, root)

@@ -12,9 +12,12 @@ const NOTICES_KEY: str = "notices"
 
 /// What the button in a notice does.
 @derive(Copy, Eq, Show)
-enum Remedy { None, RestartLanguage, OpenSettings }
+enum Remedy { None, RestartLanguage { lane: u64 }, OpenSettings, AllowServers }
 
-fn Remedy.title(r: Remedy) -> str { match r { .None => "", .RestartLanguage => "Restart", .OpenSettings => "Open Settings" } }
+fn Remedy.title(r: Remedy) -> str { match r { .None => "", .RestartLanguage { .. } => "Restart", .OpenSettings => "Open Settings", .AllowServers => "Start" } }
+
+/// What a second button says, for a question that can also be answered with no.
+fn Remedy.refusal(r: Remedy) -> str { if r == .AllowServers { "Not in This Folder" } else { "" } }
 
 @derive(Eq)
 struct Notice {
@@ -28,6 +31,7 @@ struct Notice {
 enum NoticeAct {
     /// Does what the button says.
     Use { id: u64 }
+    Refuse { id: u64 }
     Close { id: u64 }
     CloseAll
 }
@@ -48,7 +52,10 @@ fn App.notify(mut s: App, text: str, remedy: Remedy) {
     for n in move std.mem.take(mut s.notices) { if n.text != text && (remedy == .None || n.remedy != remedy) { kept.push(move n) } }
     if kept.len() >= MAX_NOTICES {
         let newer: Vec<Notice> = []
-        for i in 1u64..kept.len() { newer.push(kept[i].clone()) }
+        // The oldest goes, but not the question whether servers may run.
+        let out = 0u64
+        for i in 0u64..kept.len() { if kept[i].remedy != .AllowServers { out = i; break } }
+        for i in 0u64..kept.len() { if i != out { newer.push(kept[i].clone()) } }
         kept = move newer
     }
     s.next_notice += 1u64
@@ -93,19 +100,23 @@ fn App.is_noticed(s: App, text: str) -> bool {
 
 fn App.notice_act(mut s: App, act: NoticeAct) {
     let chosen = Remedy.None
+    let refused = false
     let kept: Vec<Notice> = []
     for n in move std.mem.take(mut s.notices) {
-        let mine = match act { .Use { id } | .Close { id } => id == n.id, .CloseAll => true }
+        let mine = match act { .Use { id } | .Refuse { id } | .Close { id } => id == n.id, .CloseAll => true }
         if !mine { kept.push(move n); continue }
         if act is .Use { .. } { chosen = n.remedy }
+        if act is .Refuse { .. } { refused = true }
         if s.status == n.text { s.status = "" }
     }
     s.notices = move kept
     // The button that had the keyboard is gone.
     s.refocus = true
+    if refused { let folder = s.asked_folder.clone(); s.allow_servers(folder, false) }
     match chosen {
         .None => {}
-        .RestartLanguage => s.restart_language()
+        .RestartLanguage { lane } => { s.turn_to_lane(lane); s.restart_language() }
+        .AllowServers => { let folder = s.asked_folder.clone(); s.allow_servers(folder, true) }
         .OpenSettings => s.requests.push(.OpenSettings { project: false })
     }
 }
@@ -132,7 +143,8 @@ fn draw_notices(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
                     mark_button(mut v, "close", .Close, "Close this message", .Some(.Notice { id: n.id }), false, ICON_BUTTON, color(t.text_secondary), color(t.active), .Notice { act: .Close { id: n.id } })
                 }
                 if n.remedy != .None {
-                    v.row("buttons", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                    v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                        if n.remedy.refusal().len() > 0u64 { v.button_styled("refuse", n.remedy.refusal(), button, .Notice { act: .Refuse { id: n.id } }); tell_notice(n.id, mut v) }
                         v.button_styled("use", n.remedy.title(), button, .Notice { act: .Use { id: n.id } })
                         tell_notice(n.id, mut v)
                     }

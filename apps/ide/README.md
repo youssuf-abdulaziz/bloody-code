@@ -84,6 +84,11 @@ changes. A window opened for single files leaves this alone. It is kept in `sess
 described below, written about every two seconds, and holds the files used before as well. When it is damaged or from a newer version of the app, it is kept beside it as `session.json.bak`. With no file open a welcome screen lists the last eight folders.
 `Ctrl+Tab` goes to the tab used last and, while `Ctrl` stays down, further back; `Shift` turns round.
 
+Errors, help, definitions and the outline come from language servers: one for each language, side by side. `servers.blood` lists
+them, and the [user guide](../../docs/user-guide.md#errors-and-help-in-your-language) says how to get each. The app looks for one in `node_modules` from the file
+up to the open folder, then in npm's global folder and in `PATH`. Before the first one starts in a folder the app asks in the
+corner, because a server can run code of the project, and keeps the answer in `folders.json` beside the session. Only `blood lsp` starts without a question.
+
 In a Blood project (a folder with `workspace.blood` or `package.blood`) the app runs `blood lsp`, looked up in `PATH` or at
 `blood.lsp.path` in your own settings, which must be a name or a full path. Errors and warnings are underlined and counted in the status bar, about three to four
 seconds after a change in a project of this size. `Ctrl+Shift+M` lists them, and `Enter` or a click goes to one. Rest the
@@ -97,7 +102,7 @@ and its field filters by name. "View: Show Outline" moves the keyboard there, an
 by the server. While something in the project has a mistake they come from the text itself, and show only what starts at the left edge.
 The server gives no help inside a function that has an error, and does not
 say where names of the standard library are defined. A file is sent to it when its tab is first shown. It is started again when it stops after running for a while, and
-"Blood: Restart Language Server" in the list of commands does it at any time, and "Restart" in the head of Problems when something is wrong.
+"Restart Language Server" in the list of commands does it at any time, and "Restart" in the head of Problems when something is wrong.
 The output of the server says which Blood it is, and the status bar tells when the project asks for another version.
 
 The arrows beside the line numbers fold what is indented below a line, in every language. `Ctrl+Shift+[` does it around the
@@ -169,7 +174,8 @@ window was busy at most without looking at new input. It writes about 70,000 sma
 - `find.blood`: the find bar. The search itself is `pkg/ide_search`.
 - `pick.blood`: the box for files, commands and lines. `commands.blood` has the commands, and `index.blood` reads the
   names of all files on its own thread.
-- `language.blood`: what the Blood language server says about open files. The server itself is run by `pkg/ide_lsp`.
+- `language.blood`: what a language server says about open files. The servers themselves are run by `pkg/ide_lsp`.
+- `servers.blood`: the list of known servers, how each is found, where the user lets them run, and how several share the app. `servers_live_tests.blood` tries the installed ones on a folder that `BLOODY_CODE_SERVERS` names; without it that test does nothing.
 - `problems.blood`: the list of problems and the help box. `history.blood`: going back and forward.
 - `tools.blood`: `blood check`, `blood test` and what they print. `output.blood`: the panel and the output in it.
 - `notices.blood`: messages in the corner about what did not work. `diary.blood`: the app's log file.
