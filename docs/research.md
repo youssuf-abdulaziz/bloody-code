@@ -101,7 +101,7 @@ The VS Code build present on the machine is the Microsoft-distributed product (p
 2. **A native editor plus LSP/DAP/PTY is a well-trodden architecture** (Lapce and Zed both validate the shape). The differentiator Blood IDE wants — running unmodified VS Code extensions — depends on a separate Node-compatible host and a large API adapter, not on the editor stack.
 3. **Reuse for the extension host is a live option but not free.** Code-OSS (MIT) offers the highest fidelity and Theia (EPL-2.0) offers a decoupled host; both are large TypeScript systems with license and integration work. The Phase 0 S4 prototype and Phase 4 design compare them against an own shim before any commitment.
 4. **A large part of the "feels like VS Code" experience is file-based behavior** — shortcuts, settings precedence, JSONC preservation, `.vscode` files, CLI flags, keybindings. This is implementable in Blood, testable against the installed VS Code `1.136.2`, and is front-loaded in Phases 1–3.
-5. **TextMate grammars and themes are the hard part of declarative extensions.** A Blood tokenizer plus regex layer must be validated early in Phase 4; tree-sitter is an alternative only where grammars exist and its Blood runtime matures.
+5. **TextMate grammars and themes are the hard part of declarative extensions.** A Blood tokenizer plus regex layer must be validated in Phase 2; tree-sitter is an alternative only where grammars exist and its Blood runtime matures.
 6. **Security and licensing constraints are architectural:** isolate the Node sidecar and webviews, use OS-native TLS, never hijack VS Code's state, and avoid Microsoft branding/Marketplace endpoints.
 
 ## 4. Open research questions
@@ -113,7 +113,7 @@ The VS Code build present on the machine is the Microsoft-distributed product (p
 | Which extension-host candidate best balances fidelity, integration cost, and license? | S4 walk-through; Phase 4 funded design with legal review | Phase 0 → Phase 4 |
 | Stock Node or Electron-as-Node for native `.node` module compatibility? | Phase 4/5 runtime spike with a native-module sample | Phase 4 |
 | Can native web engines (WebView2, WKWebView, WebKitGTK) be embedded in a `pkg/ui` window on every target OS? | Phase 4 embedding spike (window tracking, clipping, focus, input, CSP) | Phase 4 |
-| How much of the TextMate grammar corpus can the Blood regex/tokenizer layer handle? | Phase 4 grammar coverage spike on top-30 declarative language extensions | Phase 4 |
+| How much of the TextMate grammar corpus can the Blood regex/tokenizer layer handle? | Phase 2 grammar coverage spike on top-30 declarative language extensions | Phase 2 |
 | Which top-100 Open VSX extensions depend on proposed APIs, Microsoft services, or native modules? | Corpus audit with the compatibility harness | Phase 4–5 |
 | What is the actual VS Code `1.136.2` behavior for settings precedence, keybindings, and CLI edge cases? | Recorded reference runs in `tools/compat` | Phase 2–3 |
 
