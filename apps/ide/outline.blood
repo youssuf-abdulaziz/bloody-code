@@ -383,7 +383,10 @@ fn App.symbols_message(s: App) -> str {
     if d.symbols.list.len() > 0u64 { return "No matching symbols" }
     if d.large { return "Symbols are off in large files" }
     if d.lane() is .None { return "No language server is known for this file" }
+    if s.lacks_vue() { return s.language.lack.clone() }
     if !s.serves(s.active) { return "Reading the file…" }
+    // Its outline comes from Vue's server.
+    if d.is_vue() { for o in s.others { if o.lane == VUE_LANE && (o.phase == .Failed || o.phase == .Waiting) { return o.why.clone() } } }
     let known = s.language.told_at(d.id) is .Some(_)
     match s.language.phase {
         .Off => if d.is_blood() { "This file is in no Blood project" } else { "Open the folder of this file to see its symbols" }

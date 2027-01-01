@@ -51,6 +51,7 @@ Errors, help on a name, `F12` and the outline come from language servers, which 
 | Language | To get it |
 |---|---|
 | JavaScript, TypeScript, React | `npm install -g typescript` (version 7 or later), or `typescript-language-server` beside an older TypeScript |
+| Vue | `npm install -g @vue/language-server typescript-language-server`, and TypeScript 5.3 to 6 in the project. Version 3 of Vue's server is needed |
 | PHP | `npm install -g intelephense` (free to use, with paid extras and a license of its own) |
 | Python | `npm install -g pyright` |
 | CSS, SCSS, Less, HTML | `npm install -g vscode-langservers-extracted` |
@@ -59,7 +60,7 @@ Errors, help on a name, `F12` and the outline come from language servers, which 
 | Rust | `rustup component add rust-analyzer` |
 | C, C++, Objective-C | clangd, a part of LLVM |
 
-Those from npm need [Node.js](https://nodejs.org), except TypeScript 7. Open the folder of your project, not only a file. The first time, the app asks whether servers may run in that folder, because some run code from it. Say yes only to projects you trust. The answer counts for the folders in it too. In the list of commands, "Allow Language Servers in This Folder" and "Turn Off Language Servers in This Folder" change it later, and "Restart Language Server" looks again for a server that you installed in the meantime. Packages of a Python environment are only found when `pyrightconfig.json` names it. Vue has no server here yet.
+Those from npm need [Node.js](https://nodejs.org), except TypeScript 7. Open the folder of your project, not only a file. The first time, the app asks whether servers may run in that folder, because some run code from it. Say yes only to projects you trust. The answer counts for the folders in it too. In the list of commands, "Allow Language Servers in This Folder" and "Turn Off Language Servers in This Folder" change it later, and "Restart Language Server" looks again for a server that you installed in the meantime. Packages of a Python environment are only found when `pyrightconfig.json` names it.
 
 ## Blood projects
 

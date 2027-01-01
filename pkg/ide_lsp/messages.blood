@@ -39,6 +39,14 @@ pub struct Symbol {
     pub at: Spot
 }
 
+/// A question for TypeScript's own server, which Vue's asks by way of the app. `id` and `args` are as they came.
+@derive(Eq, Show)
+pub struct Forward {
+    pub id: str
+    pub command: str
+    pub args: str
+}
+
 /// What a server said.
 @derive(Show)
 pub enum Event {
@@ -59,6 +67,8 @@ pub enum Event {
     Report { id: u64, problems: Vec<Problem> }
     /// It asks something. `id` is written as it came, and `items` is how many settings it asks for.
     Asks { id: str, method: str, items: u64 }
+    /// Vue's server has questions for TypeScript's.
+    Forwards { asks: Vec<Forward> }
     /// A line it wrote beside its messages, which is where servers say what went wrong.
     Complains { text: str }
     /// Not for us.
@@ -85,10 +95,11 @@ priv fn note(method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\"
 priv fn request(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"${method}\",\"params\":${params}}" }
 
 /// The first message. The server stops by itself when `process` ends.
-pub fn initialize(root: str, process: u64) -> str {
+/// `options` is JSON that only this server understands, or empty.
+pub fn initialize(root: str, process: u64, options: str) -> str {
     let uri = quoted(uri_of(root))
     let can = "{\"workspace\":{\"diagnostics\":{\"refreshSupport\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"diagnostic\":{\"relatedDocumentSupport\":false}}}"
-    request(INITIALIZE_ID, "initialize", "{\"processId\":${process},\"clientInfo\":{\"name\":\"Bloody Code\"},\"rootUri\":${uri},\"workspaceFolders\":[{\"uri\":${uri},\"name\":\"root\"}],\"capabilities\":${can}}")
+    request(INITIALIZE_ID, "initialize", "{\"processId\":${process},\"clientInfo\":{\"name\":\"Bloody Code\"},\"rootUri\":${uri},\"workspaceFolders\":[{\"uri\":${uri},\"name\":\"root\"}],\"capabilities\":${can}${if options.len() > 0u64 { ",\"initializationOptions\":${options}" } else { "" }}}")
 }
 
 pub fn initialized() -> str { note("initialized", "{}") }
@@ -117,6 +128,31 @@ pub fn folding(id: u64, uri: str) -> str { request(id, "textDocument/foldingRang
 
 /// Asks what a file declares.
 pub fn symbols(id: u64, uri: str) -> str { request(id, "textDocument/documentSymbol", "{\"textDocument\":{\"uri\":${quoted(uri)}}}") }
+
+/// Hands a question of Vue's server to TypeScript's.
+pub fn forward(id: u64, ask: Forward) -> str { request(id, "workspace/executeCommand", "{\"command\":\"typescript.tsserverRequest\",\"arguments\":[${quoted(ask.command)},${ask.args}]}") }
+
+/// Hands the answer back. `answer` is the whole message, and `id` is the number that Vue's server gave the question.
+pub fn forwarded(id: str, answer: str) -> str {
+    let body = try { forwarded_body(answer)? } catch { std.json.Bad { .. } => "null" }
+    note("tsserver/response", "[[${id},${body}]]")
+}
+
+priv fn forwarded_body(answer: str) -> str fails { std.json.Bad } {
+    let .Some(result) = std.json.Cursor.new(std.bytes.of_str(answer)).get_field("result")? else { return "null" }
+    if !(result.kind()? is .Object) { return "null" }
+    if result.opt_field("body")? is .Some(body) { std.text.from_utf8_lossy(body.raw()?) } else { "null" }
+}
+
+/// The number of the question that a message answers.
+pub fn answered(body: str) -> Option<u64> {
+    try {
+        let c = std.json.Cursor.new(std.bytes.of_str(body))
+        if c.opt_str("method")? is .Some(_) { return .None }
+        let .Some(id) = c.opt_field("id")? else { return .None }
+        if id.kind()? is .Number { .Some(id.as_u64()?) } else { .None }
+    } catch { std.json.Bad { .. } => .None }
+}
 
 /// Asks what is wrong in a file, which servers that do not tell by themselves want.
 pub fn problems_of(id: u64, uri: str) -> str { request(id, "textDocument/diagnostic", "{\"textDocument\":{\"uri\":${quoted(uri)}}}") }
@@ -267,6 +303,26 @@ priv fn read_problems(c: std.json.Cursor) -> Event fails { std.json.Bad } {
     .Problems { uri: c.field("uri")?.as_str()?, version: c.opt_u64("version")?, problems: read_problem_list(c.field("diagnostics")?)? }
 }
 
+/// One question is a list of its number, the command and what belongs to it. They come alone or as a list of them.
+priv fn read_forwards(from: std.json.Cursor) -> Event fails { std.json.Bad } {
+    let asks: Vec<Forward> = []
+    let probe = from
+    let alone = if probe.next_elem()? is .Some(first) { !(first.kind()? is .Array) } else { false }
+    if alone { asks.push(read_forward(from)?) } else {
+        let list = from
+        while list.next_elem()? is .Some(one) { asks.push(read_forward(one)?) }
+    }
+    .Forwards { asks }
+}
+
+priv fn read_forward(from: std.json.Cursor) -> Forward fails { std.json.Bad } {
+    let list = from
+    let id = if list.next_elem()? is .Some(c) { std.text.from_utf8_lossy(c.raw()?) } else { "null" }
+    let command = if list.next_elem()? is .Some(c) { c.as_str()? } else { "" }
+    let args = if list.next_elem()? is .Some(c) { std.text.from_utf8_lossy(c.raw()?) } else { "null" }
+    Forward { id, command, args }
+}
+
 /// How many settings a question of the server is about.
 priv fn count_items(c: std.json.Cursor) -> u64 fails { std.json.Bad } {
     let .Some(params) = c.opt_field("params")? else { return 0u64 }
@@ -291,6 +347,7 @@ pub fn Event.read(body: str) -> Event fails { std.json.Bad } {
     if c.opt_str("method")? is .Some(method) {
         if id is .Some(k) { return .Asks { id: std.text.from_utf8_lossy(k.raw()?), method, items: count_items(c)? } }
         if method == "textDocument/publishDiagnostics" { return read_problems(c.field("params")?)? }
+        if method == "tsserver/request" { return read_forwards(c.field("params")?)? }
         // Errors and warnings are for the log. The rest is small talk.
         if method == "window/showMessage" { let said = c.field("params")?; if said.u64_or("type", 4u64)? <= 2u64 { return .Complains { text: said.str_or("message", "")?.replace("\n", " ") } } }
         return .Other

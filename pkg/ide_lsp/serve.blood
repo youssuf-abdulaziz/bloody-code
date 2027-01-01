@@ -23,6 +23,8 @@ pub struct Answer {
     pub event: Event
     /// The message as it came. Empty when the server did not send one.
     pub body: str = ""
+    /// The number of the question that it answers.
+    pub answers: Option<u64> = .None
 }
 
 /// How long to wait for the server's words before looking for something to tell it.
@@ -170,7 +172,7 @@ priv fn run_server(words: std.sync.Channel<str>, untold: std.sync.Atomic<u64>, e
                 let event: Event = try { Event.read(body)? } catch { std.json.Bad { .. } => .Other }
                 // The app goes on without a server that refuses to start.
                 if event is .Stopped { ended.store(true, .Release) }
-                let _ = answers.send(Answer { run, event, body })
+                let _ = answers.send(Answer { run, event, answers: answered(body), body })
             }
         } catch { NotFramed { why } => { failed = "it answered with ${why}"; break } }
     }

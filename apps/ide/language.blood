@@ -120,6 +120,14 @@ struct Language {
     /// The user said no to this folder, and whether to ask them anew all the same.
     refused: bool = false
     asks: bool = false
+    /// How Vue's server is started beside it. Empty when this one does not know Vue files.
+    beside: Vec<str> = []
+    /// The folders where that was looked for since it started.
+    searched: Vec<str> = []
+    /// What a Vue file needs that was not found.
+    lack: str = ""
+    /// Questions of Vue's server that it was handed: our number, theirs, and which run of Vue's server asked.
+    forwarded: Vec<(u64, str, u64)> = []
     /// It said something about problems by itself since it started.
     heard: bool = false
     /// It tells problems only when it is asked. These questions wait for an answer.
@@ -304,8 +312,8 @@ fn App.launcher(mut s: App, root: str) -> Option<Launcher> needs { std.sys.Fs, s
     let real = std.sys.Fs.resolve(root) ?? ""
     if real.len() == 0u64 { s.language.why = "${root} cannot be read"; return .None }
     s.language.real = real.clone()
-    let path = std.sys.Fs.resolve(s.docs[s.active].path) ?? ""
-    match find_server(s.language.lane, if is_within(path, real) { path } else { join_path(real, "x") }, real) {
+    let found = if s.language.lane == VUE_LANE { s.find_beside() } else { find_server(s.language.lane, s.shown_in(real), real) }
+    match move found {
         .Err(why) => {
             s.language.why = why.clone()
             // Not in the corner, because most languages are good to use without it.
@@ -330,22 +338,41 @@ fn App.launcher(mut s: App, root: str) -> Option<Launcher> needs { std.sys.Fs, s
     }
 }
 
+/// The shown file without links when it is in a folder, or else a name there.
+fn App.shown_in(s: App, real: str) -> str needs { std.sys.Fs } {
+    let path = std.sys.Fs.resolve(s.docs[s.active].path) ?? ""
+    if is_within(path, real) { path } else { join_path(real, "x") }
+}
+
+/// How to start Vue's server, which TypeScript's was told about.
+fn App.find_beside(s: App) -> Result<Launcher, str> {
+    for o in s.others {
+        if o.lane != TYPESCRIPT_LANE || o.beside.len() == 0u64 { continue }
+        let args: Vec<str> = []
+        for i in 1u64..o.beside.len() { args.push(o.beside[i].clone()) }
+        return .Ok(Launcher { program: o.beside[0].clone(), args })
+    }
+    .Err(vue_hint())
+}
+
 /// Starts the server for `root`. One that runs stops.
 fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
+    s.stop_vue()
     let lane = s.language.lane
     let name = if lane == BLOOD_LANE { s.server_name() } else { "" }
     let run = s.next_run()
     let last = std.mem.replace(mut s.language, Language {})
     s.language = Language { lane, run, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, asks: last.asks && last.root == root, out: move last.out, last_id: last.last_id }
     s.drop_marks(.None)
-    let .Some(Launcher { program, args }) = s.launcher(root) else { s.language.out.push(.Stop); return }
+    let .Some(Launcher { program, args, options, beside }) = s.launcher(root) else { s.language.out.push(.Stop); return }
+    s.language.beside = beside
     s.drop_remedy(.RestartLanguage { lane })
     s.log(.Server, ["> ${if lane == BLOOD_LANE { "blood" } else { program.clone() }} ${std.text.join(args, " ")}   (in ${root})"])
     // A start is no news.
     s.logs[Log.Server.index()].unread = false
     s.language.phase = .Starting
     s.language.out.push(.Start { run: s.language.run, program, args, folder: root.clone() })
-    s.language.say(ide_lsp.initialize(root, s.language.process))
+    s.language.say(ide_lsp.initialize(root, s.language.process, options))
 }
 
 /// Starts the server when the shown file needs one, and again when another project or program is wanted.
@@ -391,9 +418,11 @@ fn App.restart_language(mut s: App) {
 
 /// Ends the server in use, and forgets what it said.
 fn App.stop_language(mut s: App) {
+    s.stop_vue()
     s.language.phase = .Off
     s.language.refused = false
     s.language.heard = false
+    s.language.forwarded.clear()
     s.language.forget_checks()
     // What the old one still says does not count.
     s.language.run = s.next_run()
@@ -576,7 +605,7 @@ fn App.go_to_definition(mut s: App, at: ide_text.Position) {
     if s.docs[i].large { s.status = "Going to a definition is off in large files"; return }
     if s.docs[i].lane() is .None { s.status = "No language server is known for this file"; return }
     let .Some(asked) = s.ask_about(word.start) else {
-        s.status = if !s.serves(i) { "The language server is still starting" } else { match s.language.phase { .Starting => "The ${s.language.title()} is still starting", .Waiting | .Failed => s.language.why.clone(), _ => "The ${s.language.title()} does not know this file" } }
+        s.status = if s.lacks_vue() { s.language.lack.clone() } else if !s.serves(i) { "The language server is still starting" } else { match s.language.phase { .Starting => "The ${s.language.title()} is still starting", .Waiting | .Failed => s.language.why.clone(), _ => "The ${s.language.title()} does not know this file" } }
         return
     }
     if s.language.jump is .Some(old) { s.language.say(ide_lsp.cancel(old.id)) }
@@ -737,6 +766,7 @@ fn App.hear_server(mut s: App, move answer: ide_lsp.Answer) {
 
 fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
     if answer.body.len() > 0u64 { s.trace("Received", answer.body) }
+    if s.return_answer(answer.answers, answer.body) { return }
     match move answer.event {
         .Ready { utf8, version, pulls } => {
             s.language.version = version.clone()
@@ -785,6 +815,7 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
             s.language.say(ide_lsp.reply(id, method, items))
             if method == "workspace/diagnostic/refresh" && s.language.pulls { s.language.anew = true; s.language.heard = true }
         }
+        .Forwards { asks } => s.forward_asks(asks)
         .Complains { text } => {
             s.language.words = text.clone()
             s.log(.Server, [text.clone()])
@@ -801,10 +832,12 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
             s.note(.Error, "language server", "${lane_title(s.language.lane)}: stopped: ${why}")
             if s.language.jump is .Some(_) { s.status = "" }
             s.language.phase = .Failed
+            s.stop_vue()
             // It may only have refused to work here.
             s.language.out.push(.Stop)
             // What it wrote last says more than that it is gone.
             let reason = if s.language.words.len() > 0u64 { s.language.words.clone() } else { why }
+            s.language.why = "The ${s.language.title()} stopped: ${reason}"
             s.language.forget_checks()
             s.language.told.clear()
             s.language.help = .None
@@ -841,8 +874,9 @@ fn App.tend_language(mut s: App) -> bool needs { std.sys.Fs, std.sys.Env } {
     s.decide_servers()
     s.choose_language()
     s.tend_server()
+    s.tend_vue()
     for n in 0u64..s.others.len() { s.change_places(n); s.tend_server(); s.change_places(n) }
-    if s.language.phase == .Ready { s.want_symbols() }
+    if s.language.phase == .Ready && !s.docs[s.active].is_vue() { s.want_symbols() }
     s.want_help() || status != s.status || looked != s.language.has_looked()
 }
 
@@ -929,7 +963,9 @@ fn App.collect_mail(mut s: App) -> bool {
 /// Whether the user waits for the server.
 fn App.waits_for_language(s: App) -> bool {
     for asked in [s.language.help, s.language.jump] { if asked is .Some(q) && now() - q.since < EAGER_NS { return true } }
-    if s.language.symbols is .Some(q) { now() - q.since < EAGER_NS } else { false }
+    if s.language.symbols is .Some(q) && now() - q.since < EAGER_NS { return true }
+    for o in s.others { if o.symbols is .Some(q) && now() - q.since < EAGER_NS { return true } }
+    false
 }
 
 /// Opens a file at a place the server named.

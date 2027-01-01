@@ -338,7 +338,7 @@ A server can run code of the project even when it is installed elsewhere: TypeSc
 
 On Windows the programs that npm installs are `.cmd` files, which Blood refuses to start, for good reasons. For those packages the list names the script, and the app starts Node.js with that file, by its full path. TypeScript from version 7 on is a program of its own and needs no Node.js. It never goes through `cmd.exe`.
 
-Vue needs two servers that work together: its own, and TypeScript's with a plugin, with the app passing messages between them. So an entry may name a partner.
+Vue needs two servers that work together: its own, and TypeScript's with a plugin, with the app passing messages between them (`tsserver/request` and `tsserver/response`). A Vue file belongs to TypeScript's server, which gives errors in the code, help and definitions; Vue's runs beside it and gives the outline and errors in templates and styles. The plugin does not work with TypeScript 7 yet, so both use the nearest TypeScript of the Vue project, and that is then used for all JavaScript and TypeScript in the open folder, also in packages that bring TypeScript 7.
 
 Settings will be able to change or add a server, from the user's own file only. Blood's server is an entry like the others.
 
