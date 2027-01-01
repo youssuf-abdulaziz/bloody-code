@@ -259,6 +259,13 @@ int64_t ide_dialog_still(void) {
     return moves ? 0 : 1;
 }
 
+/* Milliseconds, 0 when the text cursor should not blink, and -1 when the system does not say. */
+int64_t ide_dialog_caret_beat(void) {
+    UINT ms = GetCaretBlinkTime();
+    if (ms == INFINITE) return 0;
+    return ms == 0 ? -1 : (int64_t)ms;
+}
+
 /* Windows takes the icon from the program. */
 int64_t ide_dialog_show_icon(void) { return -1; }
 

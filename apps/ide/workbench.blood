@@ -267,6 +267,7 @@ struct App {
     system_light: bool = false
     /// Whether the system asks for less motion.
     still: bool = false
+    blink: Blink = Blink {}
     next_light_look: u64 = 0
     /// The font is only measured again for new colors.
     recolored: bool = false
@@ -279,6 +280,8 @@ struct App {
     terminal_mouse: bool = false
     /// The left button went down in the editor and is still held.
     dragging: bool = false
+    /// The mouse is over the line numbers.
+    over_gutter: bool = false
     /// The press was on the selected text.
     carry: Option<Carry> = .None
     /// The keyboard must move to `focus_id` after the next frame.
@@ -376,6 +379,9 @@ fn pane_id(pane: Pane) -> ui.Id {
     }
 }
 
+/// The field for the name of a file in the tree.
+fn name_field_id() -> ui.Id { pane_id(.Tree).child("edit").child(NAME_KEY) }
+
 /// The document behind the welcome screen.
 fn blank_document() -> Document {
     let d = Document.new("", "")
@@ -401,7 +407,7 @@ fn App.focus_id(s: App) -> ui.Id {
     if s.tree.menu is .Some(_) { return ui.key("window").child(MENU_KEY).child("panel") }
     if s.focus == .Find && s.find.in_with { return find_field_id(true) }
     let id = pane_id(s.focus)
-    if s.focus == .Tree && s.tree.edit is .Some(_) { return id.child("edit").child(NAME_KEY) }
+    if s.focus == .Tree && s.tree.edit is .Some(_) { return name_field_id() }
     if s.focus == .Terminal && s.terminal_asks { id.child(ANSWER_KEY) } else { id }
 }
 
@@ -975,7 +981,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .OpenLog => { if s.diary.path.len() > 0u64 { s.requests.push(.OpenDropped { paths: [s.diary.path.clone()] }) } }
         .AllFeatures => s.use_all_features()
         .SwitchEol => s.switch_eol()
-        .EditorHover { x, y } => { s.drop_help(); s.help = s.help_over(s.name_under(x, y), now()) }
+        .EditorHover { x, y } => { s.over_gutter = x.to_f64() < s.gutter(); s.drop_help(); s.help = s.help_over(s.name_under(x, y), now()) }
         .EditorLeave => {}
         .ToggleSidebar => { s.set_sidebar(!s.sidebar_open); cmds.focus(s.focus_id()) }
         .ShowTree => { s.set_sidebar(true); s.focus = .Tree; cmds.focus(s.focus_id()) }

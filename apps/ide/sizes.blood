@@ -159,10 +159,19 @@ fn App.grow(mut s: App, larger: bool) {
     } else if s.sidebar_open { s.set_size(.Side, s.sidebar_width() + by) }
 }
 
-/// The shape of the pointer over an edge.
-fn App.pointer(s: App) -> ui.PointerCursor {
-    let edge = if s.sizes.held is .Some(e) { e } else if s.sizes.over is .Some(e) { e } else { return .Default }
-    if edge == .Side { .ResizeEW } else { .ResizeNS }
+/// The shape of the pointer over this part of the window.
+fn App.pointer(s: App, over: ui.Id) -> ui.PointerCursor {
+    let edge = if s.sizes.held is .Some(_) { s.sizes.held } else { s.sizes.over }
+    if edge is .Some(edge) { return if edge == .Side { .ResizeEW } else { .ResizeNS } }
+    if s.carried() is .Some(c) { if c.to is .Some(_) { return .Default } }
+    let text = if over == pane_id(.Editor) { !s.over_gutter && !s.welcome() } else if over == pane_id(.Terminal) { !s.terminal_mouse } else { s.is_field(over) }
+    // A selection goes on when the mouse leaves the text.
+    if text || s.dragging { .Text } else { .Default }
+}
+
+fn App.is_field(s: App, id: ui.Id) -> bool {
+    for field in [find_field_id(false), find_field_id(true), pick_field_id(), prefs_field_id(), outline_field_id(), name_field_id()] { if id == field { return true } }
+    s.prefs is .Some(p) && p.edit is .Some(e) && id == words_id(e.key)
 }
 
 fn edge_reply(s: App, edge: Edge, e: ui.InputEvent) -> ui.Reply<Msg> {

@@ -173,6 +173,8 @@ LSP lifecycle:
 | `editor.insertSpaces` | boolean, `true` | |
 | `editor.lineNumbers` | `"on" \| "off"`, `"on"` | Relative/minimap are later |
 | `editor.wordWrap` | `"off" \| "on"`, `"off"` | Present in settings, behavior arrives early Phase 2 |
+| `editor.cursorBlinking` | `"blink" \| "solid"`, `"blink"` | `smooth`, `phase` and `expand` count as `blink` |
+| `editor.cursorStyle` | `"line" \| "line-thin" \| "block" \| "block-outline" \| "underline" \| "underline-thin"`, `"line"` | |
 | `files.encoding` | `"utf8" \| "utf8bom"`, `"utf8"` | New files; existing files keep detected encoding |
 | `files.eol` | `"auto" \| "\n" \| "\r\n"`, `"auto"` | `auto` uses the platform default for new files |
 | `files.trimTrailingWhitespace` | boolean, `false` | On save |

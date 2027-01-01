@@ -32,6 +32,8 @@ struct Settings {
     numbers: bool = true
     /// Kept and shown, but the editor does not do it yet.
     wrap: bool = false
+    blinks: bool = true
+    caret: ide_editor.CaretShape = .Line
     /// How files without a line break end their lines. `.None` leaves that to the system.
     crlf: Option<bool> = .None
     /// Whether new files start with a byte order mark.
@@ -69,6 +71,8 @@ const STARTER: str = """
     // "editor.insertSpaces": true,
     // "editor.lineNumbers": "on",
     // "editor.wordWrap": "off",
+    // "editor.cursorBlinking": "blink",
+    // "editor.cursorStyle": "line",
     // "workbench.colorTheme": "Blood Light",
     // "files.eol": "auto",
     // "files.encoding": "utf8",
@@ -164,6 +168,25 @@ fn Settings.read(mut s: Settings, text: str) -> str fails { std.json.Bad } {
                     "off" => { s.wrap = false }
                     "on" | "wordWrapColumn" | "bounded" => { s.wrap = true }
                     _ => { want = "\"on\" or \"off\"" }
+                }
+            }
+            "editor.cursorBlinking" => {
+                match text_in(v) ?? "" {
+                    // Here they all switch it on and off.
+                    "blink" | "smooth" | "phase" | "expand" => { s.blinks = true }
+                    "solid" => { s.blinks = false }
+                    _ => { want = "\"blink\" or \"solid\"" }
+                }
+            }
+            "editor.cursorStyle" => {
+                match text_in(v) ?? "" {
+                    "line" => { s.caret = .Line }
+                    "line-thin" => { s.caret = .LineThin }
+                    "block" => { s.caret = .Block }
+                    "block-outline" => { s.caret = .BlockOutline }
+                    "underline" => { s.caret = .Underline }
+                    "underline-thin" => { s.caret = .UnderlineThin }
+                    _ => { want = "\"line\", \"line-thin\", \"block\", \"block-outline\", \"underline\" or \"underline-thin\"" }
                 }
             }
             "files.trimTrailingWhitespace" => { if flag_in(v) is .Some(on) { s.trim = on } else { want = "true or false" } }
@@ -452,13 +475,14 @@ fn App.is_light(s: App) -> bool { s.settings.light ?? s.system_light }
 
 const LOOK_FOR_LIGHT_NS: u64 = 1_000_000_000u64
 
-/// Looks about once a second whether the system went over to light or dark windows, or to less motion. Returns true when that changes something.
+/// Looks about once a second whether the system went over to light or dark windows, to less motion, or to another beat of the caret. Returns true when that changes something.
 fn App.follow_system(mut s: App) -> bool needs { ide_dialogs.Dialogs } {
     let time = now()
     if time < s.next_light_look { return false }
     s.next_light_look = time + LOOK_FOR_LIGHT_NS
     let before = s.is_light()
     s.system_light = ide_dialogs.Dialogs.prefers_light() ?? false
+    s.blink.beat = ide_dialogs.Dialogs.caret_beat_ms() ?? CARET_BEAT_MS
     let still = ide_dialogs.Dialogs.prefers_still()
     let calmer = still != s.still
     s.still = still
