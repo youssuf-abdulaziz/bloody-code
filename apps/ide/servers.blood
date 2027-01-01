@@ -229,11 +229,8 @@ struct Package {
 
 /// The first number of an npm package's version, or 0.
 fn major_of(package: str) -> u64 needs { std.sys.Fs } {
-    let found = try { std.json.decode<Package>(std.sys.Fs.read_text(join_path(package, "package.json"))?)?.version } catch {
-        std.sys.IoError { .. } => ""
-        std.Malformed { .. } => ""
-        std.json.Bad { .. } => ""
-    }
+    let text = std.sys.Fs.read_text(join_path(package, "package.json")) ?? return 0u64
+    let found = (std.json.decode<Package>(text) ?? return 0u64).version
     let n = 0u64
     for i in 0u64..std.num.min<u64>(found.len(), 6u64) { if is_digit(found.byte(i)) { n = n * 10u64 + (found.byte(i) - '0').to_u64() } else { break } }
     n
