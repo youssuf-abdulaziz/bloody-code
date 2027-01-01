@@ -294,9 +294,11 @@ CompletionSource: {
 }
 ```
 
+**As built (Phase 2):** there are two sources, the words of the file (`apps/ide/suggest.blood`) and the language servers (`complete.blood`), and both fill the same list. The servers are asked 60 ms after the first letter of a name, or after a character they named. The words only show when no server has something, or when none has answered after 600 ms. An answer counts as long as the caret is still in the same word; then what is typed in the meantime narrows the list, and a server that said its list is not whole is asked again. What else an entry changes, such as an import, is asked for when it is taken, and only carried out while the text before the entry is still the same.
+
 The MVP registers only `WordCompletionSource` (identifier scan in the active document, 2-char minimum, fuzzy ranked, cached per revision). The popup, commit, cancellation, and ranking are source-independent so an LSP completion source and extension-provider source plug in later without rewriting the widget. Internal completion items carry insert range, label, kind, detail, sort/filter text, optional additional edits, and optional command. Accepting always edits against the revision the list was computed for; if the revision changed incompatibly, the list is re-requested instead of applying stale edits.
 
-The snippet engine expands TextMate-style snippets: `$n`, `${n:placeholder}`, `$0`, `${n|a,b|}`, and built-in variables (`TM_FILENAME`, `TM_SELECTED_TEXT`, etc.). MVP expands simple snippets (tabstops and placeholders accepted in order); linked placeholder mirroring, choices, and regex transformations arrive in Phase 2. Snippet sessions are editor input modes, not document features.
+The snippet engine expands TextMate-style snippets: `$n`, `${n:placeholder}`, `$0`, `${n|a,b|}`, and built-in variables (`TM_FILENAME`, `TM_SELECTED_TEXT`, etc.). MVP expands simple snippets (tabstops and placeholders accepted in order). Snippets of language servers can also have places inside of places, and choices, of which the first is put in; variables only give their default. Linked placeholder mirroring, a list for choices, and regex transformations arrive later in Phase 2. Snippet sessions are editor input modes, not document features.
 
 ### 7.6 Find and replace
 

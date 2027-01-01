@@ -39,6 +39,38 @@ struct Suggest {
     list: Vec<str> = []
     at: u64 = 0
     first: u64 = 0
+    /// The character that made it ask although there are no letters, or an empty one for another reason.
+    mark: Option<str> = .None
+    /// What the servers offer, and which of that is in `list`. It goes before the words.
+    offers: Vec<Offer> = []
+    rows: Vec<u64> = []
+    /// There is more to offer once more is typed.
+    partly: bool = false
+    /// Questions to the servers that wait, when they were asked, and the column of the caret then.
+    listings: Vec<OfferAsk> = []
+    sent_at: u64 = 0
+    sent_col: u64 = 0
+}
+
+/// Whether the list waits for something to show.
+fn Suggest.is_due(g: Suggest) -> bool { g.since is .Some(_) || (g.listings.len() > 0u64 && now() - g.sent_at < EAGER_NS) }
+
+fn Suggest.is_live(g: Suggest) -> bool { g.open || g.since is .Some(_) || g.listings.len() > 0u64 }
+
+fn letters_in(text: str) -> u64 {
+    let n = 0u64
+    for k in 0u64..text.len() { if !is_inside_char(text.byte(k)) { n += 1u64 } }
+    n
+}
+
+/// How well a word fits the letters that were typed.
+fn fit_score(mut m: fuzzy.Matcher, typed: str, word: str) -> Option<i64> {
+    if word.len() < typed.len() { return .None }
+    let score = m.score_only(typed, word)?
+    let small = typed.lower()
+    let low = word.lower()
+    // Letters that are spread over a word only count when it begins the same.
+    if word.starts_with(typed) { .Some(score + 30_000i64) } else if low.starts_with(small) { .Some(score + 20_000i64) } else if low.contains(small) { .Some(score + 10_000i64) } else if low.byte(0u64) != small.byte(0u64) { .None } else { .Some(score) }
 }
 
 fn after_char(text: str, i: u64) -> u64 {
@@ -111,15 +143,11 @@ fn fitting(words: Vec<str>, typed: str) -> Vec<str> {
         return move out
     }
     let m = fuzzy.Matcher.new(.Insensitive)
-    let small = typed.lower()
     let found: Vec<Ranked> = []
     for i in 0u64..words.len() {
         let w = words[i]
-        if w.len() < typed.len() || w == typed { continue }
-        let .Some(score) = m.score_only(typed, w) else { continue }
-        // Letters that are spread over a word only count when it begins the same.
-        let low = w.lower()
-        if w.starts_with(typed) { score += 30_000i64 } else if low.starts_with(small) { score += 20_000i64 } else if low.contains(small) { score += 10_000i64 } else if low.byte(0u64) != small.byte(0u64) { continue }
+        if w == typed { continue }
+        let .Some(score) = fit_score(mut m, typed, w) else { continue }
         // Of words that fit as well as each other the nearest is first.
         found.push(Ranked { index: i, score, len: 0u64 })
     }
@@ -129,12 +157,16 @@ fn fitting(words: Vec<str>, typed: str) -> Vec<str> {
     move out
 }
 
-fn App.close_suggest(mut s: App) { if s.suggest.open || s.suggest.since is .Some(_) { s.suggest = Suggest {} } }
+fn App.close_suggest(mut s: App) {
+    if !s.suggest.is_live() { return }
+    s.drop_listings()
+    s.suggest = Suggest {}
+}
 
 /// Whether the list is for another text than the one that shows.
 fn App.suggest_is_old(s: App) -> bool {
     let d = s.docs[s.active]
-    (s.suggest.open || s.suggest.since is .Some(_)) && (s.focus != .Editor || s.suggest.doc != d.id || s.suggest.revision != d.buffer.revision() || s.suggest.end != d.caret || d.anchor != d.caret)
+    s.suggest.is_live() && (s.focus != .Editor || s.suggest.doc != d.id || s.suggest.revision != d.buffer.revision() || s.suggest.end != d.caret || d.anchor != d.caret)
 }
 
 /// What was typed of the word at the caret.
@@ -153,17 +185,16 @@ fn App.follow_suggest(mut s: App, typed: bool) {
     let word = s.docs[i].buffer.line(r.start.line)[r.start.col..r.end.col].clone()
     let known = s.suggest.doc == s.docs[i].id && s.suggest.start == r.start
     let snippet = !s.suggest.asked && s.docs[i].typed_snippet() is .Some(_)
-    if s.suggest.open && known && !snippet && (word.len() > 0u64 || s.suggest.asked) {
+    if (s.suggest.open || s.suggest.listings.len() > 0u64) && known && !snippet && (word.len() > 0u64 || s.suggest.asked || s.suggest.mark is .Some(_)) {
         s.suggest.end = r.end
         s.suggest.revision = s.docs[i].buffer.revision()
-        s.fill_suggest(word)
+        if s.suggest.open { s.fill_suggest(word) }
         return
     }
     let waited = s.suggest.since is .Some(_) && known
     s.close_suggest()
-    let letters = 0u64
-    for k in 0u64..word.len() { if !is_inside_char(word.byte(k)) { letters += 1u64 } }
-    if !(typed || waited) || letters < SUGGEST_LETTERS || is_digit(word.byte(0u64)) || s.docs[i].anchor != s.docs[i].caret { return }
+    let least = if s.has_lister("") { 1u64 } else { SUGGEST_LETTERS }
+    if !(typed || waited) || letters_in(word) < least || is_digit(word.byte(0u64)) || s.docs[i].anchor != s.docs[i].caret { return }
     s.docs[i].know_place()
     // `Tab` makes a snippet of its word.
     if s.docs[i].in_text() || s.docs[i].typed_snippet() is .Some(_) { return }
@@ -172,9 +203,20 @@ fn App.follow_suggest(mut s: App, typed: bool) {
 
 /// Lists what fits. Closes the list when nothing does.
 fn App.fill_suggest(mut s: App, word: str) {
-    s.suggest.list = fitting(s.suggest.words, word)
     s.suggest.at = 0u64
     s.suggest.first = 0u64
+    if s.suggest.offers.len() > 0u64 {
+        s.suggest.rows = s.fitting_offers()
+        let list: Vec<str> = []
+        for k in s.suggest.rows { list.push(s.suggest.offers[k].item.label.clone()) }
+        s.suggest.list = move list
+        // The server may know more by now.
+        let again = s.suggest.partly && s.suggest.end.col != s.suggest.sent_col
+        if again { s.suggest.since = .Some(now()) }
+        if s.suggest.list.len() == 0u64 && (again || s.suggest.listings.len() > 0u64) { s.suggest.open = false } else if s.suggest.list.len() == 0u64 || (!s.suggest.asked && s.is_all_typed()) { s.close_suggest() }
+        return
+    }
+    s.suggest.list = fitting(s.suggest.words, word)
     // Enter after a whole word begins a new line, and does not make it a longer one.
     if s.suggest.list.len() == 0u64 || (!s.suggest.asked && s.suggest.words.contains(word)) { s.suggest = Suggest {} }
 }
@@ -192,11 +234,19 @@ fn App.open_suggest(mut s: App, asked: bool) {
 
 /// Opens the list once typing has paused. Returns true when it shows.
 fn App.want_suggest(mut s: App) -> bool {
-    let .Some(since) = s.suggest.since else { return false }
-    if now() - since < SUGGEST_AFTER_NS { return false }
+    let late = s.suggest.listings.len() > 0u64 && !s.suggest.open && now() - s.suggest.sent_at >= LIST_PATIENCE_NS
+    let mark = s.suggest.mark ?? ""
+    let lists = false
+    if s.suggest.since is .Some(since) {
+        lists = s.has_lister(mark)
+        if now() - since < (if lists { ASK_LIST_AFTER_NS } else { SUGGEST_AFTER_NS }) { return false }
+    } else if !late { return false }
     if s.suggest_is_old() || s.docs[s.active].large || s.focus != .Editor || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown { s.close_suggest(); return false }
+    s.suggest.since = .None
+    if lists && s.ask_lists(mark) { return false }
+    if s.suggest.open { return false }
     s.drop_help()
-    s.open_suggest(false)
+    s.open_words()
     s.suggest.open
 }
 
@@ -211,6 +261,14 @@ fn App.suggest_act(mut s: App, act: SuggestAct) {
             if s.docs[i].large { s.status = "Word completion is off in large files"; return }
             if s.docs[i].anchor != s.docs[i].caret { let to = s.docs[i].caret; s.docs[i].move_to(to, false) }
             s.reveal_caret()
+            s.close_suggest()
+            if s.has_lister("") {
+                let d = s.docs[i]
+                let r = d.typed_word()
+                let next = Suggest { asked: true, doc: d.id, revision: d.buffer.revision(), start: r.start, end: r.end }
+                s.suggest = move next
+                if s.ask_lists("") { return }
+            }
             s.open_suggest(true)
             if !s.suggest.open { s.status = NO_WORDS } else if s.status == NO_WORDS { s.status = "" }
         }
@@ -233,6 +291,7 @@ fn App.suggest_act(mut s: App, act: SuggestAct) {
 /// Puts a word of the list in place of what was typed of it.
 fn App.take_suggested(mut s: App, index: u64) {
     if !s.suggest.open || s.suggest_is_old() || index >= s.suggest.list.len() { s.close_suggest(); return }
+    if index < s.suggest.rows.len() { let offer = s.suggest.rows[index]; s.take_offer(offer); return }
     let word = s.suggest.list[index].clone()
     let r = ide_editor.Range { start: s.suggest.start, end: s.suggest.end }
     s.close_suggest()
@@ -300,7 +359,7 @@ fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let first = std.num.min<u64>(s.suggest.first, s.suggest.list.len() - std.num.min<u64>(rows, s.suggest.list.len()))
     let end = std.num.min<u64>(first + rows, s.suggest.list.len())
     let widest = 0u64
-    for i in first..end { widest = std.num.max<u64>(widest, ide_editor.cell_at(s.suggest.list[i], s.suggest.list[i].len(), 4u64)) }
+    for i in first..end { let note = s.suggest.note(i); widest = std.num.max<u64>(widest, ide_editor.cell_at(s.suggest.list[i], s.suggest.list[i].len(), 4u64) + (if note.len() > 0u64 { ide_editor.cell_at(note, note.len(), 4u64) + 2u64 } else { 0u64 })) }
     let w = std.f32.min(std.f32.max(widest.to_f32() * 7.8 + 28.0, 180.0), std.f32.min(480.0, s.width))
     let cell = ide_editor.cell_at(d.buffer.line(s.suggest.start.line), s.suggest.start.col, d.tab_size)
     let x = s.main_left() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), cell, s.metrics).to_f32() - 13.0, 0.0)
@@ -310,7 +369,7 @@ fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let panel = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.all(4.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
     v.col(SUGGEST_KEY, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top, right: 0.0, bottom: 0.0 }, style: place }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: suggest_height(rows) }, style: panel }) { mut v =>
-            for i in first..end { draw_suggested(s.suggest.list[i], i, i == s.suggest.at, t, mut v) }
+            for i in first..end { draw_suggested(s.suggest.list[i], s.suggest.note(i), i, i == s.suggest.at, t, mut v) }
         }
         v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
             suggest_reply(e, .None)
@@ -321,10 +380,23 @@ fn draw_suggest(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
 /// The start of the character at `i`.
 fn char_start(text: str, i: u64) -> u64 { let at = i; while at > 0u64 && is_inside_char(text.byte(at)) { at -= 1u64 }; at }
 
-fn draw_suggested(word: str, i: u64, on: bool, t: ide_theme.Theme, mut v: ui.View<Msg>) {
+/// More about a row of the list: where it is from, or what it is.
+fn Suggest.note(g: Suggest, i: u64) -> str {
+    if i >= g.rows.len() { return "" }
+    let item = g.offers[g.rows[i]].item
+    if item.note.len() > 0u64 { item.note.clone() } else { kind_name(item.kind) }
+}
+
+fn draw_suggested(word: str, note: str, i: u64, on: bool, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let row = v.style(ui.Style { bg: .Some(if on { color(t.accent_bg) } else { ui.Color.clear() }), hover_bg: .Some(color(if on { t.accent_bg } else { t.active })), radius: 3.0, clip_children: true })
     let text = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(color(if on { t.text_on_accent } else { t.text_primary })), pad: ui.Insets.xy(0.0, 3.0) })
-    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: SUGGEST_ROW_H }, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v => v.text_box("word", if word.len() > 100u64 { "${word[..char_start(word, 100u64)]}…" } else { word }, .Fill, .Fill, text) }
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: SUGGEST_ROW_H }, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v =>
+        v.text_box("word", if word.len() > 100u64 { "${word[..char_start(word, 100u64)]}…" } else { word }, .Fill, .Fill, text)
+        if note.len() > 0u64 {
+            let muted = v.style(ui.Style { font: ui.Font.sized(11.0, 0u8), color: .Some(color(if on { t.text_on_accent } else { t.text_muted })), pad: ui.Insets { left: 12.0, top: 4.0, right: 0.0, bottom: 3.0 } })
+            v.text_box("note", note, .Hug, .Fill, muted)
+        }
+    }
     // On the press, because the editor loses the keyboard before the release.
     v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> { suggest_reply(e, .Some(i)) })
 }

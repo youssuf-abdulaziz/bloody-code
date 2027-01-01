@@ -204,3 +204,9 @@ test "deleting past a place, and undoing a line break in one" {
     u.keys("\t")
     assert u.s.docs[0].selected_text() == "list"
 }
+
+test "snippets of servers have choices, names, places in places and signs that stand for themselves" {
+    let (text, stops) = expand("$${1:f($${2:x})} \\$$a\\} $${3|one,two|} $${NAME:n}$$NAME-$$0", "", "")
+    assert text == "f(x) $$a} one n-"
+    assert stops.map(|s| text[s.at..s.at + s.len].clone()) == ["f(x)", "x", "one", ""]
+}

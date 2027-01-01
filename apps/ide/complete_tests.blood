@@ -1,0 +1,172 @@
+namespace ide
+
+/// A project with one file, whose server is ready to be asked. `|` is the caret.
+fn listing(text: str, marks: Vec<str>) -> Bench needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let b = web_project()?
+    b.s.trusted = [Trust { folder: "/web", on: true }]
+    b.s.trusts_read = true
+    b.tell()
+    b.hear(.Ready { utf8: false, version: "", pulls: false, completes: .Some(ide_lsp.Completes { marks: marks.clone(), resolves: true }) })
+    let at = text.find("|") ?? 0u64
+    let d = b.s.docs[0u64]
+    b.s.docs[0u64].change(ide_editor.Range { start: pos(0u64, 0u64), end: pos(d.buffer.line_count() - 1u64, 0u64) }, "${text[..at]}${text[at + 1u64..]}")
+    let caret = b.s.docs[0u64].buffer.position_of(at)
+    b.s.docs[0u64].move_to(caret, false)
+    b.s.focus = .Editor
+    b.tell()
+    b
+}
+
+fn Bench.tell(mut b: Bench) needs { std.sys.Fs, std.sys.Env } { let _ = b.s.tend_language() }
+
+/// Answers the question for a list that was sent last.
+fn Bench.offer(mut b: Bench, partly: bool, items: Vec<ide_lsp.Item>) {
+    let n = b.s.suggest.listings.len()
+    assert n > 0u64
+    b.hear(.Items { id: b.s.suggest.listings[n - 1u64].id, partly, items: items.clone() })
+}
+
+fn offered(label: str, text: str) -> ide_lsp.Item { ide_lsp.Item { label: label.clone(), kind: 3, note: "", text: text.clone(), snippet: false, filter: label.clone(), order: label.clone(), over: .None, edits: [], more: false, raw: "{\"label\":\"${label}\"}" } }
+
+fn edit_at(line: u64, character: u64, text: str) -> ide_lsp.Edit { let at = ide_lsp.Spot { line, character }; ide_lsp.Edit { start: at, end: at, text: text.clone() } }
+
+test "what the server offers shows from the first letter on, and its import follows" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("let a = 1\n|\n", ["."])?
+        b.keys("p")
+        assert !b.pause() && b.s.suggest.listings.len() == 1u64 && b.sent().contains("textDocument/completion")
+        // Typing goes on while the server thinks.
+        b.keys("l")
+        b.offer(false, [offered("plusOne", "plusOne"), offered("other", "other"), offered("plan", "plan")])
+        assert b.s.suggest.open && b.s.suggest.list == ["plan", "plusOne"] && b.s.suggest.note(0u64) == "function"
+        b.keys("us")
+        assert b.s.suggest.list == ["plusOne"]
+        b.key(.Enter, ui.Mods {})
+        assert b.seen() == "let a = 1\nplusOne|\n" && b.sent().contains("completionItem/resolve")
+        let .Some(c) = b.s.chosen else { assert false; return }
+        let id = c.id
+        b.keys("(")
+        b.hear(.Chosen { id, edits: [edit_at(0, 0, "import { plusOne } from \"./é\"\n\n")] })
+        assert b.seen() == "import { plusOne } from \"./é\"\n\nlet a = 1\nplusOne(|)\n"
+    }
+}
+
+test "a mark such as a dot asks too, and what is there is replaced as the server says" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("$$val|x\nlist\n", ["."])?
+        b.keys("u")
+        assert !b.pause()
+        let value = offered("$$value", "$$value")
+        value.over = .Some((ide_lsp.Spot { line: 0, character: 0 }, ide_lsp.Spot { line: 0, character: 6 }))
+        value.more = true
+        b.offer(false, [value])
+        assert b.s.suggest.list == ["$$value"]
+        b.keys("\t")
+        assert b.seen() == "$$value|\nlist\n" && b.s.suggest.since is .Some(_)
+        b.s.docs[0u64].move_to(pos(1u64, 4u64), false)
+        b.keys("!")
+        assert !b.s.suggest.is_live()
+        b.keys("<.")
+        assert !b.pause() && b.sent().contains("\"triggerCharacter\":\".\"")
+        b.offer(false, [offered("b", "b()"), offered("a", "a()")])
+        assert b.s.suggest.open && b.s.suggest.list == ["a", "b"]
+        b.keys("b<")
+        assert b.s.suggest.list.len() == 2u64
+        b.keys("<")
+        assert !b.s.suggest.is_live()
+        // After the dot nothing else of the file is offered.
+        b.keys(".")
+        let _ = b.pause()
+        b.offer(false, [])
+        assert !b.s.suggest.is_live()
+    }
+}
+
+test "the words of the file show when the server has nothing, or takes long" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        for late in [false, true] {
+            let b = listing("counter\n|\n", [])?
+            b.keys("co")
+            assert !b.pause()
+            if late {
+                b.s.suggest.sent_at = 0u64
+                assert b.s.want_suggest() && b.s.suggest.list == ["counter"]
+                // What it says then takes their place.
+                b.offer(false, [offered("count", "count")])
+                assert b.s.suggest.list == ["count"]
+            } else {
+                b.offer(false, [])
+                assert b.s.suggest.open && b.s.suggest.list == ["counter"]
+            }
+            b.key(.Escape, ui.Mods {})
+            assert !b.s.suggest.is_live()
+        }
+        // Somebody who asked is told when there is nothing at all.
+        let b = listing("|\n", [])?
+        b.s.suggest_act(.Show)
+        b.offer(false, [])
+        assert b.s.status == NO_WORDS && !b.s.suggest.is_live()
+    }
+}
+
+test "a server that has more to offer is asked again, and old answers do not count" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("|\n", [])?
+        b.keys("o")
+        let _ = b.pause()
+        b.offer(true, [offered("os", "os"), offered("ord", "ord")])
+        b.keys("r")
+        assert b.s.suggest.list == ["ord"]
+        let _ = b.pause()
+        assert b.s.suggest.listings.len() == 1u64
+        b.offer(false, [offered("order", "order")])
+        assert b.s.suggest.list == ["order"]
+        b.keys("x")
+        assert !b.s.suggest.is_live()
+        b.keys(" a")
+        let _ = b.pause()
+        let id = b.s.suggest.listings[0u64].id
+        b.key(.Escape, ui.Mods {})
+        assert b.sent().contains("cancelRequest")
+        b.hear(.Items { id, partly: false, items: [offered("ab", "ab")] })
+        assert !b.s.suggest.is_live()
+        // Enter after a whole name begins a new line.
+        b.keys("b")
+        let _ = b.pause()
+        b.offer(false, [offered("ab", "ab")])
+        assert !b.s.suggest.open
+    }
+}
+
+test "an offer with places to fill in, and an import that comes with it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("é\n|\n", [])?
+        b.keys("c")
+        let _ = b.pause()
+        let call = offered("call", "call($${1:a}, $${2|x,y|})$$0;")
+        call.snippet = true
+        call.edits = [edit_at(0, 1, " use")]
+        b.offer(false, [call])
+        b.keys("\n")
+        assert b.seen() == "é use\ncall(a|, x);\n" && b.s.docs[0u64].selected_text() == "a" && b.s.chosen is .None
+        b.keys("1\t")
+        assert b.s.docs[0u64].selected_text() == "x"
+        // An answer about a text that changed since is left out.
+        b.s.chosen = .Some(Chosen { run: b.s.language.run, id: 7, since: now(), doc: b.s.docs[0u64].id, at: pos(1u64, 0u64), before: "other" })
+        b.hear(.Chosen { id: 7, edits: [edit_at(0, 0, "no")] })
+        assert !b.seen().contains("no")
+    }
+}
+
+test "how the list of a server looks" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("const list = [1]\nlist|\n", ["."])?
+        b.keys(".")
+        let _ = b.pause()
+        let from = offered("mapOf", "mapOf")
+        from.note = "./lib/collections"
+        b.offer(false, [offered("filter", "filter"), offered("map", "map"), from])
+        b.key(.Down, ui.Mods {})
+        provide { std.sys.Host } { assert differs("offers", b.picture()) == "" }
+    }
+}

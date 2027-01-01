@@ -39,6 +39,46 @@ pub struct Symbol {
     pub at: Spot
 }
 
+/// A change of a file that belongs to something else, such as an import for a name.
+@derive(Eq, Show)
+pub struct Edit {
+    pub start: Spot
+    pub end: Spot
+    pub text: str
+}
+
+/// Something that can be put where the caret is.
+@derive(Eq, Show)
+pub struct Item {
+    pub label: str
+    /// The protocol's number for what it is: 3 is a function, 6 a variable.
+    pub kind: u64
+    /// More about it in a few words, such as where it is from.
+    pub note: str
+    /// What is put in, and with `snippet` it has places to fill in.
+    pub text: str
+    pub snippet: bool
+    /// What typed letters are compared with.
+    pub filter: str
+    /// The list is in the order of these.
+    pub order: str
+    /// What it takes the place of, when the server says so.
+    pub over: Option<(Spot, Spot)>
+    pub edits: Vec<Edit>
+    /// The server has more to offer right after it, such as the values of a style.
+    pub more: bool
+    /// The item as it came, for asking about it. Empty when the server knows no more.
+    pub raw: str
+}
+
+/// What a server offers while typing: the marks after which it wants to be asked, and whether it says more
+/// about one item.
+@derive(Eq, Show)
+pub struct Completes {
+    pub marks: Vec<str>
+    pub resolves: bool
+}
+
 /// A question for TypeScript's own server, which Vue's asks by way of the app. `id` and `args` are as they came.
 @derive(Eq, Show)
 pub struct Forward {
@@ -52,7 +92,11 @@ pub struct Forward {
 pub enum Event {
     /// The answer to `initialize`. With `utf8` characters are bytes. `version` is the server's, or empty.
     /// With `pulls` it tells problems only when it is asked with `problems_of`.
-    Ready { utf8: bool, version: str, pulls: bool }
+    Ready { utf8: bool, version: str, pulls: bool, completes: Option<Completes> }
+    /// What fits at a place. With `partly` there can be more once more is typed.
+    Items { id: u64, partly: bool, items: Vec<Item> }
+    /// What else an item changes.
+    Chosen { id: u64, edits: Vec<Edit> }
     /// Help about a place in the text, in Markdown.
     Hover { id: u64, text: str }
     /// Where something is defined.
@@ -83,6 +127,9 @@ pub const INITIALIZE_ID: u64 = 1
 const MAX_SYMBOLS: u64 = 10_000u64
 const MAX_DEPTH: u64 = 16u64
 const MAX_PLACE: u64 = 1_000_000_000u64
+/// Items read from one answer, and bytes of a note.
+const MAX_OFFERED: u64 = 10_000u64
+const MAX_NOTE: u64 = 80u64
 /// Settings that one question can ask for.
 const MAX_ITEMS: u64 = 1_000u64
 /// Of a longer reason only the start is kept.
@@ -98,7 +145,7 @@ priv fn request(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\
 /// `options` is JSON that only this server understands, or empty.
 pub fn initialize(root: str, process: u64, options: str) -> str {
     let uri = quoted(uri_of(root))
-    let can = "{\"workspace\":{\"diagnostics\":{\"refreshSupport\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"diagnostic\":{\"relatedDocumentSupport\":false}}}"
+    let can = "{\"workspace\":{\"diagnostics\":{\"refreshSupport\":true}},\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"completion\":{\"contextSupport\":true,\"completionItem\":{\"snippetSupport\":true,\"labelDetailsSupport\":true,\"resolveSupport\":{\"properties\":[\"additionalTextEdits\"]}}},\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"definition\":{\"linkSupport\":true},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"publishDiagnostics\":{\"versionSupport\":true},\"diagnostic\":{\"relatedDocumentSupport\":false}}}"
     request(INITIALIZE_ID, "initialize", "{\"processId\":${process},\"clientInfo\":{\"name\":\"Bloody Code\"},\"rootUri\":${uri},\"workspaceFolders\":[{\"uri\":${uri},\"name\":\"root\"}],\"capabilities\":${can}${if options.len() > 0u64 { ",\"initializationOptions\":${options}" } else { "" }}}")
 }
 
@@ -122,6 +169,16 @@ priv fn at_place(uri: str, at: Spot) -> str { "{\"textDocument\":{\"uri\":${quot
 pub fn hover(id: u64, uri: str, at: Spot) -> str { request(id, "textDocument/hover", at_place(uri, at)) }
 
 pub fn definition(id: u64, uri: str, at: Spot) -> str { request(id, "textDocument/definition", at_place(uri, at)) }
+
+/// Asks what fits at a place. `mark` is what was typed for it, such as a dot, or empty.
+pub fn complete(id: u64, uri: str, at: Spot, mark: str) -> str {
+    let place = at_place(uri, at)
+    let context = if mark.len() > 0u64 { "{\"triggerKind\":2,\"triggerCharacter\":${quoted(mark)}}" } else { "{\"triggerKind\":1}" }
+    request(id, "textDocument/completion", "${place[..place.len() - 1u64]},\"context\":${context}}")
+}
+
+/// Asks what else an item changes. `raw` is the item as it came.
+pub fn choose(id: u64, raw: str) -> str { request(id, "completionItem/resolve", raw) }
 
 /// Asks which parts of a file can be folded.
 pub fn folding(id: u64, uri: str) -> str { request(id, "textDocument/foldingRange", "{\"textDocument\":{\"uri\":${quoted(uri)}}}") }
@@ -245,9 +302,75 @@ priv fn read_symbols(list: std.json.Cursor, depth: u64, mut out: Vec<Symbol>) fa
     }
 }
 
+priv fn read_edits(from: std.json.Cursor) -> Vec<Edit> fails { std.json.Bad } {
+    let out: Vec<Edit> = []
+    if !(from.kind()? is .Array) { return out }
+    let list = from
+    while list.next_elem()? is .Some(one) {
+        let range = one.field("range")?
+        out.push(Edit { start: read_spot(range.field("start")?)?, end: read_spot(range.field("end")?)?, text: one.str_or("newText", "")? })
+    }
+    out
+}
+
+/// A note on one line, which is not too long.
+priv fn short_note(text: str) -> str {
+    let line = text[..text.find("\n") ?? text.len()].trim().clone()
+    if line.len() <= MAX_NOTE { line } else { "${line[..std.text.floor_char_boundary(line, MAX_NOTE)]}…" }
+}
+
+priv fn read_item(c: std.json.Cursor) -> Item fails { std.json.Bad } {
+    let label = c.field("label")?.as_str()?
+    let text = c.str_or("insertText", label)?
+    let over: Option<(Spot, Spot)> = .None
+    if c.opt_field("textEdit")? is .Some(edit) {
+        text = edit.str_or("newText", text)?
+        let range = if edit.opt_field("range")? is .Some(r) { r } else { edit.field("insert")? }
+        over = .Some((read_spot(range.field("start")?)?, read_spot(range.field("end")?)?))
+    }
+    let from = if c.opt_field("labelDetails")? is .Some(more) { more.str_or("description", "")? } else { "" }
+    Item {
+        kind: c.u64_or("kind", 0u64)?
+        note: short_note(if from.len() > 0u64 { from } else { c.str_or("detail", "")? })
+        text
+        snippet: c.u64_or("insertTextFormat", 1u64)? == 2u64
+        filter: c.str_or("filterText", label)?
+        order: c.str_or("sortText", label)?
+        over
+        edits: if c.opt_field("additionalTextEdits")? is .Some(list) { read_edits(list)? } else { [] }
+        more: if c.opt_field("command")? is .Some(command) { command.str_or("command", "")? == "editor.action.triggerSuggest" } else { false }
+        raw: std.text.from_utf8_lossy(c.raw()?)
+        label
+    }
+}
+
+priv fn read_items(id: u64, partly: bool, from: std.json.Cursor) -> Event fails { std.json.Bad } {
+    let items: Vec<Item> = []
+    let list = from
+    while list.next_elem()? is .Some(one) {
+        if items.len() >= MAX_OFFERED { break }
+        // One that cannot be read does not make the rest useless.
+        let item: Item = try { read_item(one)? } catch { std.json.Bad { .. } => continue }
+        items.push(move item)
+    }
+    .Items { id, partly, items }
+}
+
+/// What a server can say while somebody types.
+priv fn read_completes(can: std.json.Cursor) -> Option<Completes> fails { std.json.Bad } {
+    let .Some(c) = can.opt_field("completionProvider")? else { return .None }
+    if !(c.kind()? is .Object) { return .None }
+    let marks: Vec<str> = []
+    if c.opt_field("triggerCharacters")? is .Some(found) { let list = found; while list.next_elem()? is .Some(one) { marks.push(one.as_str()?) } }
+    let resolves = if c.opt_field("resolveProvider")? is .Some(r) { std.text.from_utf8_lossy(r.raw()?) == "true" } else { false }
+    .Some(Completes { marks, resolves })
+}
+
 priv fn read_result(id: u64, c: std.json.Cursor) -> Event fails { std.json.Bad } {
     let kind = c.kind()?
     if kind is .Array {
+        let probe = c
+        if probe.next_elem()? is .Some(first) { if first.kind()? is .Object && first.opt_field("label")? is .Some(_) { return read_items(id, false, c)? } }
         let places: Vec<Place> = []
         let list = c
         while list.next_elem()? is .Some(one) {
@@ -266,8 +389,11 @@ priv fn read_result(id: u64, c: std.json.Cursor) -> Event fails { std.json.Bad }
     if c.opt_field("capabilities")? is .Some(can) {
         let version = if c.opt_field("serverInfo")? is .Some(info) { info.str_or("version", "")? } else { "" }
         let pulls = if can.opt_field("diagnosticProvider")? is .Some(p) { p.kind()? is .Object } else { false }
-        return .Ready { utf8: can.str_or("positionEncoding", "utf-16")? == "utf-8", version, pulls }
+        return .Ready { utf8: can.str_or("positionEncoding", "utf-16")? == "utf-8", version, pulls, completes: read_completes(can)? }
     }
+    // An item that was asked about.
+    if c.opt_field("label")? is .Some(_) { return .Chosen { id, edits: if c.opt_field("additionalTextEdits")? is .Some(list) { read_edits(list)? } else { [] } } }
+    if c.opt_field("isIncomplete")? is .Some(more) && c.opt_field("items")? is .Some(items) && items.kind()? is .Array { return read_items(id, std.text.from_utf8_lossy(more.raw()?) == "true", items)? }
     if c.opt_field("items")? is .Some(items) && items.kind()? is .Array { return .Report { id, problems: read_problem_list(items)? } }
     if c.opt_field("contents")? is .Some(contents) {
         let text = ""

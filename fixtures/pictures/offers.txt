@@ -1,0 +1,37 @@
+ 1 |
+ 1 | File  Edit  Selection View  Go  Run  Terminal  Help
+ 1 |
+ 1 |  **
+ 1 |  **    a.ts *
+ 1 |  **
+ 1 |      1      const list = [1]
+ 1 |  *
+ 1 |   *  2      list.
+ 1 |  *
+ 1 |      3
+ 1 |                  filter            functio
+ 1 |
+ 1 |                  map               functio
+ 1 |
+ 1 |                  mapOf      ./lib/collecti
+36 |
+ 2 |  **
+ 1 |
+ 1 | Ln 2, Col 6Spaces: 4UTF-8  LF  TypeScriptFiles   Terminal Checking…
+ 1 |
+
+ 3 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ 3 |bbbbbbaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ 2 |bbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ 2 |bbbbbbaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ 3 |bbbbbbaaaaaaaaaaeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ 2 |bbbbbbaaaaaaaaaaeddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ 2 |bbbbbbaaaaaaaaaaeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+38 |bbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ 2 |dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+
+a #141215
+b #1b181d
+c #1f1b22
+d #c93145
+e #242027

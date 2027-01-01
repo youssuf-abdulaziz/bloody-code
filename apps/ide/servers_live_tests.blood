@@ -16,7 +16,7 @@ fn Bench.try_server(mut b: Bench, beside: Beside, path: str) -> str needs { std.
         let col = b.s.docs[b.s.active].buffer.line(i).find("plus(1)") ?? continue
         at = .Some(pos(i, col))
     }
-    let .Some(call) = at else { return "" }
+    let .Some(call) = at else { return b.try_page(beside, name) }
     // A tab in front takes several cells.
     let d = b.s.docs[b.s.active]
     let cell = ide_editor.cell_at(d.buffer.line(call.line), call.col, d.tab_size).to_f64() + 1.0
@@ -27,7 +27,31 @@ fn Bench.try_server(mut b: Bench, beside: Beside, path: str) -> str needs { std.
     b.key(.F { n: 12u8 }, ui.Mods {})
     if !b.live(beside, .Landed) || b.caret().0 >= call.line { return "${name}: F12 went to line ${b.caret().0}, ${b.s.status}; " }
     if !b.live(beside, .Declared) { return "${name}: no symbols; " }
+    // The name is offered where it is called, after a few of its letters.
+    let i = b.s.active
+    b.s.docs[i].move_to(pos(call.line, call.col + 4u64), false)
+    b.keys("<<u")
+    if !b.live(beside, .Listed) { return "${name}: nothing offered, ${b.s.suggest.list}; " }
+    b.key(.Tab, ui.Mods {})
+    if !b.s.docs[i].buffer.line(call.line)[call.col..].starts_with("plus(") { return "${name}: took ${b.s.docs[i].buffer.line(call.line)}; " }
     ""
+}
+
+/// Looks whether something is offered in a style or a page, which have no function to call.
+fn Bench.try_page(mut b: Bench, beside: Beside, name: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ide_dialogs.Dialogs } {
+    let i = b.s.active
+    let (text, back, want) = if name.ends_with(".css") { ("\na { background-colo }", 2u64, "background-color") } else if name.ends_with(".html") { ("\n<sect", 0u64, "section") } else { return "" }
+    let size = b.s.docs[i].buffer.byte_len()
+    let end = b.s.docs[i].buffer.position_of(size)
+    b.s.docs[i].move_to(end, false)
+    b.s.docs[i].replace_selection(text)
+    let to = b.s.docs[i].caret
+    b.s.docs[i].move_to(pos(to.line, to.col - back), false)
+    b.s.focus = .Editor
+    b.s.suggest_act(.Show)
+    if !b.live(beside, .Listed) || b.s.suggest.list[0u64] != want { return "${name}: offered ${b.s.suggest.list}; " }
+    b.key(.Tab, ui.Mods {})
+    if b.s.docs[i].buffer.line(to.line).contains(want) { "" } else { "${name}: took ${b.s.docs[i].buffer.line(to.line)}; " }
 }
 
 @timeout(ms: 300000)

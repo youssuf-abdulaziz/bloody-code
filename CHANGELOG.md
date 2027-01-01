@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- **Languages:** the list that opens while you type has what the language server offers, such as the members after a dot, with imports and with places to fill in. It also opens after the first letter now. The words of the file show when the server has nothing.
 - **Languages:** errors while you type, help, go to definition and the outline for JavaScript, TypeScript, React, Vue, PHP, Python, CSS, HTML, Svelte, Go, Rust, C and C++, from the same language servers that other editors use. The app finds them in the project or on the computer, runs them side by side, and says how to get one that is missing. It asks once for each folder before it starts one, because they can run code of the project.
 - **Languages:** colors for PHP, Vue, Svelte, Astro, HTML, XML, CSS, SCSS, Less, Markdown, Go, Java, C#, Ruby, Dart, Scala, Groovy, Lua and PowerShell, beside JavaScript, TypeScript, React, Python, Rust, C, C++ and others that had them. Scripts, styles and PHP inside of a page have their own colors, and so has code in Markdown.
 - **Languages:** in a page, a Vue or a PHP file, `Ctrl+/` writes the comment that fits the line, and quotes close in scripts, styles, PHP and attributes.
