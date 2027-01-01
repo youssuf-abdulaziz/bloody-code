@@ -173,7 +173,7 @@ fn draw_problems(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
             v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(16.0, 4.0) }) { mut v => v.text_box("text", "Blood could not check this project: ${s.language.trouble}", .Fill, .Hug, text) }
         } else if n == 0u64 {
             v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: PROBLEM_ROW_H }, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-                let none = match s.language.phase { .Ready => if s.language.checked { "No problems found" } else if s.language.sent_at != 0u64 { "Checking the project…" } else { "No open file was checked" }, .Starting => "The ${s.language.title()} is starting", .Off => "Problems show here while a file with a language server is open", .Failed | .Waiting => s.language.why.clone() }
+                let none = match s.language.phase { .Ready => if s.language.has_looked() { "No problems found" } else if s.language.sent_at != 0u64 || s.language.checked { "Checking the project…" } else { "No open file was checked" }, .Starting => "The ${s.language.title()} is starting", .Off => "Problems show here while a file with a language server is open", .Failed | .Waiting => s.language.why.clone() }
                 v.text("text", none, dim)
             }
         }
@@ -201,6 +201,7 @@ fn App.problems_label(s: App) -> str {
     if l.phase == .Off { return counts }
     if l.phase == .Failed || l.phase == .Waiting { return if errors > 0u64 { counts } else { "Not checked" } }
     if l.phase == .Starting { return "Checking…" }
+    if l.checked && !l.has_looked() && errors + warnings == 0u64 { return "Checking…" }
     if !l.checked && l.trouble.len() == 0u64 && errors + warnings == 0u64 { return if l.sent_at != 0u64 { "Checking…" } else { "Not checked" } }
     if l.trouble.len() == 0u64 { counts } else if errors + warnings == 0u64 { "Not checked" } else { "${counts}   Not checked" }
 }

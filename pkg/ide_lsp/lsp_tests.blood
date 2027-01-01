@@ -170,6 +170,11 @@ test "a server that only answers about problems is known, and its answer read" {
     assert Event.read("{\"id\":8,\"result\":{\"kind\":\"unchanged\",\"resultId\":\"a\"}}")? is .Nothing { id: 8u64 }
 }
 
+test "a place that no text has does not overflow" {
+    let .Problems { problems, .. } = Event.read("{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"u\",\"diagnostics\":[{\"range\":{\"start\":{\"line\":18446744073709551615,\"character\":0},\"end\":{\"line\":1,\"character\":0}},\"message\":\"m\"}]}}")? else { assert false; return }
+    assert problems[0].start.line == MAX_PLACE
+}
+
 test "questions of a server get the answer it can go on with" {
     let .Asks { id, method, items } = Event.read("{\"id\":4,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{},{}]}}")? else { assert false; return }
     assert reply(id, method, items) == "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":[null,null]}"

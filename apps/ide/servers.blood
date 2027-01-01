@@ -6,11 +6,14 @@ namespace ide
 /// The lane of Blood's own server, which comes with the toolchain and never runs code of a project.
 const BLOOD_LANE: u64 = 0u64
 const TYPESCRIPT_LANE: u64 = 1u64
+const RUST_LANE: u64 = 8u64
 
 /// The file with the folders the user was asked about.
 const TRUST_NAME: str = "folders.json"
 const TRUST_VERSION: u64 = 1u64
 const MAX_TRUSTS: u64 = 500u64
+/// Bytes of a folder's path in the question about it.
+const MAX_ASKED: u64 = 90u64
 
 /// How a server is started.
 @derive(Eq, Show)
@@ -116,15 +119,17 @@ fn Document.lane(d: Document) -> Option<u64> { if d.path.len() == 0u64 { .None }
 
 /// The folder that the server for a file works in. Most want to see the whole open folder, and find the
 /// projects in it by themselves.
-fn App.server_root(s: App, lane: u64, path: str) -> Option<str> needs { std.sys.Fs } {
+fn App.server_root(s: App, lane: u64, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     if lane == BLOOD_LANE { return blood_root(path) }
     if s.tree.root.len() > 0u64 && is_within(path, s.tree.root) { return .Some(s.tree.root.clone()) }
     let marks = root_marks(lane)
+    let home = std.sys.Env.var(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? ""
     let folder = folder_of(path)
     loop {
-        for m in marks { if std.sys.Fs.exists(join_path(folder, m)) ?? false { return .Some(folder) } }
         let up = folder_of(folder)
-        if up.len() == 0u64 || up == folder { return .None }
+        // A stray file there must not make a project of everything the user has.
+        if up.len() == 0u64 || up == folder || same_folder(folder, home) { return .None }
+        for m in marks { if std.sys.Fs.exists(join_path(folder, m)) ?? false { return .Some(folder) } }
         folder = up
     }
 }
@@ -260,10 +265,18 @@ fn App.trusts(mut s: App, root: str) -> Option<bool> needs { std.sys.Fs } {
     if best is .Some(b) { .Some(s.trusted[b].on) } else { .None }
 }
 
+/// A path that fits in a message, without its middle when it is long.
+fn short_folder(path: str) -> str {
+    if path.len() <= MAX_ASKED { return path.clone() }
+    let from = path.len() - MAX_ASKED * 2u64 / 3u64
+    while from < path.len() && is_inside_char(path.byte(from)) { from += 1u64 }
+    "${cut_text(path, MAX_ASKED / 3u64, mut 1u64)}${path[from..]}"
+}
+
 /// Asks in the corner whether servers may run in a folder.
-fn App.ask_trust(mut s: App, root: str, title: str) {
-    s.asked_folder = root.clone()
-    s.notify("Start the ${title} language server in ${file_name(root)}? It finds errors and gives help. It can run code from this folder, so only start it if you trust the files.", .AllowServers)
+fn App.ask_trust(mut s: App, folder: str, title: str) {
+    s.asked_folder = folder.clone()
+    s.notify("Start the ${title} language server in ${short_folder(folder)}? Language servers find errors and give help. They can run code from this folder and those in it, so only start them if you trust all of it.", .AllowServers)
 }
 
 /// Takes the answer for the folder that was asked about, for now and for later.
@@ -275,17 +288,27 @@ fn App.allow_servers(mut s: App, on: bool) {
     s.trusted = with_trust(s.trusted, trust.clone())
     let path = trust_path(s.session_file)
     if path.len() > 0u64 { s.jobs.push(.Trust { path, trust: move trust }) }
-    // Those that waited look at the answer as soon as one of their files is shown.
-    if s.language.phase == .Waiting { s.language.phase = .Off }
-    for i in 0u64..s.others.len() { if s.others[i].phase == .Waiting { s.others[i].phase = .Off } }
-    if !on { s.status = "Language servers stay off in ${file_name(folder)}. Restart Language Server asks again." }
+    s.heed_answer(folder, on)
+    for n in 0u64..s.others.len() { s.change_places(n); s.heed_answer(folder, on); s.change_places(n) }
+    s.status = if on { "" } else { "Language servers are off in ${file_name(folder)}" }
 }
 
-/// Forgets that servers are not wanted here, so that the user is asked again.
-fn App.ask_again(mut s: App, root: str) {
-    let kept: Vec<Trust> = []
-    for t in move std.mem.take(mut s.trusted) { if t.on || !(is_within(root, t.folder) || same_folder(root, t.folder)) { kept.push(move t) } }
-    s.trusted = move kept
+/// Makes the server in use look at the answer about a folder, when one of its files is shown.
+fn App.heed_answer(mut s: App, folder: str, on: bool) {
+    if s.language.lane == BLOOD_LANE || !(is_within(s.language.real, folder) || same_folder(s.language.real, folder)) { return }
+    s.language.asks = false
+    if s.language.phase == .Off { return }
+    // One that runs goes on after a yes, and one that waits or was not wanted is looked at again.
+    if on && !s.language.refused && s.language.phase != .Waiting { return }
+    s.stop_language()
+}
+
+/// Allows servers in the folder of the shown file, or turns them off there.
+fn App.decide_servers(mut s: App, on: bool) {
+    let i = s.active
+    if s.asked_folder.len() == 0u64 && s.serves(i) && s.language.lane != BLOOD_LANE { s.asked_folder = s.language.real.clone() }
+    if s.asked_folder.len() == 0u64 { s.status = "Open a file with a language server in the folder first"; return }
+    s.allow_servers(on)
 }
 
 // Several servers: `language` is the one that the shown file belongs to, and `others` are the rest.

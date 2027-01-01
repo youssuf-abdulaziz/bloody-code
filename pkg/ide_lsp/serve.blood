@@ -27,6 +27,9 @@ pub struct Answer {
 
 /// How long to wait for the server's words before looking for something to tell it.
 const LISTEN_NS: u64 = 10_000_000u64
+/// The same for a server that had nothing to do for a while, so that several do not keep the processor awake.
+const DOZE_NS: u64 = 40_000_000u64
+const QUIET_TURNS: u64 = 200u64
 /// How long a server gets for ending by itself.
 const FAREWELL_NS: u64 = 500_000_000u64
 /// How long until one that does not even take the farewell is ended.
@@ -139,23 +142,27 @@ priv fn run_server(words: std.sync.Channel<str>, untold: std.sync.Atomic<u64>, e
     let rest = std.bytes.Bytes.new()
     let talks = true
     let failed = ""
+    // Turns in which nobody said anything.
+    let quiet = 0u64
     loop {
         match words.try_recv() {
             .Ok(body) => {
                 try { child.write_all(std.bytes.of_str(frame(body)))? } catch { std.sys.IoError { .. } => { failed = "it closed the connection"; break } }
                 let _ = untold.fetch_sub(body.len(), .AcqRel)
+                quiet = 0u64
                 continue
             }
             .Err(why) => if why is .Closed { break }
         }
         let got = std.bytes.Bytes.new()
-        let read: std.Result<u64, std.sys.IoError> = try { .Ok(child.read_stdout_within(mut got, LISTEN_NS)?) } catch { e => .Err(e) }
+        let read: std.Result<u64, std.sys.IoError> = try { .Ok(child.read_stdout_within(mut got, if quiet < QUIET_TURNS { LISTEN_NS } else { DOZE_NS })?) } catch { e => .Err(e) }
         // Before the answers, because what went wrong was written first.
         if talks { talks = read_complaints(mut child, answers, run, mut rest) }
         let n = try { read? } catch {
-            std.sys.IoError { kind, .. } => { if kind is .TimedOut { continue }; failed = "it closed the connection"; break }
+            std.sys.IoError { kind, .. } => { if kind is .TimedOut { quiet += 1u64; continue }; failed = "it closed the connection"; break }
         }
         if n == 0u64 { failed = "it closed the connection"; break }
+        quiet = 0u64
         frames.push(got.view_of())
         try {
             while frames.next()? is .Some(body) {

@@ -139,7 +139,7 @@ LSP lifecycle:
 | `Blood: Check Workspace` | `blood check` at the workspace root | Output channel "Blood"; exit code in status; parsed diagnostics jump to source |
 | `Blood: Test` | `blood test` at the workspace root | Output channel "Blood Tests"; cancel button; failures listed in Problems; exit code |
 | `Blood: Run Active File` | `blood run <namespace>.main` in the folder of its package, because Blood runs a file path without the rest of its package; the file path for a file outside a package | Dedicated terminal so programs can read stdin; terminal titled with the file name |
-| `Restart Language Server` | Restarts `blood lsp` | Language Server output channel |
+| `Restart Language Server` | Restarts the server of the shown file | Language Server output channel |
 
 - Tool output adapters are pinned and contract-tested against Blood `0.0.26`. Prefer structured CLI output (`--format=json`) where it provides file/line/column/severity/message; otherwise parse the documented text form. An upstream format change must fail the toolchain-upgrade tests, not silently break diagnostics.
 - Problem entries: file, line, column, severity, message, source (`blood`). Clicking jumps; F8/Shift+F8 moves to next/previous problem.

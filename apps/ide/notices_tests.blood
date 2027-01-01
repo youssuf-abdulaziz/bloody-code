@@ -31,7 +31,7 @@ test "the same failure shows once, and the oldest of four goes" {
 test "the button in a notice restarts the server, and the cross only closes it" {
     let b = bench("text")
     b.s.language.phase = .Failed
-    b.s.warn_with("The server stopped.", .RestartLanguage)
+    b.s.warn_with("The server stopped.", .RestartLanguage { lane: 0 })
     b.s.warn("other")
     assert !b.s.drop_notices(now() + NOTICE_STAYS_NS * 2u64) || texts(b.s) == "The server stopped.|"
     b.frame()
@@ -47,7 +47,7 @@ test "the button in a notice restarts the server, and the cross only closes it" 
 
 test "restarting the server by its command takes the notice away" {
     let b = bench("text")
-    b.s.warn_with("The server stopped.", .RestartLanguage)
+    b.s.warn_with("The server stopped.", .RestartLanguage { lane: 0 })
     b.s.restart_language()
     assert b.s.notices.len() == 0u64
 }

@@ -16,13 +16,14 @@
  1 |
  1 |                   Explorer: Collapse Folders
  1 |
- 1 |                   Unfold
- 1 |                                                                                 Ctrl+Shift+
+ 1 |                   Allow Language Servers in This Folder
+ 2 |
+ 1 |                   Turn Off Language Servers in This Folder
+ 1 |
+ 1 |                   Unfold                                                        Ctrl+Shift+
  1 |
  1 |                   Unfold All
- 1 |
- 1 |                                         10
-27 |
+25 |
  1 |  **
  1 |  **   * OUTLINE
  1 |
@@ -37,8 +38,8 @@
  2 |bbbbbbbbbbbbbbbbbgffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffaaaaaaaaaaaaaaaaaa
  2 |bbbbbbbbbbbbbbbbbgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggaaaaaaaaaaaaaaaaaa
  2 |bbbbbbbbbbbbbbbbbgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggcccccccccccccccccc
-10 |bbbbbbbbbbbbbbbbbgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggaaaaaaaaaaaaaaaaaa
-31 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+15 |bbbbbbbbbbbbbbbbbgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggaaaaaaaaaaaaaaaaaa
+26 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
  2 |ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 
 a #141215

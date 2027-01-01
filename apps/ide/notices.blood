@@ -12,9 +12,9 @@ const NOTICES_KEY: str = "notices"
 
 /// What the button in a notice does.
 @derive(Copy, Eq, Show)
-enum Remedy { None, RestartLanguage, OpenSettings, AllowServers }
+enum Remedy { None, RestartLanguage { lane: u64 }, OpenSettings, AllowServers }
 
-fn Remedy.title(r: Remedy) -> str { match r { .None => "", .RestartLanguage => "Restart", .OpenSettings => "Open Settings", .AllowServers => "Start" } }
+fn Remedy.title(r: Remedy) -> str { match r { .None => "", .RestartLanguage { .. } => "Restart", .OpenSettings => "Open Settings", .AllowServers => "Start" } }
 
 /// What a second button says, for a question that can also be answered with no.
 fn Remedy.refusal(r: Remedy) -> str { if r == .AllowServers { "Not in This Folder" } else { "" } }
@@ -52,7 +52,10 @@ fn App.notify(mut s: App, text: str, remedy: Remedy) {
     for n in move std.mem.take(mut s.notices) { if n.text != text && (remedy == .None || n.remedy != remedy) { kept.push(move n) } }
     if kept.len() >= MAX_NOTICES {
         let newer: Vec<Notice> = []
-        for i in 1u64..kept.len() { newer.push(kept[i].clone()) }
+        // The oldest goes, but not the question whether servers may run.
+        let out = 0u64
+        for i in 0u64..kept.len() { if kept[i].remedy != .AllowServers { out = i; break } }
+        for i in 0u64..kept.len() { if i != out { newer.push(kept[i].clone()) } }
         kept = move newer
     }
     s.next_notice += 1u64
@@ -112,7 +115,7 @@ fn App.notice_act(mut s: App, act: NoticeAct) {
     if refused { s.allow_servers(false) }
     match chosen {
         .None => {}
-        .RestartLanguage => { let lane = s.stopped_lane; s.turn_to_lane(lane); s.restart_language() }
+        .RestartLanguage { lane } => { s.turn_to_lane(lane); s.restart_language() }
         .AllowServers => s.allow_servers(true)
         .OpenSettings => s.requests.push(.OpenSettings { project: false })
     }

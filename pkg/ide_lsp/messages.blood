@@ -72,6 +72,7 @@ pub const INITIALIZE_ID: u64 = 1
 /// Symbols read from one answer, and how deep they may be inside each other.
 const MAX_SYMBOLS: u64 = 10_000u64
 const MAX_DEPTH: u64 = 16u64
+const MAX_PLACE: u64 = 1_000_000_000u64
 /// Settings that one question can ask for.
 const MAX_ITEMS: u64 = 1_000u64
 /// Of a longer reason only the start is kept.
@@ -145,7 +146,8 @@ priv fn shutdown() -> str { "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"shutdown
 priv fn exit() -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}" }
 
 priv fn read_spot(c: std.json.Cursor) -> Spot fails { std.json.Bad } {
-    Spot { line: c.field("line")?.as_u64()?, character: c.field("character")?.as_u64()? }
+    // No text is that long, and nothing that is counted from here can overflow.
+    Spot { line: std.num.min<u64>(c.field("line")?.as_u64()?, MAX_PLACE), character: std.num.min<u64>(c.field("character")?.as_u64()?, MAX_PLACE) }
 }
 
 /// One place, as a location or as a link to one.

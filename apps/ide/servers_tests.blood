@@ -50,7 +50,7 @@ test "no server starts in a new folder before the user agreed" {
         let b = web_project()?
         for _ in 0u64..3u64 { let _ = b.s.tend_language() }
         assert b.starts().len() == 0u64 && b.s.language.phase == .Waiting && b.s.problems_label() == "Not checked"
-        assert b.s.notices.len() == 1u64 && b.s.notices[0].text.contains("TypeScript language server in web?")
+        assert b.s.notices.len() == 1u64 && b.s.notices[0].text.contains("TypeScript language server in /web?")
         // Closing the question is no answer, and it does not come back by itself.
         let id = b.s.notices[0].id
         b.s.notice_act(.Close { id })
@@ -193,5 +193,91 @@ test "a server that has to be asked is asked about every open file, and again wh
         let _ = b.s.tend_language()
         let text = b.sent()
         assert text.contains("\"id\":3,\"result\":null") && text.contains("textDocument/diagnostic")
+    }
+}
+
+test "a detour out of a folder where servers may run does not count as being in it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        put_file("/good/a.ts", "")?
+        put_file("/evil/a.ts", "")?
+        put_typescript("/evil/node_modules")?
+        for top in ["/good/../evil", "/good"] {
+            let b = started(["/good/../evil/a.ts"])
+            b.s.tree.root = top.clone()
+            b.s.trusted = [Trust { folder: "/good", on: true }]
+            b.s.trusts_read = true
+            let _ = b.s.tend_language()
+            assert b.starts().len() == 0u64
+        }
+    }
+}
+
+test "an answer counts for every language, and can be changed" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = web_project()?
+        let _ = b.s.tend_language()
+        update_one(mut b, .AllowServers { on: false })
+        let _ = b.s.tend_language()
+        assert b.s.language.phase == .Failed && b.s.language.refused
+        // A yes for a folder above does not go over a no that the user wants to look at again.
+        b.s.trusted = with_trust(b.s.trusted, Trust { folder: "/", on: true })
+        b.s.restart_language()
+        let _ = b.s.tend_language()
+        assert b.starts().len() == 0u64 && b.s.language.phase == .Waiting && b.s.notices.len() == 1u64
+        // Other messages do not push the question out.
+        for text in ["one", "two", "three", "four"] { b.s.warn(text) }
+        assert texts(b.s).contains("Start the TypeScript")
+        update_one(mut b, .AllowServers { on: true })
+        let _ = b.s.tend_language()
+        assert b.starts() == [1u64] && b.s.language.phase == .Starting
+        // Turning them off ends the one that runs.
+        b.hear(.Ready { utf8: true, version: "7.1.2", pulls: true })
+        update_one(mut b, .AllowServers { on: false })
+        assert b.s.language.phase == .Off && b.s.language.out[b.s.language.out.len() - 1u64] is .Stop
+        let _ = b.s.tend_language()
+        assert b.starts().len() == 0u64 && b.s.language.phase == .Failed
+        // Another language that was refused goes on after a yes.
+        b.s.turn_to_lane(6u64)
+        b.s.language.phase = .Failed
+        b.s.language.refused = true
+        b.s.language.real = "/web"
+        b.s.turn_to_lane(TYPESCRIPT_LANE)
+        update_one(mut b, .AllowServers { on: true })
+        b.s.turn_to_lane(6u64)
+        assert b.s.language.phase == .Off
+    }
+}
+
+test "a server ends when another folder is opened, and hears of every save" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = web_project()?
+        b.s.trusted = [Trust { folder: "/web", on: true }]
+        b.s.trusts_read = true
+        let _ = b.s.tend_language()
+        b.hear(.Ready { utf8: true, version: "", pulls: false })
+        assert b.s.language.has_looked() == false
+        b.hear(.Nothing { id: b.s.language.fence })
+        assert b.s.problems_label() == "Checking…"
+        b.hear(.Problems { uri: "file:///web/src/a.ts", version: .None, problems: [] })
+        assert b.s.problems_label() == "Errors: 0   Warnings: 0"
+        // Saved right after typing.
+        b.key(.Char { ch: 'x' }, ui.Mods {})
+        b.w.input_with(mut b.s, .Commit { text: "x" }, no_terminal, on)
+        b.press('s')
+        let _ = b.sent()
+        let _ = b.s.tend_language()
+        let text = b.sent()
+        assert text.contains("didChange") && text.contains("didSave")
+        // What it says about a file that is not open stays, and goes with the folder.
+        b.hear(.Problems { uri: "file:///web/src/b.tsx", version: .None, problems: [problem(0, 8, 9, "n")] })
+        b.s.add_document(Document.new("/next/a.txt", ""))
+        let first = b.s.docs[0].id
+        update_one(mut b, .CloseTab { id: .Some(first) })
+        b.s.settle()
+        let _ = b.s.tend_language()
+        assert b.s.problem_count() == 1u64
+        b.s.tree.root = "/next"
+        let _ = b.s.tend_language()
+        assert b.s.problem_count() == 0u64 && b.s.language.phase == .Off
     }
 }

@@ -23,10 +23,10 @@
  1 |                                         9       fn main() { greet("you") }
  1 |
  1 |                                         10
-19 |
+18 |
  1 |                                                                                                         **
- 1 |
- 1 |                                                                Start the PHP language server in shop? It find
+ 2 |
+ 1 |                                                                Start the PHP language server in /home/me/shop
  4 |
  1 |                                                                                    Not in This FolderStart
  1 |  **
@@ -41,10 +41,10 @@
  2 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaccccdddddecccccccccecccccccccccccccccccccccccccccccccccccccccc
  8 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
  2 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaadddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-19 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+18 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
  1 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaagggggggggggggggggggggggggggggggggggggggggggggggaa
- 2 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaghgggggggggggggggggggggggggggggggggggggggggggggaa
- 5 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaagggggggggggggggggggggggggggggggggggggggggggggggaa
+ 1 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaghgggggggggggggggggggggggggggggggggggggggggggggaa
+ 7 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaagggggggggggggggggggggggggggggggggggggggggggggggaa
  2 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaagggggggggggggggggggggiiiiiiiiiiiiiiiiigiiiiiiigaa
  1 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaagggggggggggggggggggggggggggggggggggggggggggggggaa
  1 |bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

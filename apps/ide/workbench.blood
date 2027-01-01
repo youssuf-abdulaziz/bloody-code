@@ -28,6 +28,8 @@ enum Msg {
     /// To the place where the caret was before, or forward again.
     Travel { back: bool }
     RestartLanguage
+    /// Allows language servers in the folder of the shown file, or turns them off.
+    AllowServers { on: bool }
     Notice { act: NoticeAct }
     OpenLog
     /// Turns on what a large file was opened without.
@@ -204,8 +206,6 @@ struct App {
     trusted: Vec<Trust> = []
     trusts_read: bool = false
     asked_folder: str = ""
-    /// The server that a message in the corner is about.
-    stopped_lane: u64 = 0
     help: Help = Help {}
     suggest: Suggest = Suggest {}
     /// When a word of that list was clicked.
@@ -986,6 +986,7 @@ fn handle(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleProgram => { s.end_edit(false); s.toggle_panel(.Program); cmds.focus(s.focus_id()) }
         .ClosePanel => { s.show_panel(.Closed); cmds.focus(s.focus_id()) }
         .RestartLanguage => s.restart_language()
+        .AllowServers { on } => s.decide_servers(on)
         .Notice { act } => s.notice_act(act)
         .OpenLog => { if s.diary.path.len() > 0u64 { s.requests.push(.OpenDropped { paths: [s.diary.path.clone()] }) } }
         .AllFeatures => s.use_all_features()
