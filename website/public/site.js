@@ -42,9 +42,10 @@ function bar(cell) {
   canvas.height = 8;
   canvas.style.width = `${width * 2}px`;
   const ink = canvas.getContext('2d');
-  ink.fillStyle = '#5c0e1b';
+  const plain = 'plain' in cell.dataset;
+  ink.fillStyle = plain ? '#343230' : '#5c0e1b';
   ink.fillRect(0, 0, width, 8);
-  ink.fillStyle = '#e8243f';
+  ink.fillStyle = plain ? '#85827c' : '#e8243f';
   for (let y = 0; y < 8; y++) {
     for (let x = 0; x < width; x++) {
       const density = 11.5 + 3 * Math.sin(x / 9 + y / 3) + 2 * Math.sin(x / 23 - y / 2);
@@ -63,6 +64,7 @@ const note = /android|iphone|ipad/i.test(agent) ? 'Bloody Code runs on computers
 one('.mac').textContent = note;
 one('.mac').hidden = !note;
 all('[data-tabs]').forEach((g) => tabs(g, g.dataset.tabs === 'system' && linux ? (/fedora|arch|suse/i.test(agent) ? 2 : 1) : 0));
+all('.versus [data-bar]').forEach(bar);
 let wide = innerWidth;
 addEventListener('resize', () => {
   if (innerWidth === wide) return;

@@ -12,7 +12,7 @@ Static HTML, CSS and JavaScript without a build step, on GitHub Pages. Delegated
 
 ## Users
 
-Developers who know VS Code and want something small and native, first of all those who write [Blood](https://github.com/anomalyco/blood). They come from the repository or from the site of the language, and decide in a minute whether to try it. Inferred from the README and the roadmap.
+Developers who know VS Code and want something small and native, whatever they write: JavaScript, TypeScript, React, Vue, PHP, Python and so on (Youssef, 2027-01-01: "all the languages that VS Code support"). They decide in a minute whether to try it.
 
 ## Product Purpose
 
@@ -20,12 +20,12 @@ Bloody Code is a small native code editor that works the way people know from VS
 
 ## Positioning
 
-An editor with the shortcuts, command names and settings of VS Code, no browser inside, written completely in Blood.
+A small, fast, native editor for all languages, with the shortcuts, command names and settings of VS Code. That it is written in Blood is a detail, and it is not presented as an editor for Blood.
 
 ## Capabilities and Constraints
 
 - Windows 10 and 11, and Linux with glibc 2.35 or newer, x64 only. No macOS package.
-- Version 0.1: no extensions, search across files, debugger, Git view or changeable shortcuts. Syntax colors for Blood only.
+- Version 0.1: no extensions, search across files, debugger, Git view or changeable shortcuts. Syntax colors for the languages `pkg/syntax` of Blood knows (JavaScript, TypeScript, JSX, Python, Rust, C, C++, Objective-C, Swift, Kotlin, SQL, shell, JSON, YAML, TOML, diffs, Blood), not for PHP, Vue, HTML or CSS. Errors, help and definitions for Blood only. The table on the page follows what is built.
 - The Windows programs are not signed.
 - No telemetry and no updates by itself.
 - It is not called a drop-in replacement before 1.0 (`docs/roadmap.md`, product principle 6).
@@ -33,14 +33,15 @@ An editor with the shortcuts, command names and settings of VS Code, no browser 
 ## Brand Commitments
 
 - The name is Bloody Code. The logo is `assets/logo-mark.svg`.
-- The line from Youssef: "Stupidly fast code editor that you already know. Written in Blood".
+- The line from Youssef: "Stupidly fast code editor that you already know."
 - The page matches the look of blood-lang.org (Youssef, 2027-01-01).
 
 ## Evidence on Hand
 
 - `docs/phase-1/measurements.md`: every number on the page, and what it leaves out.
-- `docs/images/editor.png`: the app.
-- There are no customers, testimonials, download counts or comparisons with other editors. Don't make any up.
+- `docs/benchmarks/vs-code.md`: the comparison with VS Code, and how to repeat it.
+- `public/img/editor.png`: version 0.1.1 with a small React project.
+- There are no customers, testimonials, download counts or other comparisons. Don't make any up.
 
 ## Product Principles
 
