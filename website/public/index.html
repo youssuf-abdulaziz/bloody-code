@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloody Code: a stupidly fast code editor that you already know</title>
+<meta name="description" content="A small native code editor with the shortcuts, commands and settings of VS Code, written in Blood. Free, for Windows and Linux.">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="canonical" href="https://youssuf-abdulaziz.github.io/bloody-code/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Bloody Code">
+<meta property="og:description" content="A stupidly fast code editor that you already know. Written in Blood.">
+<meta property="og:url" content="https://youssuf-abdulaziz.github.io/bloody-code/">
+<meta property="og:image" content="https://youssuf-abdulaziz.github.io/bloody-code/img/card.png">
+<meta property="og:image:alt" content="Bloody Code, a stupidly fast code editor that you already know">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/openmono-kinky-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" focusable="false">
+  <filter id="ink" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="11" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+  <filter id="ink-2" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="23" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+  <filter id="ink-big" x="-4%" y="-12%" width="108%" height="124%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="5" xChannelSelector="R" yChannelSelector="G"/></filter>
+  <symbol id="mark" viewBox="0 0 240 200"><path transform="translate(-15.05 -12.96) scale(0.209)" d="M366 180 446 264 238 474 448 684 376 754C366 764 363 776 365 794C368 822 384 838 384 867A37 37 0 0 1 310 867C310 838 328 822 330 790C331 757 328 737 304 712L250 661C243 670 242 684 244 698C246 718 256 730 256 751A30 30 0 0 1 196 751C196 730 208 718 209 692C210 645 208 620 182 588L72 476ZM921 182 1217 476 1112 584C1088 610 1084 640 1085 696C1086 722 1098 734 1098 757A30 30 0 0 1 1038 757C1038 734 1050 722 1052 698C1053 682 1050 670 1038 661L988 709C968 731 966 757 967 806C968 838 986 854 986 885A37 37 0 0 1 912 885C912 854 930 838 932 802C932 786 931 776 926 768L915 766 840 690 1051 474 845 266ZM711 62 827 64 589 866C583 886 581 900 583 916C586 942 600 954 600 981A38 38 0 0 1 524 981C524 954 540 942 543 912C545 880 516 870 470 868Z"/></symbol>
+  <symbol id="down" viewBox="0 0 16 16"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="out" viewBox="0 0 10 10"><path d="M1.5 8.5 8 2M3 1.5h5.5V7" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+</svg>
+
+<a class="skip" href="#download">Skip to the downloads</a>
+
+<div class="sheet">
+<nav class="corner" aria-label="Project">
+  <a href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/docs/user-guide.md">user guide</a>
+  <a href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/CHANGELOG.md">changelog</a>
+  <a href="https://github.com/youssuf-abdulaziz/bloody-code">github</a>
+</nav>
+
+<main>
+<header class="hero">
+  <h1><svg aria-hidden="true"><use href="#mark"/></svg><span>BLOODY CODE</span></h1>
+  <p class="lead">a <b class="stamp">STUPIDLY FAST</b> code editor that <b class="stamp">YOU ALREADY KNOW</b>.<br>
+  <b class="stamp">NATIVE</b>, with no browser inside. <b class="stamp">WRITTEN IN BLOOD</b>.</p>
+  <p class="early"><strong>early days.</strong> this is version <span data-version>0.1.1</span>. <a href="#not-yet">see what is missing</a> before you move in.</p>
+
+  <div class="get" data-tabs="system">
+    <div class="tabs" role="tablist" aria-label="Your system">
+      <button role="tab" id="t-win" aria-controls="p-win">Windows</button>
+      <button role="tab" id="t-deb" aria-controls="p-deb">Ubuntu, Debian</button>
+      <button role="tab" id="t-lin" aria-controls="p-lin">Other Linux</button>
+    </div>
+    <p class="mac" hidden></p>
+
+    <section role="tabpanel" id="p-win" aria-labelledby="t-win">
+      <p class="act"><a class="button" data-asset="windows-x64-setup.exe" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-windows-x64-setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Download for Windows</a>
+      <span>setup, <span data-size="windows-x64-setup.exe">2.8 MB</span></span>
+      <a class="red" data-asset="windows-x64-portable.zip" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-windows-x64-portable.zip">portable .zip</a></p>
+      <p class="box">the program is not signed yet, so Windows may warn. choose <em>More info</em>, then <em>Run anyway</em>.</p>
+    </section>
+    <section role="tabpanel" id="p-deb" aria-labelledby="t-deb">
+      <p class="act"><a class="button" data-asset="amd64.deb" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code_0.1.1_amd64.deb"><svg aria-hidden="true"><use href="#down"/></svg>Download the .deb</a>
+      <span>Ubuntu 22.04, Debian 12 or newer, <span data-size="amd64.deb">5.1 MB</span></span>
+      <a class="red" data-asset="linux-x64-portable.tar.gz" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-linux-x64-portable.tar.gz">portable .tar.gz</a></p>
+      <div class="box copy"><code>sudo apt install ./<span data-name="amd64.deb">bloody-code_0.1.1_amd64.deb</span></code></div>
+    </section>
+    <section role="tabpanel" id="p-lin" aria-labelledby="t-lin">
+      <p class="act"><a class="button" data-asset="linux-x64.tar.gz" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-linux-x64.tar.gz"><svg aria-hidden="true"><use href="#down"/></svg>Download for Linux</a>
+      <span>x64, glibc 2.35 or newer, <span data-size="linux-x64.tar.gz">6.7 MB</span></span>
+      <a class="red" data-asset="linux-x64-portable.tar.gz" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-linux-x64-portable.tar.gz">portable .tar.gz</a></p>
+      <div class="box copy"><code>tar xzf <span data-name="linux-x64.tar.gz">bloody-code-0.1.1-linux-x64.tar.gz</span> &amp;&amp; ./<span data-stem="linux-x64.tar.gz">bloody-code-0.1.1-linux-x64</span>/install.sh</code></div>
+    </section>
+  </div>
+</header>
+
+<figure class="window">
+  <picture>
+    <source media="(max-width: 700px)" srcset="img/editor-narrow.png" width="560" height="588">
+    <img src="img/editor.png" width="1440" height="900" alt="Bloody Code with two Blood files in tabs, and the code of one in syntax colors.">
+  </picture>
+  <figcaption>Bloody Code with its own source open. the app is written in Blood, from the file tree to the terminal.</figcaption>
+</figure>
+
+<section class="band" id="fast">
+  <div class="rail">
+    <h2>REALLY FAST</h2>
+    <p><b class="stamp">5.7 ms</b> to draw the key you typed, in a file with a million lines.</p>
+    <p><a class="red" href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/docs/phase-1/measurements.md">all measurements<svg class="out" aria-hidden="true"><use href="#out"/></svg></a></p>
+  </div>
+  <div class="body" data-tabs>
+    <div class="tabs" role="tablist" aria-label="Measurements">
+      <button role="tab" id="t-type" aria-controls="p-type">Typing</button>
+      <button role="tab" id="t-start" aria-controls="p-start">Starting</button>
+      <button role="tab" id="t-open" aria-controls="p-open">Opening</button>
+      <button role="tab" id="t-find" aria-controls="p-find">Finding</button>
+    </div>
+    <div role="tabpanel" id="p-type" aria-labelledby="t-type">
+      <table class="chart"><thead><tr><th scope="col">a file with</th><th scope="col">share of our limit</th><th scope="col">measured</th><th scope="col">limit</th></tr></thead><tbody>
+        <tr><th scope="row">10,000 lines</th><td data-bar="5.3/16"></td><td>5.3 ms</td><td>16 ms</td></tr>
+        <tr><th scope="row">100,000 lines</th><td data-bar="5.4/33"></td><td>5.4 ms</td><td>33 ms</td></tr>
+        <tr><th scope="row">1,000,000 lines</th><td data-bar="5.7/33"></td><td>5.7 ms</td><td>33 ms</td></tr>
+      </tbody></table>
+      <p class="note">from the moment a key is due in the app until the graphics card has finished the picture. 95 of 100 keys were at least this fast. the keyboard, Windows and the screen add their own time.</p>
+    </div>
+    <div role="tabpanel" id="p-start" aria-labelledby="t-start">
+      <table class="chart"><thead><tr><th scope="col">start with</th><th scope="col">share of our limit</th><th scope="col">measured</th><th scope="col">limit</th></tr></thead><tbody>
+        <tr><th scope="row">nothing open</th><td data-bar="168/800"></td><td>168 ms</td><td>800 ms</td></tr>
+        <tr><th scope="row">10 tabs</th><td data-bar="228/1500"></td><td>228 ms</td><td>1,500 ms</td></tr>
+      </tbody></table>
+      <p class="note">18 of 20 starts were at least this fast, with the program read from the disk just before. the first start after switching the computer on takes longer, and is not measured.</p>
+    </div>
+    <div role="tabpanel" id="p-open" aria-labelledby="t-open">
+      <table class="chart"><thead><tr><th scope="col">open</th><th scope="col">share of our limit</th><th scope="col">measured</th><th scope="col">limit</th></tr></thead><tbody>
+        <tr><th scope="row">1 MB file</th><td data-bar="10/200"></td><td>10 ms</td><td>200 ms</td></tr>
+        <tr><th scope="row">10 MB file</th><td data-bar="45/800"></td><td>45 ms</td><td>800 ms</td></tr>
+        <tr><th scope="row">10,000 files</th><td data-bar="25/1000"></td><td>25 ms</td><td>1,000 ms</td></tr>
+      </tbody></table>
+      <p class="note">until the first lines of the file are there, or the file tree of the folder.</p>
+    </div>
+    <div role="tabpanel" id="p-find" aria-labelledby="t-find">
+      <table class="chart"><thead><tr><th scope="col">find</th><th scope="col">share of our limit</th><th scope="col">measured</th><th scope="col">limit</th></tr></thead><tbody>
+        <tr><th scope="row">one of 50,000 files</th><td data-bar="10/100"></td><td>10 ms</td><td>100 ms</td></tr>
+        <tr><th scope="row">a command</th><td data-bar="12/100"></td><td>12 ms</td><td>100 ms</td></tr>
+        <tr><th scope="row">text in 1 MB</th><td data-bar="13/100"></td><td>13 ms</td><td>100 ms</td></tr>
+      </tbody></table>
+      <p class="note">until the first result.</p>
+    </div>
+    <p class="note">measured on 31 December 2026 on one fast Windows 11 laptop, an Intel Core Ultra 9 275HX. a slower computer will take longer.</p>
+  </div>
+</section>
+
+<section class="band" id="know">
+  <div class="rail">
+    <h2>ALREADY IN YOUR FINGERS</h2>
+    <p>its shortcuts, commands and settings have the names and keys they have in VS Code. a project&rsquo;s <code>.vscode/settings.json</code> is read too.</p>
+    <p><a class="red" href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/docs/user-guide.md#shortcuts">every shortcut<svg class="out" aria-hidden="true"><use href="#out"/></svg></a></p>
+  </div>
+  <div class="body keys">
+    <p class="try js">the keyboard you know. <span class="do">pick a shortcut<span class="hands">, or click the keys and press one</span>.</span></p>
+    <div class="board js" tabindex="0" role="group" aria-label="Keyboard. Press a shortcut to see what it does in Bloody Code." aria-describedby="said"></div>
+    <p class="said js" id="said" aria-live="polite"></p>
+    <ul class="list">
+      <li data-keys="Ctrl P"><kbd>Ctrl+P</kbd> <span>open a file by its name</span></li>
+      <li data-keys="Ctrl Shift P"><kbd>Ctrl+Shift+P</kbd> <span>every command</span></li>
+      <li data-keys="Ctrl Shift O"><kbd>Ctrl+Shift+O</kbd> <span>go to a symbol</span></li>
+      <li data-keys="Ctrl G"><kbd>Ctrl+G</kbd> <span>go to a line</span></li>
+      <li data-keys="F12"><kbd>F12</kbd> <span>go to the definition</span></li>
+      <li data-keys="F8"><kbd>F8</kbd> <span>the next problem</span></li>
+      <li data-keys="Ctrl `"><kbd>Ctrl+`</kbd> <span>show or hide the terminal</span></li>
+      <li data-keys="Ctrl B"><kbd>Ctrl+B</kbd> <span>show or hide the side bar</span></li>
+      <li data-keys="Ctrl /"><kbd>Ctrl+/</kbd> <span>comment lines</span></li>
+      <li data-keys="Ctrl H"><kbd>Ctrl+H</kbd> <span>find and replace</span></li>
+      <li data-keys="Ctrl Shift ["><kbd>Ctrl+Shift+[</kbd> <span>fold</span></li>
+      <li data-keys="Ctrl ,"><kbd>Ctrl+,</kbd> <span>settings</span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="band" id="blood">
+  <div class="rail">
+    <h2>MADE FOR BLOOD</h2>
+    <p>check, test and run from the editor. errors are underlined a few seconds after you type them, and one key takes you there.</p>
+    <p>this needs Blood 0.0.26 in your <code>PATH</code>. everything else works without it.</p>
+    <p>new to the language? <a class="red whole" href="https://blood-lang.org">blood-lang.org<svg class="out" aria-hidden="true"><use href="#out"/></svg></a></p>
+  </div>
+  <div class="body" data-tabs>
+    <div class="tabs" role="tablist" aria-label="What Blood says">
+      <button role="tab" id="t-check" aria-controls="p-check">Check</button>
+      <button role="tab" id="t-test" aria-controls="p-test">Test</button>
+      <button role="tab" id="t-run" aria-controls="p-run">Run</button>
+    </div>
+    <div role="tabpanel" id="p-check" aria-labelledby="t-check">
+      <p class="try">a number is wanted, and text comes back. <span class="do"><kbd>Ctrl+Shift+B</kbd> checks the project.</span></p>
+      <div class="pair">
+<pre><code><i class="k">pub fn</i> <i class="f">minutes</i><i class="p">(</i>seconds<i class="p">:</i> <i class="t">u32</i><i class="p">)</i> -&gt; <i class="t">u32</i> <i class="p">{</i>
+    <mark>"${seconds / 60}"</mark>
+<i class="p">}</i></code></pre>
+<pre class="out-text"><samp><i class="bad">type_mismatch:</i>
+expected `u32`, found `str`
+main.blood:4:5</samp></pre>
+      </div>
+    </div>
+    <div role="tabpanel" id="p-test" aria-labelledby="t-test">
+      <p class="try">divided by 6 instead of 60. <span class="do">&ldquo;Blood: Test&rdquo; runs the tests, and shows both sides.</span></p>
+      <div class="pair">
+<pre><code><i class="k">pub fn</i> <i class="f">minutes</i><i class="p">(</i>seconds<i class="p">:</i> <i class="t">u32</i><i class="p">)</i> -&gt; <i class="t">u32</i> <i class="p">{</i>
+    seconds / <mark>6</mark>
+<i class="p">}</i>
+
+<i class="k">test</i> <i class="n">"two minutes"</i> <i class="p">{</i>
+    <i class="k">assert</i> <i class="f">minutes</i><i class="p">(</i><i class="n">120</i><i class="p">)</i> == <i class="n">2</i>
+<i class="p">}</i></code></pre>
+<pre class="out-text"><samp>clot.two minutes
+<i class="bad">assert failed</i> (main.blood:8)
+20 != 2</samp></pre>
+      </div>
+    </div>
+    <div role="tabpanel" id="p-run" aria-labelledby="t-run">
+      <p class="try">300 seconds are five minutes. <span class="do"><kbd>Ctrl+F5</kbd> runs the open file in a terminal.</span></p>
+      <div class="pair">
+<pre><code><i class="k">pub fn</i> <i class="f">main</i><i class="p">()</i>
+    <i class="k">needs</i> <i class="p">{</i> std<i class="p">.</i>sys<i class="p">.</i><i class="t">Stdio</i> <i class="p">}</i>
+    <i class="k">fails</i> <i class="p">{</i> std<i class="p">.</i>sys<i class="p">.</i><i class="t">IoError</i> <i class="p">}</i> <i class="p">{</i>
+    std<i class="p">.</i>sys<i class="p">.</i>Stdio<i class="p">.</i><i class="f">write_out</i><i class="p">(</i>
+        <i class="n">"${<mark>minutes(300)</mark>} minutes\n"</i>
+    <i class="p">)</i>?
+<i class="p">}</i></code></pre>
+<pre class="out-text"><samp>$ blood run
+5 minutes</samp></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="safe">
+  <div class="rail">
+    <h2>HARD TO LOSE WORK</h2>
+    <p>text you have not saved is copied about once a second. after a crash, the next start offers it back.</p>
+    <p>a save replaces the whole file in one step, so there is never half a file.</p>
+  </div>
+  <div class="body">
+    <p class="try js">a small copy of the idea, in this page. <span class="do">type something, then kill it.</span></p>
+    <div class="crash js">
+      <div class="crash-bar"><label for="draft">notes.txt, not saved</label><span id="copied"></span></div>
+      <div class="crash-text"><textarea id="draft" rows="5" spellcheck="false">remember to save this.
+i never do.</textarea><p id="gone" aria-hidden="true" hidden>the app is gone.</p></div>
+      <div class="crash-bar"><span id="fate" role="status"></span><button type="button" id="kill">kill the app</button></div>
+    </div>
+    <p class="note">we killed the real app 20 times in the middle of typing. at most 1.3 seconds of typing were lost, and nothing else.</p>
+  </div>
+</section>
+
+<section class="band" id="terminal">
+  <div class="rail">
+    <h2>FROM THE TERMINAL</h2>
+    <p>once installed, the command <code>bloody-code</code> works in every new terminal. the portable version has it in its folder <code>bin</code>.</p>
+  </div>
+  <div class="body commands">
+    <div><p>open this folder.</p><div class="box copy"><code>bloody-code .</code></div></div>
+    <div><p>open a file at a line.</p><div class="box copy"><code>bloody-code --goto src/main.blood:12</code></div></div>
+    <div><p>write Git&rsquo;s commit messages in it.</p><div class="box copy"><code>git config --global core.editor "bloody-code --wait"</code></div></div>
+  </div>
+</section>
+
+<section class="band" id="not-yet">
+  <div class="rail">
+    <h2>IS IT FOR YOU?</h2>
+    <p>it is a good editor for small and medium Blood projects. it can&rsquo;t take the place of VS Code for everything today.</p>
+    <p><a class="red" href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/docs/roadmap.md">the roadmap<svg class="out" aria-hidden="true"><use href="#out"/></svg></a></p>
+  </div>
+  <div class="body two">
+    <div><h3>it has</h3>
+      <ul><li>tabs, file tree and quick open</li><li>find and replace, folding, snippets</li><li>a terminal inside the window</li><li>dark and light colors</li><li>settings as a page and as a file</li><li>no telemetry: it sends nothing anywhere</li></ul></div>
+    <div class="missing"><h3>it is missing</h3>
+      <ul><li>search across files, several cursors and split editors, planned next</li><li>extensions, a debugger and a Git view</li><li>syntax colors for anything but Blood</li><li>shortcuts you can change</li><li>macOS</li><li>on Linux: saving a new tab (make files in the tree), deleting files, screen readers, and input methods under Wayland</li></ul></div>
+  </div>
+</section>
+
+<section class="band" id="download">
+  <div class="rail">
+    <h2>DOWNLOAD <span data-version>0.1.1</span></h2>
+    <p>free, under the MIT license. it needs an x64 processor with AVX2, which most have since about 2015.</p>
+    <p><a class="red" href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/docs/install.md">how to install, update and remove it<svg class="out" aria-hidden="true"><use href="#out"/></svg></a></p>
+  </div>
+  <div class="body">
+    <table class="files"><thead><tr><th scope="col">system</th><th scope="col">install it</th><th scope="col">or unpack and run</th></tr></thead><tbody>
+      <tr><th scope="row">Windows 10 and 11</th>
+        <td><a data-asset="windows-x64-setup.exe" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-windows-x64-setup.exe">setup .exe</a> <span data-size="windows-x64-setup.exe">2.8 MB</span></td>
+        <td><a data-asset="windows-x64-portable.zip" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-windows-x64-portable.zip">.zip</a> <span data-size="windows-x64-portable.zip">3.6 MB</span></td></tr>
+      <tr><th scope="row">Ubuntu 22.04, Debian 12 and newer</th>
+        <td><a data-asset="amd64.deb" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code_0.1.1_amd64.deb">.deb</a> <span data-size="amd64.deb">5.1 MB</span></td>
+        <td><a data-asset="linux-x64-portable.tar.gz" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-linux-x64-portable.tar.gz">.tar.gz</a> <span data-size="linux-x64-portable.tar.gz">6.7 MB</span></td></tr>
+      <tr><th scope="row">other Linux, glibc 2.35 or newer</th>
+        <td><a data-asset="linux-x64.tar.gz" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-linux-x64.tar.gz">.tar.gz with installer</a> <span data-size="linux-x64.tar.gz">6.7 MB</span></td>
+        <td><a data-asset="linux-x64-portable.tar.gz" href="https://github.com/youssuf-abdulaziz/bloody-code/releases/download/v0.1.1/bloody-code-0.1.1-linux-x64-portable.tar.gz">.tar.gz</a> <span data-size="linux-x64-portable.tar.gz">6.7 MB</span></td></tr>
+    </tbody></table>
+    <p class="note">each file has its SHA-256 beside it on the <a href="https://github.com/youssuf-abdulaziz/bloody-code/releases/latest">release page</a>. on Linux it also needs a Vulkan driver.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <svg aria-hidden="true"><use href="#mark"/></svg>
+  <p><a href="https://github.com/youssuf-abdulaziz/bloody-code">github</a> · <a href="https://github.com/youssuf-abdulaziz/bloody-code/issues">report a problem</a> · <a href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/CONTRIBUTING.md">take part</a> · <a href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/LICENSE">license</a> · <a href="https://blood-lang.org">blood-lang.org</a></p>
+  <p>Bloody Code is an independent project. it is not made or endorsed by Microsoft, and contains no code of VS Code.</p>
+</footer>
+<div class="grain" aria-hidden="true"></div>
+</div>
+</body>
+</html>

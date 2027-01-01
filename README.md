@@ -20,7 +20,7 @@ Bloody Code is young: this is version 0.1. There are no extensions, no search ac
 
 ## Download
 
-Get it from the [latest release](https://github.com/youssuf-abdulaziz/bloody-code/releases/latest). Every download contains the app and the `bloody-code` command for terminals.
+Get it from the [website](https://youssuf-abdulaziz.github.io/bloody-code/) or the [latest release](https://github.com/youssuf-abdulaziz/bloody-code/releases/latest). Every download contains the app and the `bloody-code` command for terminals.
 
 | System | Install it | Portable, without installing |
 |---|---|---|
