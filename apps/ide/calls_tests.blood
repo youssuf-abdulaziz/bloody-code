@@ -121,3 +121,55 @@ test "marks around words of a description are left out" {
     assert without_marks("*@param* `values` **All** of 2*3*@ *@") == "@param values All of 2*3*@ *@"
     assert without_marks("*@returns* a * b *@see* c") == "@returns a * b @see c"
 }
+
+test "a scrolled away call, a stopped server and another program take the box away" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        for way in 0u64..4u64 {
+            let text = "plus(|)\n"
+            for _ in 0u64..90u64 { text = "\n${text}\n" }
+            let b = calling(text)?
+            b.s.show_call(true)
+            let _ = b.rest()
+            b.sign(sign("plus(a)", 5, 6))
+            b.s.reveal_caret()
+            assert b.s.call_shows()
+            match way {
+                // Below the text that is in view, where a panel can be.
+                0 => { b.s.docs[0u64].vp.first_line = 0u64; assert !b.s.call_shows(); b.frame(); continue }
+                1 => { b.s.language.phase = .Failed }
+                2 => { b.keys("1"); let _ = b.rest(); b.s.call.sent_at = 0u64 }
+                _ => { b.s.in_front = true; assert b.s.goes_behind(false) }
+            }
+            let _ = b.s.want_call()
+            assert !b.s.call.is_live()
+        }
+    }
+}
+
+test "asking for a call says when there is none, and Escape calls it off" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = calling("plus(one|)\n")?
+        b.key(.Left, ui.Mods { shift: true })
+        b.key(.Space, ui.Mods { cmd: true, shift: true })
+        assert b.rest().contains("signatureHelp")
+        b.hear(.Nothing { id: b.s.call.asks[0u64].id })
+        assert b.s.status == NO_CALL
+        b.keys("x")
+        assert b.s.status == ""
+        b.keys("(")
+        let _ = b.rest()
+        b.key(.Escape, ui.Mods {})
+        assert !b.s.call.is_live() && b.sent().contains("cancelRequest")
+    }
+}
+
+test "the boxes stay inside of a small window" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let long = ""
+        for _ in 0u64..40u64 { long.push("many words ") }
+        let c = sign("plus(a)", 5, 6)
+        c.note = long.clone()
+        for part in call_notes(c, 226.0) { if part is .Text { text } { assert text.len() <= 4u64 + CALL_LINES * 28u64 } }
+        assert about_height([.Text { text: long.clone() }, .Code { text: "a\nb" }]) > 200.0
+    }
+}

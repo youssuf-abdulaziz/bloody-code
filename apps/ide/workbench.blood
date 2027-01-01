@@ -725,7 +725,7 @@ fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let waits = msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .EditorUp
     // Help goes away with anything but more of the same.
     if !(msg is .EditorHover { .. } || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorUp || msg is .EditorBlur || is_blur(msg)) { s.drop_help() }
-    if !keeps_suggest(msg) { s.close_suggest(); if s.status == NO_WORDS && !is_blur(msg) { s.status = "" } }
+    if !keeps_suggest(msg) { s.close_suggest(); if !is_blur(msg) { s.forget_nothing() } }
     // Whatever else the user does settles on the tab that is shown.
     if s.cycle is .Some(_) && !(msg is .CycleTab { .. } || msg is .EditorHover { .. } || msg is .EditorLeave || msg is .TookFocus { .. } || msg is .FocusPane { .. } || msg is .EditorBlur || is_blur(msg)) { s.cycle = .None }
     if s.prefs is .Some(_) && s.question is .None && leaves_prefs(msg) {
@@ -857,7 +857,7 @@ fn editor_input(mut s: App, msg: Msg) {
             s.refocus = true
             s.reveal_caret()
         }
-        .EndSnippet => { let i = s.active; s.docs[i].filling = .None }
+        .EndSnippet => { let i = s.active; s.docs[i].filling = .None; if s.call.sign is .None { s.close_call() } }
         .NextProblem { back } => s.next_problem(back)
         .Output { act } => s.log_act(act)
         .Tool { act } => { s.finish_composing(); s.end_edit(false); s.want_tool(act) }
@@ -901,13 +901,13 @@ fn editor_input(mut s: App, msg: Msg) {
         .Resolve { .. } if now() - s.bar_answered < DOUBLE_CLICK_NS => {}
         .Resolve { id, revert } => { s.finish_composing(); s.bar_answered = now(); s.requests.push(.Resolve { id, revert }) }
         .EditorKey { key, mods } => {
-            if s.status == NO_WORDS { s.status = "" }
+            s.forget_nothing()
             if s.suggest_key(key, mods) { return }
             editor_key(mut s, key, mods)
             if key is .Backspace { s.follow_suggest(false) } else { s.close_suggest() }
         }
         .EditorText { text } => {
-            if s.status == NO_WORDS { s.status = "" }
+            s.forget_nothing()
             s.type_keys(text)
             if text.len() > 0u64 && is_word_byte(text.byte(text.len() - 1u64)) { s.follow_suggest(true) } else { s.follow_mark(text) }
             s.follow_call(text)

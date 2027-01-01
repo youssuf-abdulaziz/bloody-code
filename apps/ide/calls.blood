@@ -6,8 +6,12 @@ namespace ide
 const ASK_CALL_AFTER_NS: u64 = 60_000_000u64
 /// Lines about the parameter and the function. The rest is cut off.
 const CALL_LINES: u64 = 5u64
-/// Characters that fit on a line of the box, and points for each of its lines.
-const CALL_CELLS: u64 = 68u64
+/// How long it rests in a long text, which is sent as a whole.
+const ASK_CALL_LONG_NS: u64 = 300_000_000u64
+const LONG_TEXT: u64 = 1_000_000u64
+/// How long an answer is waited for.
+const CALL_PATIENCE_NS: u64 = 5_000_000_000u64
+/// Points for each line of the box.
 const CALL_LINE_H: f32 = 20.0
 
 /// The call at the caret.
@@ -25,6 +29,8 @@ struct CallHelp {
     /// Questions that wait, and when they were asked.
     asks: Vec<OfferAsk> = []
     sent_at: u64 = 0
+    /// Somebody asked for it, and wants to hear when there is none.
+    asked: bool = false
 }
 
 fn CallHelp.is_live(c: CallHelp) -> bool { c.sign is .Some(_) || c.since is .Some(_) || c.asks.len() > 0u64 }
@@ -83,11 +89,17 @@ fn App.show_call(mut s: App, on: bool) {
     s.focus = .Editor
     s.refocus = true
     if s.docs[s.active].large || !s.has_signer("") { s.status = NO_CALL; return }
+    let i = s.active
+    if s.docs[i].anchor != s.docs[i].caret && s.docs[i].filling is .None { let to = s.docs[i].caret; s.docs[i].move_to(to, false) }
     s.reveal_caret()
     s.await_call("")
+    s.call.asked = true
 }
 
 const NO_CALL: str = "No help for a call here"
+
+/// Takes away what the status bar said about finding nothing.
+fn App.forget_nothing(mut s: App) { if s.status == NO_WORDS || s.status == NO_CALL { s.status = "" } }
 
 fn App.close_call(mut s: App) {
     if !s.call.is_live() { return }
@@ -109,14 +121,14 @@ fn App.want_call(mut s: App) -> bool {
     let d = s.docs[s.active]
     let (id, revision, caret, selects) = (d.id, d.buffer.revision(), d.caret, d.caret != d.anchor)
     // A place of a snippet is selected, and it is a parameter all the same.
-    let gone = s.call.doc != id || s.focus != .Editor || (selects && d.filling is .None) || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown
+    let gone = s.call.doc != id || s.focus != .Editor || (selects && d.filling is .None) || s.question is .Some(_) || s.pick is .Some(_) || s.prefs is .Some(_) || s.bar is .Some(_) || s.keys_shown || (s.call.asks.len() > 0u64 && now() - s.call.sent_at > CALL_PATIENCE_NS) || !s.has_signer("")
     if gone { let shown = s.call.sign is .Some(_); s.close_call(); return shown }
     if s.call.revision != revision || s.call.at != caret {
         let mark = if s.call.since is .Some(_) { s.call.mark.clone() } else { "" }
         s.await_call(mark)
     }
     let .Some(since) = s.call.since else { return false }
-    if now() - since < ASK_CALL_AFTER_NS { return false }
+    if now() - since < (if s.docs[s.active].buffer.byte_len() > LONG_TEXT { ASK_CALL_LONG_NS } else { ASK_CALL_AFTER_NS }) { return false }
     s.call.since = .None
     s.ask_calls()
     if s.call.asks.len() > 0u64 { return false }
@@ -164,11 +176,15 @@ fn App.take_call(mut s: App, id: u64, move sign: Option<ide_lsp.Signature>) -> b
         // The other server of a Vue file need not say more.
         s.drop_call_asks()
         s.call.sign = move sign
+        s.call.asked = false
         if s.status == NO_CALL { s.status = "" }
         return true
     }
     // The caret left the call, unless it is about to be asked again.
-    if s.call.asks.len() == 0u64 && s.call.since is .None { s.close_call() }
+    if s.call.asks.len() == 0u64 && s.call.since is .None {
+        if s.call.asked { s.status = NO_CALL }
+        s.close_call()
+    }
     true
 }
 
@@ -189,34 +205,45 @@ fn call_parts(c: ide_lsp.Signature, cells: u64) -> (str, str, str) {
     (front, name, back)
 }
 
-/// What is shown below the label: the parameter first.
-fn call_notes(c: ide_lsp.Signature) -> Vec<HelpPart> {
+/// What is shown below the label in a box of this width: the parameter first.
+fn call_notes(c: ide_lsp.Signature, w: f32) -> Vec<HelpPart> {
     let out: Vec<HelpPart> = []
     let lines = CALL_LINES
     for part in help_parts("${c.note}\n\n${c.doc}") {
         if lines == 0u64 { break }
         match part {
             .Rule => {}
-            .Code { text } => out.push(.Code { text: cut_text(text, CALL_CELLS, mut lines) })
-            .Text { text } => out.push(.Text { text: cut_text(text, 76u64, mut lines) })
+            .Code { text } => out.push(.Code { text: cut_text(text, cells_in(w, 7.8), mut lines) })
+            .Text { text } => out.push(.Text { text: cut_text(text, cells_in(w, 7.0), mut lines) })
         }
     }
     out
+}
+
+/// About how many characters fit in a box, without its edges.
+fn cells_in(w: f32, char_w: f32) -> u64 { (std.f32.max(w - 26.0, 80.0) / char_w).to_u64() }
+
+/// Whether the box has a place: the line of the call is in view.
+fn App.call_shows(s: App) -> bool {
+    let d = s.docs[s.active]
+    if s.call.sign is .None || s.call.doc != d.id || s.call.at.line >= d.buffer.line_count() { return false }
+    let row = d.row_of(s.call.at.line)
+    row >= d.vp.first_line && ide_editor.row_y(d.vp, row, s.metrics).to_f32() < s.editor_height()
 }
 
 /// The box goes above the line of the caret, and the list of names below it. At the top of the window it is the
 /// other way round, and then the list has the place while it is open.
 fn draw_call(s: App, c: ide_lsp.Signature, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let d = s.docs[s.active]
-    if s.call.doc != d.id || s.call.at.line >= d.buffer.line_count() || d.row_of(s.call.at.line) < d.vp.first_line { return }
+    if !s.call_shows() { return }
     let at = s.call.at
     let text = d.buffer.line(at.line)
     let col = if s.call.from.line == at.line { char_start_in(text, s.call.from.col) } else { char_start_in(text, at.col) }
     let y = MAIN_TOP + s.banner_height() + ide_editor.row_y(d.vp, d.row_of(at.line), s.metrics).to_f32()
-    let notes = call_notes(c)
+    let w = std.f32.min(HELP_W, std.f32.max(s.main_width() - 24.0, 0.0))
+    let notes = call_notes(c, w)
     let above = y >= MENU_BAR_H + 48.0 + (if notes.len() > 0u64 { CALL_LINES.to_f32() * CALL_LINE_H } else { 0.0 })
     if s.suggest.open && (s.suggest_place().0 < y) == above { return }
-    let w = std.f32.min(HELP_W, std.f32.max(s.main_width() - 24.0, 0.0))
     let x = s.main_left() + std.f32.max(ide_editor.caret_x(d.vp, s.gutter(), ide_editor.cell_at(text, col, d.tab_size), s.metrics).to_f32(), 0.0)
     x = std.f32.max(std.f32.min(x, s.width - w - 12.0), 0.0)
     let place = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -227,8 +254,7 @@ fn draw_call(s: App, c: ide_lsp.Signature, t: ide_theme.Theme, mut v: ui.View<Ms
     let note = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0) })
     let muted = v.style(ui.Style { font: ui.Font.sized(11.0, 0u8), color: .Some(color(t.text_muted)), pad: ui.Insets { left: 0.0, top: 3.0, right: 8.0, bottom: 2.0 } })
     let edges = if above { ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } } else { ui.Insets { left: x, top: y + s.metrics.line_height.to_f32() + 2.0, right: 0.0, bottom: 0.0 } }
-    // Fewer characters fit when the window is narrow.
-    let (front, name, back) = call_parts(c, std.num.min<u64>(CALL_CELLS, std.num.max<u64>((w / 8.0).to_u64(), 12u64) - 4u64))
+    let (front, name, back) = call_parts(c, cells_in(w, 7.8))
     v.col("call", ui.Box { w: .Fill, h: if above { .Fixed { pt: std.f32.max(y - 2.0, 0.0) } } else { .Fill }, pad: edges, justify: if above { .End } else { .Start }, style: place }) { mut v =>
         v.col("panel", ui.Box { w: if notes.len() > 0u64 { .Fixed { pt: w } } else { .Hug }, h: .Hug, gap: 2.0, style: panel }) { mut v =>
             v.row("label", ui.Box { w: .Hug, h: .Hug }) { mut v =>

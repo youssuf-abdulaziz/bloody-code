@@ -348,11 +348,15 @@ priv fn short_note(text: str) -> str {
     if line.len() <= MAX_NOTE { line } else { "${line[..std.text.floor_char_boundary(line, MAX_NOTE)]}…" }
 }
 
-priv fn read_doc(c: std.json.Cursor) -> str fails { std.json.Bad } {
+/// A description, or nothing when it cannot be read.
+priv fn read_doc(c: std.json.Cursor) -> str {
     let out = ""
-    if c.opt_field("documentation")? is .Some(doc) { read_marked(doc, mut out)? }
+    try { if c.opt_field("documentation")? is .Some(doc) { read_marked(doc, mut out)? } } catch { std.json.Bad { .. } => return "" }
     without_pictures(out)
 }
+
+/// A text that the rest does not depend on.
+priv fn read_extra(c: std.json.Cursor, name: str) -> str { c.str_or(name, "") ?? "" }
 
 priv fn read_item(c: std.json.Cursor) -> Item fails { std.json.Bad } {
     let label = c.field("label")?.as_str()?
@@ -366,7 +370,7 @@ priv fn read_item(c: std.json.Cursor) -> Item fails { std.json.Bad } {
     let from = if c.opt_field("labelDetails")? is .Some(more) { more.str_or("description", "")? } else { "" }
     Item {
         kind: c.u64_or("kind", 0u64)?
-        note: short_note(if from.len() > 0u64 { from } else { c.str_or("detail", "")? })
+        note: short_note(if from.len() > 0u64 { from } else { read_extra(c, "detail") })
         text
         snippet: c.u64_or("insertTextFormat", 1u64)? == 2u64
         filter: c.str_or("filterText", label)?
@@ -374,8 +378,8 @@ priv fn read_item(c: std.json.Cursor) -> Item fails { std.json.Bad } {
         over
         edits: if c.opt_field("additionalTextEdits")? is .Some(list) { read_edits(list)? } else { [] }
         more: if c.opt_field("command")? is .Some(command) { command.str_or("command", "")? == "editor.action.triggerSuggest" } else { false }
-        detail: c.str_or("detail", "")?
-        doc: read_doc(c)?
+        detail: read_extra(c, "detail")
+        doc: read_doc(c)
         raw: std.text.from_utf8_lossy(c.raw()?)
         label
     }
@@ -398,7 +402,7 @@ priv fn read_completes(can: std.json.Cursor) -> Option<Completes> fails { std.js
     let .Some(c) = can.opt_field("completionProvider")? else { return .None }
     if !(c.kind()? is .Object) { return .None }
     let marks: Vec<str> = []
-    if c.opt_field("triggerCharacters")? is .Some(found) { let list = found; while list.next_elem()? is .Some(one) { marks.push(one.as_str()?) } }
+    read_marks(c, "triggerCharacters", mut marks)?
     let resolves = if c.opt_field("resolveProvider")? is .Some(r) { std.text.from_utf8_lossy(r.raw()?) == "true" } else { false }
     .Some(Completes { marks, resolves })
 }
@@ -407,7 +411,7 @@ priv fn read_marks(from: std.json.Cursor, name: str, mut out: Vec<str>) fails { 
     let .Some(found) = from.opt_field(name)? else { return }
     if !(found.kind()? is .Array) { return }
     let list = found
-    while list.next_elem()? is .Some(one) { let mark = one.as_str()?; if !out.contains(mark) { out.push(mark) } }
+    while list.next_elem()? is .Some(one) { if one.kind()? is .Str { let mark = one.as_str()?; if !out.contains(mark) { out.push(mark) } } }
 }
 
 /// The marks after which a server wants to be asked how a function is called.
@@ -419,9 +423,10 @@ priv fn read_signs(can: std.json.Cursor) -> Option<Vec<str>> fails { std.json.Ba
     .Some(marks)
 }
 
-/// A number that may be missing, or stand for nothing, as -1 does.
-priv fn read_count(c: std.json.Cursor, name: str) -> Option<u64> {
-    try { c.opt_u64(name)? } catch { std.json.Bad { .. } => .None }
+/// Which one a server names, when it does. What is not a number, as -1 and null are not here, stands for none.
+priv fn read_choice(c: std.json.Cursor, name: str) -> Option<u64> fails { std.json.Bad } {
+    let .Some(found) = c.get_field(name)? else { return .None }
+    .Some(try { found.as_u64()? } catch { std.json.Bad { .. } => std.u64.MAX })
 }
 
 /// The byte after `units` UTF-16 units of a text.
@@ -443,7 +448,11 @@ priv fn read_parameter(sign: std.json.Cursor, label: str, index: u64) -> (u64, u
     let list = found
     let n = 0u64
     // Names before the bracket are not parameters.
-    let behind = (label.find("(") ?? 0u64) + (if label.contains("(") { 1u64 } else { 0u64 })
+    let behind = 0u64
+    // Some labels begin with what it is, as in "(method) f(a)".
+    if label.starts_with("(") { behind = label.find(")") ?? 0u64 }
+    behind += label[behind..].find("(") ?? 0u64
+    if behind < label.len() && label.byte(behind) == '(' { behind += 1u64 }
     while list.next_elem()? is .Some(one) {
         let named = one.field("label")?
         let (from, to) = (0u64, 0u64)
@@ -456,7 +465,7 @@ priv fn read_parameter(sign: std.json.Cursor, label: str, index: u64) -> (u64, u
             if ends.next_elem()? is .Some(b) { to = byte_after(label, b.as_u64()?) }
         }
         if n == index {
-            return (from, std.num.max<u64>(from, to), read_doc(one)?)
+            return (from, std.num.max<u64>(from, to), read_doc(one))
         }
         n += 1u64
     }
@@ -465,7 +474,7 @@ priv fn read_parameter(sign: std.json.Cursor, label: str, index: u64) -> (u64, u
 
 priv fn read_called(id: u64, c: std.json.Cursor, from: std.json.Cursor) -> Event fails { std.json.Bad } {
     let count = 0u64
-    let wanted = read_count(c, "activeSignature") ?? 0u64
+    let wanted = read_choice(c, "activeSignature")? ?? 0u64
     let first: Option<std.json.Cursor> = .None
     let picked: Option<std.json.Cursor> = .None
     let list = from
@@ -477,9 +486,10 @@ priv fn read_called(id: u64, c: std.json.Cursor, from: std.json.Cursor) -> Event
     let index = if picked is .Some(_) { wanted } else { 0u64 }
     let .Some(sign) = (if picked is .Some(_) { picked } else { first }) else { return .Nothing { id } }
     let label = sign.field("label")?.as_str()?
-    let active = read_count(sign, "activeParameter") ?? read_count(c, "activeParameter") ?? 0u64
-    let (start, end, note) = read_parameter(sign, label, active)?
-    .Called { id, sign: Signature { label, from: start, to: end, note, doc: read_doc(sign)?, index, count } }
+    let active = read_choice(sign, "activeParameter")? ?? read_choice(c, "activeParameter")? ?? 0u64
+    // The label helps without it too.
+    let (start, end, note) = try { read_parameter(sign, label, active)? } catch { std.json.Bad { .. } => (0u64, 0u64, "") }
+    .Called { id, sign: Signature { label, from: start, to: end, note, doc: read_doc(sign), index, count } }
 }
 
 priv fn read_result(id: u64, c: std.json.Cursor) -> Event fails { std.json.Bad } {
@@ -509,7 +519,7 @@ priv fn read_result(id: u64, c: std.json.Cursor) -> Event fails { std.json.Bad }
     }
     if c.opt_field("signatures")? is .Some(list) && list.kind()? is .Array { return read_called(id, c, list)? }
     // An item that was asked about.
-    if c.opt_field("label")? is .Some(_) { return .Chosen { id, edits: if c.opt_field("additionalTextEdits")? is .Some(list) { read_edits(list)? } else { [] }, detail: c.str_or("detail", "")?, doc: read_doc(c)? } }
+    if c.opt_field("label")? is .Some(_) { return .Chosen { id, edits: if c.opt_field("additionalTextEdits")? is .Some(list) { read_edits(list)? } else { [] }, detail: read_extra(c, "detail"), doc: read_doc(c) } }
     if c.opt_field("isIncomplete")? is .Some(more) && c.opt_field("items")? is .Some(items) && items.kind()? is .Array { return read_items(id, std.text.from_utf8_lossy(more.raw()?) == "true", items)? }
     if c.opt_field("items")? is .Some(items) && items.kind()? is .Array { return .Report { id, problems: read_problem_list(items)? } }
     if c.opt_field("contents")? is .Some(contents) {

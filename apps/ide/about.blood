@@ -24,6 +24,14 @@ struct About {
 /// Whether the box waits for something to show.
 fn About.is_due(a: About) -> bool { a.since is .Some(_) || (a.ask is .Some(_) && now() - a.sent_at < EAGER_NS) }
 
+/// `name_of`, and which one it is of those that look the same.
+fn Suggest.entry_name(g: Suggest, at: u64) -> str {
+    let name = g.name_of(at)
+    let n = 0u64
+    for k in 0u64..std.num.min<u64>(at, g.list.len()) { if g.list[k] == g.list[at] && g.name_of(k) == name { n += 1u64 } }
+    "${name}\n${n}"
+}
+
 /// Calls off the question that waits.
 fn App.drop_about(mut s: App) {
     if std.mem.take(mut s.about.ask) is .Some(a) {
@@ -41,7 +49,7 @@ fn App.want_about(mut s: App) -> bool {
         s.drop_about()
         return true
     }
-    let name = s.suggest.name_of(at)
+    let name = s.suggest.entry_name(at)
     let index = s.suggest.rows[at]
     if name != s.about.name {
         s.drop_about()
@@ -83,10 +91,17 @@ fn App.take_about(mut s: App, id: u64, detail: str, doc: str) -> bool {
     true
 }
 
+/// About how high the box is.
+fn about_height(parts: Vec<HelpPart>) -> f32 {
+    let lines = 0u64
+    for p in parts { if p is .Code { text } | .Text { text } { for line in text.split("\n") { lines += 1u64 + line.len() / (if p is .Code { .. } { 40u64 } else { 46u64 }) } } }
+    lines.to_f32() * 18.0 + parts.len().to_f32() * 6.0 + 18.0
+}
+
 /// What the box has to say that the list does not: how the entry is declared, and its description.
 fn App.about_parts(s: App) -> Vec<HelpPart> {
     let out: Vec<HelpPart> = []
-    if s.about.name.len() == 0u64 || s.about.name != s.suggest.name_of(s.suggest.at) { return out }
+    if s.about.name.len() == 0u64 || s.about.name != s.suggest.entry_name(s.suggest.at) { return out }
     let lines = ABOUT_LINES
     let detail = s.about.detail.trim().clone()
     if detail.len() > 0u64 && (s.about.doc.len() > 0u64 || detail != s.suggest.note(s.suggest.at)) { out.push(.Code { text: cut_text(detail, 40u64, mut lines) }) }
@@ -109,12 +124,15 @@ fn draw_about(s: App, t: ide_theme.Theme, mut v: ui.View<Msg>) {
     let left = if x + w + 4.0 + ABOUT_W <= s.width { x + w + 4.0 } else if x >= ABOUT_W + 4.0 { x - ABOUT_W - 4.0 } else { return }
     let (top, rows) = s.suggest_place()
     let under = top >= MAIN_TOP + s.banner_height() + ide_editor.row_y(s.docs[s.active].vp, s.docs[s.active].row_of(s.suggest.start.line), s.metrics).to_f32()
+    // It can be higher than the list, and then it goes past the line that is written.
+    let high = about_height(parts)
+    let start = std.f32.max(std.f32.min(top, s.height - STATUS_H - high), 0.0)
+    let bottom = std.f32.min(std.f32.max(top + suggest_height(rows), high), s.height - STATUS_H)
     let place = v.style(ui.Style { overlay: true, blocks_input: false })
     let panel = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true, bg: .Some(color(t.raised)), border_w: 1.0, border: .Some(color(t.border_strong)), radius: 6.0, pad: ui.Insets.xy(12.0, 8.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
     let code = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MONO), color: .Some(color(t.text_primary)), pad: ui.Insets.xy(0.0, 2.0) })
     let text = v.style(ui.Style { font: ui.Font.sized(12.5, 0u8), color: .Some(color(t.text_secondary)), pad: ui.Insets.xy(0.0, 2.0) })
-    // Beside the list, and away from the line that is written.
-    v.col("about", ui.Box { w: .Fill, h: if under { .Fill } else { .Fixed { pt: top + suggest_height(rows) } }, pad: ui.Insets { left, top: if under { top } else { 0.0 }, right: 0.0, bottom: 0.0 }, justify: if under { .Start } else { .End }, style: place }) { mut v =>
+    v.col("about", ui.Box { w: .Fill, h: if under { .Fill } else { .Fixed { pt: bottom } }, pad: ui.Insets { left, top: if under { start } else { 0.0 }, right: 0.0, bottom: 0.0 }, justify: if under { .Start } else { .End }, style: place }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed { pt: ABOUT_W }, h: .Hug, gap: 2.0, style: panel }) { mut v =>
             for i in 0u64..parts.len() {
                 let shown = if parts[i] is .Code { text } | .Text { text } { text.clone() } else { "" }

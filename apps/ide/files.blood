@@ -253,14 +253,15 @@ fn App.text_room(s: App) -> (f32, f32, f32, f32) {
     if right <= s.main_left() || bottom <= free { (0.0, 0.0, 0.0, 0.0) } else { (s.main_left(), free, right, bottom) }
 }
 
-/// Closes the suggestions when the user goes to another program, maybe to drag something from there. Returns
-/// whether they were open.
+/// Closes the suggestions and the help for a call when the user goes to another program, maybe to drag something
+/// from there. Returns whether something was open.
 fn App.goes_behind(mut s: App, in_front: bool) -> bool {
     let left = s.in_front && !in_front
     s.in_front = in_front
     if !left { return false }
-    let open = s.suggest.open
+    let open = s.suggest.open || s.call.sign is .Some(_)
     s.close_suggest()
+    s.close_call()
     open
 }
 

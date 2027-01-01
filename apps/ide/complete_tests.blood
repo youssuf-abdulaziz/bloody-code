@@ -503,3 +503,20 @@ test "the box beside the list says what the chosen entry is" {
         assert b.seen() == "const list = [1]\nlist.map|\n" && b.s.about.name == "" && b.s.chosen.len() == 1u64
     }
 }
+
+test "entries that look the same have descriptions of their own" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = listing("|\n", [])?
+        b.keys("m")
+        let _ = b.pause()
+        let (x, y) = (offered("map", "map"), offered("map", "map"))
+        x.doc = "First."
+        y.doc = "Second."
+        b.offer(false, [x, y])
+        let _ = b.ponder()
+        assert b.s.about_parts() == [HelpPart.Text { text: "First." }]
+        b.key(.Down, ui.Mods {})
+        let _ = b.ponder()
+        assert b.s.about_parts() == [HelpPart.Text { text: "Second." }]
+    }
+}

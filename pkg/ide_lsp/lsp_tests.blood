@@ -251,6 +251,12 @@ test "how a function is called" {
     // Behind the last parameter, or with none, nothing is marked.
     assert read_sign("{\"signatures\":[{\"label\":\"f(a)\",\"parameters\":[{\"label\":\"a\"}]}],\"activeParameter\":5,\"activeSignature\":7}") is .Some(c) && c.to == c.from && c.index == 0u64
     assert read_sign("{\"signatures\":[{\"label\":\"f()\"}],\"activeParameter\":-1,\"activeSignature\":null}") is .Some(_)
+    assert read_sign("{\"signatures\":[{\"label\":\"f(a)\",\"parameters\":[{\"label\":\"a\"}],\"activeParameter\":null}]}") is .Some(d) && d.to == d.from
+    assert read_sign("{\"signatures\":[{\"label\":\"(method) f(d: x)\",\"parameters\":[{\"label\":\"d\"}]}]}") is .Some(e) && e.from == 11u64
+    // What cannot be read does not take the rest along.
+    assert read_sign("{\"signatures\":[{\"label\":\"f(a)\",\"documentation\":{\"value\":7},\"parameters\":[{}]}]}") is .Some(f) && f.to == 0u64 && f.doc == ""
+    assert Event.read("{\"id\":9,\"result\":[{\"label\":\"c\",\"detail\":7,\"documentation\":{\"value\":7}}]}")? is .Items { items: list, .. } && list.len() == 1u64
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"signatureHelpProvider\":{\"triggerCharacters\":[7,\"(\"]},\"completionProvider\":{\"triggerCharacters\":[null,\".\"]}}}}")? is .Ready { signs: .Some(k), completes: .Some(o), .. } && k == ["("] && o.marks == ["."]
     assert read_sign("{\"signatures\":[]}") is .None && read_sign("null") is .None
     assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\"]}}}}")? is .Ready { signs: .Some(m), .. } && m == ["("]
 }
