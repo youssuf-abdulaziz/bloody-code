@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 0.1.1 (2027-01-01)
 
 - **Safety:** on Windows a saved file keeps its own access rules and its hidden flag. When that is not possible, the app asks before it saves.
 - **Editor:** the text cursor blinks. It stands still while you type or move it, and turns pale when the keyboard is somewhere else. `editor.cursorBlinking` and `editor.cursorStyle` change that.
