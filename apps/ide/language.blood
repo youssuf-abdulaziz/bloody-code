@@ -124,6 +124,8 @@ struct Language {
     beside: Vec<str> = []
     /// The folders where that was looked for since it started.
     searched: Vec<str> = []
+    /// What a Vue file needs that was not found.
+    lack: str = ""
     /// Questions of Vue's server that it was handed: our number, theirs, and which run of Vue's server asked.
     forwarded: Vec<(u64, str, u64)> = []
     /// It said something about problems by itself since it started.
@@ -603,7 +605,7 @@ fn App.go_to_definition(mut s: App, at: ide_text.Position) {
     if s.docs[i].large { s.status = "Going to a definition is off in large files"; return }
     if s.docs[i].lane() is .None { s.status = "No language server is known for this file"; return }
     let .Some(asked) = s.ask_about(word.start) else {
-        s.status = if s.lacks_vue() { vue_hint() } else if !s.serves(i) { "The language server is still starting" } else { match s.language.phase { .Starting => "The ${s.language.title()} is still starting", .Waiting | .Failed => s.language.why.clone(), _ => "The ${s.language.title()} does not know this file" } }
+        s.status = if s.lacks_vue() { s.language.lack.clone() } else if !s.serves(i) { "The language server is still starting" } else { match s.language.phase { .Starting => "The ${s.language.title()} is still starting", .Waiting | .Failed => s.language.why.clone(), _ => "The ${s.language.title()} does not know this file" } }
         return
     }
     if s.language.jump is .Some(old) { s.language.say(ide_lsp.cancel(old.id)) }

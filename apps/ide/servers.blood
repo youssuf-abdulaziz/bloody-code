@@ -227,13 +227,17 @@ struct Package {
     version: str = ""
 }
 
-/// The first number of an npm package's version, or 0.
-fn major_of(package: str) -> u64 needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(join_path(package, "package.json")) ?? return 0u64
-    let found = (std.json.decode<Package>(text) ?? return 0u64).version
-    let n = 0u64
-    for i in 0u64..std.num.min<u64>(found.len(), 6u64) { if is_digit(found.byte(i)) { n = n * 10u64 + (found.byte(i) - '0').to_u64() } else { break } }
-    n
+/// The first two numbers of an npm package's version, or zeros.
+fn version_of(package: str) -> (u64, u64) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(join_path(package, "package.json")) ?? return (0u64, 0u64)
+    let found = (std.json.decode<Package>(text) ?? return (0u64, 0u64)).version
+    let numbers = [0u64, 0u64]
+    let on = 0u64
+    for i in 0u64..std.num.min<u64>(found.len(), 12u64) {
+        let b = found.byte(i)
+        if b == '.' && on == 0u64 { on = 1u64 } else if is_digit(b) { numbers[on] = numbers[on] * 10u64 + (b - '0').to_u64() } else { break }
+    }
+    (numbers[0], numbers[1])
 }
 
 /// TypeScript's server with what makes it know Vue, for a Vue file or a project that uses Vue. `own` are the
@@ -249,9 +253,13 @@ fn find_vue(node: str, path: str, own: Vec<str>, everywhere: Vec<str>) -> Option
     for modules in all {
         let plugin = below(modules, VUE_PACKAGE)
         let server = below(plugin, "bin/vue-language-server.js")
-        if !is_file(server) || major_of(plugin) < VUE_VERSION { continue }
+        if !is_file(server) || version_of(plugin).0 < VUE_VERSION { continue }
         let options = "{${use_typescript(typescript)},\"plugins\":[{\"name\":\"@vue/typescript-plugin\",\"location\":${std.json.encode(plugin)},\"languages\":[\"vue\"],\"configNamespace\":\"typescript\"}]}"
-        return .Some(Launcher { program: node.clone(), args: [script, "--stdio"], options, beside: [node.clone(), server, "--stdio", "--tsdk=${typescript}"] })
+        let beside: Vec<str> = [node.clone(), server, "--stdio"]
+        // With an older one Vue's server fails for every file. By itself it takes the one it was installed with.
+        let (major, minor) = version_of(folder_of(typescript))
+        if major > 5u64 || (major == 5u64 && minor >= 3u64) { beside.push("--tsdk=${typescript}") }
+        return .Some(Launcher { program: node.clone(), args: [script, "--stdio"], options, beside })
     }
     .None
 }
@@ -433,15 +441,17 @@ fn App.serves(s: App, i: u64) -> bool {
 
 fn Language.knows_vue(l: Language) -> bool { l.lane == VUE_LANE || l.beside.len() > 0u64 }
 
-/// Whether a Vue file is shown, and TypeScript's server is there without what makes it know Vue.
-fn App.lacks_vue(s: App) -> bool { s.docs[s.active].is_vue() && s.language.lane == TYPESCRIPT_LANE && (s.language.phase == .Ready || (s.language.phase == .Failed && !s.language.refused)) && !s.language.knows_vue() }
+/// Whether a Vue file is shown, and TypeScript's server runs without what makes it know Vue.
+fn App.lacks_vue(s: App) -> bool { s.docs[s.active].is_vue() && s.language.lane == TYPESCRIPT_LANE && s.language.phase == .Ready && !s.language.knows_vue() }
 
 /// Why a Vue file gets no help from TypeScript's server.
-fn vue_hint() -> str { "Vue needs version 3 of its language server, and TypeScript before version 7 in the project. To get the server: ${install_hint(VUE_LANE)}" }
+fn vue_hint() -> str { "Vue needs version 3 of its language server, and TypeScript 5.3 to 6 in the project. To get the server: ${install_hint(VUE_LANE)}" }
 
 /// Runs Vue's server beside TypeScript's while a Vue file is shown, and asks it for the outline.
 fn App.tend_vue(mut s: App) needs { std.sys.Fs, std.sys.Env } {
-    if s.lacks_vue() { s.look_for_vue() }
+    // One that did not start for another file can be found for this one.
+    let failed = s.language.phase == .Failed && !s.language.refused && s.language.lane == TYPESCRIPT_LANE && s.docs[s.active].is_vue() && !s.language.knows_vue()
+    if s.lacks_vue() || failed { s.look_for_vue() }
     if s.language.lane != TYPESCRIPT_LANE || s.language.phase != .Ready || !s.language.knows_vue() || !s.docs[s.active].is_vue() { return }
     let root = s.language.root.clone()
     let at: Option<u64> = .None
@@ -462,7 +472,9 @@ fn App.look_for_vue(mut s: App) needs { std.sys.Fs, std.sys.Env } {
     s.language.searched.push(folder)
     let real = std.sys.Fs.resolve(s.language.root) ?? ""
     if real.len() > 0u64 && vue_for(s.shown_in(real), real) is .Some(_) { let root = s.language.root.clone(); s.start_language(root); return }
-    if first { s.status = vue_hint() }
+    if s.language.phase != .Ready { return }
+    s.language.lack = if std.sys.which("node", .BinaryOnly) is .None { "Vue's language server needs Node.js, which was not found" } else { vue_hint() }
+    if first { s.status = s.language.lack.clone() }
 }
 
 /// Hands questions of Vue's server, which is in use now, to TypeScript's.

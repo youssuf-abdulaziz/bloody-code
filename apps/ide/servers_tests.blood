@@ -339,7 +339,7 @@ test "Vue's server runs beside TypeScript's, and asks it through the app" {
         b.s.open_path("/web/src/c.vue")
         // TypeScript 7 runs here, which cannot learn Vue.
         let _ = b.s.tend_language()
-        assert b.s.status == vue_hint() && !b.sent().contains("c.vue") && b.s.others.len() == 1u64
+        assert b.s.status.contains("needs Node.js") && b.s.symbols_message() == b.s.status && !b.sent().contains("c.vue") && b.s.others.len() == 1u64
         b.s.language.beside = ["node", "vue.js", "--stdio"]
         let _ = b.s.tend_language()
         assert b.sent().contains("\"languageId\":\"vue\"")
@@ -394,6 +394,9 @@ test "what makes TypeScript's server know Vue is found, and both servers use the
         let .Some(found) = find_vue("node", "/web/shop/a.ts", own, []) else { assert false; return }
         assert found.options.replace("\\\\", "/").contains("\"path\":\"/web/shop/node_modules/typescript/lib/tsserver.js\"")
         assert found.beside.len() == 4u64 && found.beside[3].replace("\\", "/") == "--tsdk=/web/shop/node_modules/typescript/lib"
+        // Vue's server cannot use one before 5.3, but TypeScript's can.
+        put_file("/web/shop/node_modules/typescript/package.json", "{\"version\":\"5.2.2\"}")?
+        assert find_vue("node", "/web/shop/a.ts", own, []) is .Some(old) && old.beside.len() == 3u64 && old.options == found.options
         // A project without Vue is left alone, but a Vue file is always one.
         let none: Vec<str> = ["/web/node_modules"]
         assert find_vue("node", "/web/a.ts", none, own) is .None
@@ -413,7 +416,10 @@ test "a Vue file brings its project's servers, whichever file was shown first" {
         put_file(if std.os.target() is .Windows { "/bin/node.exe" } else { "/bin/node" }, "")?
         let _ = b.s.tend_language()
         b.hear(.Ready { utf8: false, version: "", pulls: true })
-        assert !b.s.language.knows_vue()
+        put_file("/web/lone/d.vue", "")?
+        b.s.open_path("/web/lone/d.vue")
+        let _ = b.s.tend_language()
+        assert !b.s.language.knows_vue() && b.s.status == vue_hint()
         b.s.open_path("/web/shop/src/c.vue")
         let _ = b.s.tend_language()
         assert b.s.language.knows_vue() && b.s.language.phase == .Starting && b.starts().len() == 2u64
