@@ -1,0 +1,337 @@
+namespace ide_syntax
+
+// Which language colors which part of a file.
+
+@derive(Copy, Eq, Show)
+enum Kind {
+    /// One that `syntax` knows, or none.
+    Known,
+    Code,
+    Style,
+    Html,
+    Xml,
+    /// Markup with expressions in `{{ }}` and in some attributes.
+    Vue,
+    Php,
+    /// Svelte and Astro: markup with expressions in single braces.
+    Braces,
+    /// Lines of `name = value`.
+    Ini,
+}
+
+/// What a line belongs to.
+@derive(Copy, Eq, Show)
+pub enum Part {
+    /// The language of the file itself.
+    Own,
+    Markup,
+    Script,
+    Style,
+    Php,
+}
+
+/// Where in the markup.
+@derive(Copy, Eq, Show)
+enum Place {
+    Text,
+    Comment,
+    Cdata,
+    /// Inside of `<name ...>`.
+    Tag,
+    /// The value of an attribute, until `end`.
+    Value,
+    /// Code in the value of an attribute or in braces, until `end`.
+    Expression,
+}
+
+/// What a tag that is being read opens.
+@derive(Copy, Eq, Show)
+enum Opens { Nothing, Script, Style }
+
+/// A lexer with everything that one line leaves for the next.
+@derive(Eq)
+pub struct Lexer {
+    priv kind: Kind = .Known
+    priv part: Part = .Own
+    /// What PHP interrupted.
+    priv back: Part = .Markup
+    priv place: Place = .Text
+    priv end: u8 = 0
+    priv opens: Opens = .Nothing
+    /// The language of the next script, as its attributes say, and whether a style has more than CSS.
+    priv script: u8 = 0
+    /// The open braces of an expression, and whether it is in a tag.
+    priv braces: u8 = 0
+    priv in_tag: bool = false
+    priv more: bool = false
+    priv tongue: Tongue = .Php
+    priv code: Code = Code {}
+    priv style: Style = Style {}
+    /// Markdown: the text, or the code in it with the mark and how long it is.
+    priv text: bool = false
+    priv fence: u8 = 0
+    priv fence_len: u8 = 0
+    priv first: bool = false
+    /// 1 before the first line of a file or block that may choose its language, 2 between the `---` of Astro.
+    priv border: u8 = 0
+    priv known: syntax.Lexer
+}
+
+fn plain() -> Lexer { Lexer { known: syntax.start("") } }
+
+fn mixed_lexer(kind: Kind) -> Lexer { let l = plain(); l.kind = kind; if kind != .Ini { l.part = .Markup }; l }
+
+fn code_lexer(t: Tongue) -> Lexer { let l = plain(); l.kind = .Code; l.tongue = t; l }
+
+fn style_lexer(more: bool) -> Lexer { let l = plain(); l.kind = .Style; l.more = more; l }
+
+/// The name that `syntax` has for a language, by another name or extension of it.
+fn known_name(name: str) -> str {
+    match name {
+        "javascriptreact" => "jsx"
+        "typescriptreact" => "tsx"
+        "pyi" | "pyw" => "py"
+        "jsonl" | "ndjson" | "webmanifest" | "geojson" | "ipynb" | "map" => "json"
+        "shellscript" | "bashrc" | "zshrc" | "profile" | "dockerfile" => "sh"
+        "ino" | "c++" | "hh" => "cpp"
+        "objective-cpp" => "objc"
+        _ => name.clone()
+    }
+}
+
+/// A lexer for a language, by the extension of its files or the name that VS Code has for it.
+pub fn start(language: str) -> Lexer {
+    let name = language.trim().lower()
+    match name {
+        "html" | "htm" | "xhtml" | "shtml" | "hbs" | "handlebars" | "ejs" => mixed_lexer(.Html)
+        "svelte" => mixed_lexer(.Braces)
+        "astro" => { let l = mixed_lexer(.Braces); l.border = 1u8; l }
+        "ini" | "cfg" | "conf" | "env" | "properties" | "editorconfig" | "dotenv" => mixed_lexer(.Ini)
+        "makefile" | "mk" | "mak" => code_lexer(.Make)
+        "xml" | "svg" | "xsd" | "xsl" | "xslt" | "xaml" | "csproj" | "fsproj" | "vbproj" | "props" | "targets" | "plist" | "rss" | "atom" | "wsdl" | "resx" => mixed_lexer(.Xml)
+        "vue" => mixed_lexer(.Vue)
+        "php" | "phtml" | "php3" | "php4" | "php5" | "php7" | "php8" | "phps" => mixed_lexer(.Php)
+        "css" | "pcss" | "postcss" => style_lexer(false)
+        "scss" | "less" => style_lexer(true)
+        "sass" => { let l = style_lexer(true); l.style.lines = true; l }
+        "go" | "golang" => code_lexer(.Go)
+        "java" | "jav" => code_lexer(.Java)
+        "cs" | "csharp" | "c#" | "csx" => code_lexer(.CSharp)
+        "rb" | "ruby" | "rake" | "gemspec" | "ru" => code_lexer(.Ruby)
+        "dart" => code_lexer(.Dart)
+        "scala" | "sc" | "sbt" => code_lexer(.Scala)
+        "groovy" | "gradle" | "gvy" => code_lexer(.Groovy)
+        "lua" => code_lexer(.Lua)
+        "ps1" | "psm1" | "psd1" | "powershell" | "pwsh" => code_lexer(.PowerShell)
+        "md" | "markdown" | "mdx" | "mdown" | "mkd" => { let l = plain(); l.text = true; l.first = true; l }
+        _ => { let l = plain(); l.known = syntax.start(known_name(name)); l }
+    }
+}
+
+/// The names of `script`.
+fn script_name(script: u8) -> str { match script { 1u8 => "ts", 2u8 => "jsx", 3u8 => "tsx", 4u8 => "json", 5u8 => "", _ => "js" } }
+
+/// Stands for indented Sass in `script`.
+const SASS: u8 = 6u8
+
+/// How a line ends, for what is typed at its end.
+@derive(Copy, Eq, Show)
+pub enum Ending {
+    /// No string or comment is open.
+    Closed,
+    /// A string or a comment goes on in the next line.
+    Open,
+    /// The same, and blanks in front of the next line do no harm.
+    Indented,
+    /// A string has no closing quote, but does not go on.
+    Cut,
+    /// As `Closed` or as `Cut`.
+    Unknown,
+}
+
+fn known_ending(k: syntax.Lexer) -> Ending { if k.state() is .Normal { .Unknown } else { .Open } }
+
+fn Code.ending(c: Code, t: Tongue) -> Ending {
+    match c.open { .Nothing => .Closed, .Cut => .Cut, .Here | .Group => .Indented, .Triple => if t == .CSharp || t == .Java { .Indented } else { .Open }, _ => .Open }
+}
+
+fn Style.ending(s: Style) -> Ending { if s.comment { .Open } else if s.cut { .Cut } else { .Closed } }
+
+pub fn Lexer.ending(l: Lexer) -> Ending {
+    match l.part {
+        .Own => {
+            if l.text && l.fence == 0u8 { return if l.place == .Comment { .Open } else { .Closed } }
+            match l.kind { .Code => l.code.ending(l.tongue), .Style => l.style.ending(), .Ini => .Closed, _ => known_ending(l.known) }
+        }
+        .Markup => match l.place { .Comment | .Cdata => .Open, .Value => .Indented, .Expression => known_ending(l.known), _ => .Closed }
+        .Script => known_ending(l.known)
+        .Style => l.style.ending()
+        .Php => l.code.ending(.Php)
+    }
+}
+
+/// Whether a comment or a string goes on in the next line.
+pub fn Lexer.is_open(l: Lexer) -> bool { let e = l.ending(); e == .Open || e == .Indented }
+
+/// What the next line of the file belongs to.
+pub fn Lexer.next_part(l: Lexer) -> Part { if l.part == .Markup && l.place == .Expression { .Script } else { l.part } }
+
+/// Whether a file in this language has several languages in it.
+pub fn Lexer.is_mixed(l: Lexer) -> bool { l.kind == .Html || l.kind == .Xml || l.kind == .Vue || l.kind == .Php || l.kind == .Braces }
+
+/// Gives the spans of `line`, which has no line break, and goes on to the next line.
+pub fn lex_line(mut l: Lexer, line: str, mut out: Vec<syntax.Span>) {
+    if l.text { l.lex_text(line, mut out); return }
+    l.lex_own(line, mut out)
+}
+
+fn Lexer.lex_own(mut l: Lexer, line: str, mut out: Vec<syntax.Span>) {
+    match l.kind {
+        .Known => syntax.lex_line(mut l.known, line, mut out)
+        .Code => { let _ = l.code.lex(l.tongue, line, 0u64, mut out) }
+        .Style => l.style.lex(l.more, line, 0u64, line.len(), mut out)
+        .Ini => lex_setting(line, mut out)
+        _ => l.lex_mixed(line, mut out)
+    }
+}
+
+/// Colors `line[at..to]` with `syntax`.
+fn lex_known(mut k: syntax.Lexer, line: str, at: u64, to: u64, mut out: Vec<syntax.Span>) {
+    let spans: Vec<syntax.Span> = []
+    syntax.lex_line(mut k, line[at..to], mut spans)
+    for s in spans { put(mut out, at + s.start, at + s.end, s.tone) }
+}
+
+/// Whether PHP begins at `i`.
+fn Lexer.php_at(l: Lexer, line: str, i: u64) -> bool { l.kind == .Php && byte_at(line, i) == '<' && byte_at(line, i + 1u64) == '?' && (is_at(line, i, "<?php") || byte_at(line, i + 2u64) == '=') }
+
+fn Lexer.enter_php(mut l: Lexer, line: str, i: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let e = if byte_at(line, i + 2u64) == '=' { i + 3u64 } else { i + 5u64 }
+    put(mut out, i, e, .Keyword)
+    l.back = l.part
+    l.part = .Php
+    l.code = Code {}
+    e
+}
+
+fn Lexer.lex_mixed(mut l: Lexer, line: str, mut out: Vec<syntax.Span>) {
+    let n = line.len()
+    // Some languages also change at an empty line.
+    if n == 0u64 { if l.part == .Script { syntax.lex_line(mut l.known, line, mut out) }; return }
+    if l.lex_border(line, mut out) { return }
+    let i = 0u64
+    while i < n {
+        match l.part {
+            .Php => {
+                let (e, left) = l.code.lex(.Php, line, i, mut out)
+                if left { l.part = l.back }
+                i = e
+            }
+            .Script | .Style => {
+                let close = if l.part == .Script { "</script" } else { "</style" }
+                let e = i
+                while e < n && !(line.byte(e) == '<' && (is_at(line, e, close) || l.php_at(line, e))) { e += 1u64 }
+                if l.php_at(line, e) { i = l.lex_around_php(line, i, close, mut out); continue }
+                if e > i { l.lex_part(line, i, e, mut out) }
+                i = e
+                if i < n { l.part = .Markup; l.place = .Text }
+            }
+            _ => i = l.lex_markup(line, i, mut out)
+        }
+    }
+}
+
+fn Lexer.lex_part(mut l: Lexer, line: str, at: u64, to: u64, mut out: Vec<syntax.Span>) {
+    if l.part == .Script { lex_known(mut l.known, line, at, to, mut out) } else { l.style.lex(l.more, line, at, to, mut out) }
+}
+
+/// Lines that change the language by themselves: `@php` and `@endphp` of Blade, and `---` of Astro.
+fn Lexer.lex_border(mut l: Lexer, line: str, mut out: Vec<syntax.Span>) -> bool {
+    let word = line.trim()
+    if word.len() == 0u64 { return false }
+    let first = l.border == 1u8
+    if first {
+        l.border = 0u8
+        // PHP in Markdown mostly comes without `<?php`.
+        if l.kind == .Php { l.part = if word.byte(0u64) == '<' { .Markup } else { .Php } }
+    }
+    if l.kind == .Php && word == "@php" && l.part == .Markup && l.place == .Text { l.back = .Markup; l.part = .Php; l.code = Code {} }
+    else if l.kind == .Php && word == "@endphp" && l.part == .Php { l.part = .Markup; l.place = .Text }
+    else if l.kind == .Braces && word == "---" && first { l.part = .Script; l.border = 2u8; l.known = syntax.start("ts") }
+    else if l.kind == .Braces && word == "---" && l.part == .Script && l.border == 2u8 { l.part = .Markup; l.place = .Text; l.border = 0u8 }
+    else { return false }
+    put(mut out, 0u64, line.len(), .Keyword)
+    true
+}
+
+/// Colors a part of a script or style that has PHP in it, as in `let a = '<?= $$b ?>';`. The script around is read
+/// in one go, with a word in place of the PHP, so that a string goes on behind it.
+fn Lexer.lex_around_php(mut l: Lexer, line: str, at: u64, close: str, mut out: Vec<syntax.Span>) -> u64 {
+    let n = line.len()
+    let stand = line[..at].clone()
+    let inner: Vec<syntax.Span> = []
+    let i = at
+    let left = true
+    while i < n && !is_at(line, i, close) {
+        if !l.php_at(line, i) {
+            let e = i + 1u64
+            while e < n && line.byte(e) != '<' { e += 1u64 }
+            stand.push(line[i..e])
+            i = e
+            continue
+        }
+        let part = l.part
+        let from = i
+        i = l.enter_php(line, i, mut inner)
+        let (e, ended) = l.code.lex(.Php, line, i, mut inner)
+        i = e
+        left = ended
+        stand.push("x".repeat(i - from))
+        if !left { break }
+        l.part = part
+    }
+    let outer: Vec<syntax.Span> = []
+    let part = l.part
+    if !left { l.part = l.back }
+    l.lex_part(stand, at, i, mut outer)
+    l.part = part
+    // The PHP covers what stood in its place.
+    let k = 0u64
+    for s in outer {
+        let from = s.start
+        while k < inner.len() && inner[k].start < s.end {
+            put(mut out, from, inner[k].start, s.tone)
+            put(mut out, inner[k].start, inner[k].end, inner[k].tone)
+            from = std.num.max<u64>(from, inner[k].end)
+            k += 1u64
+        }
+        if k > 0u64 { from = std.num.max<u64>(from, std.num.min<u64>(inner[k - 1u64].end, s.end)) }
+        put(mut out, from, s.end, s.tone)
+    }
+    if left && i < n { l.part = .Markup; l.place = .Text }
+    i
+}
+
+/// A line of `name = value`, a `[section]` or a comment.
+fn lex_setting(line: str, mut out: Vec<syntax.Span>) {
+    let n = line.len()
+    let i = blank_end(line, 0u64)
+    put(mut out, 0u64, i, .Space)
+    if i == n { return }
+    let b = line.byte(i)
+    if b == '#' || b == ';' { put(mut out, i, n, .Comment); return }
+    if b == '[' { put(mut out, i, n, .Type); return }
+    let e = i
+    while e < n && line.byte(e) != '=' && line.byte(e) != ':' { e += 1u64 }
+    // A file with statements, such as one for nginx.
+    if e == n || (line[i..e].trim().contains(" ") && (line.byte(e) == ':' || line.trim().ends_with(";") || line.trim().ends_with("{"))) { put(mut out, i, n, .Plain); return }
+    put(mut out, i, e, .Property)
+    put(mut out, e, e + 1u64, .Operator)
+    let from = blank_end(line, e + 1u64)
+    put(mut out, e + 1u64, from, .Space)
+    let value = line[from..].trim().lower()
+    let quoted = value.len() > 1u64 && (value.byte(0u64) == '"' || value.byte(0u64) == '\'') && value.byte(value.len() - 1u64) == value.byte(0u64)
+    let number = value.len() > 0u64
+    for k in 0u64..value.len() { if !is_digit(value.byte(k)) && value.byte(k) != '.' { number = false; break } }
+    put(mut out, from, n, if quoted { .StringLit } else if number { .Number } else if value == "true" || value == "false" || value == "on" || value == "off" { .Constant } else { .Plain })
+}

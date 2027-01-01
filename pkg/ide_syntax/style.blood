@@ -1,0 +1,156 @@
+namespace ide_syntax
+
+// CSS and the languages on top of it.
+
+@derive(Copy, Eq)
+struct Style {
+    /// Inside of `/*`.
+    comment: bool = false
+    /// After the `:` of a property or in a rule such as `@media`, until `;`, `{` or `}`.
+    value: bool = false
+    depth: u8 = 0
+    /// Sass with indentation in place of braces, where a value ends with its line.
+    lines: bool = false
+    /// The last line ended in a string without its closing quote.
+    cut: bool = false
+}
+
+fn is_name_byte(b: u8) -> bool { is_word_byte(b) || b == '-' }
+
+fn name_end(line: str, from: u64) -> u64 {
+    let i = from
+    while i < line.len() && is_name_byte(line.byte(i)) { i += 1u64 }
+    i
+}
+
+/// Whether the text at `at` names a property and not what a rule is for. Both can have a colon.
+fn is_property(line: str, at: u64, to: u64, inside: bool) -> bool {
+    let first = byte_at(line, at)
+    if first == '$' || (first == '-' && byte_at(line, at + 1u64) == '-') { return true }
+    if !inside || !is_letter(first) && first != '-' { return false }
+    let end = name_end(line, at)
+    let colon = blank_end(line, end)
+    if colon >= to || line.byte(colon) != ':' { return false }
+    let i = colon + 1u64
+    // Far enough for a rule in any file that people write.
+    let far = std.num.min<u64>(to, i + 2_000u64)
+    while i < far {
+        let b = line.byte(i)
+        // `#{` puts a value of SCSS in.
+        if b == ';' || b == '}' { return true }
+        if b == '{' && line.byte(i - 1u64) != '#' { return false }
+        i += 1u64
+    }
+    // `a:hover,` goes on in the next line.
+    !(is_letter(byte_at(line, colon + 1u64)) && to > 0u64 && line[at..to].trim().ends_with(","))
+}
+
+/// Colors a line from `at` up to `to`. `more` is for SCSS and Less, which have `//` and variables.
+fn Style.lex(mut s: Style, more: bool, line: str, at: u64, to: u64, mut out: Vec<syntax.Span>) {
+    let i = at
+    s.cut = false
+    let inside = s.depth > 0u8 || (s.lines && is_blank(byte_at(line, 0u64)))
+    while i < to {
+        if s.comment {
+            let e = if find_mark(line, i, "*/") is .Some(k) { k + 2u64 } else { to + 1u64 }
+            if e <= to { s.comment = false } else { e = to }
+            put(mut out, i, e, .Comment)
+            i = e
+            continue
+        }
+        let b = line.byte(i)
+        let next = if i + 1u64 < to { line.byte(i + 1u64) } else { 0u8 }
+        if is_blank(b) { let e = std.num.min<u64>(blank_end(line, i), to); put(mut out, i, e, .Space); i = e; continue }
+        if b == '/' && next == '*' { s.comment = true; put(mut out, i, i + 2u64, .Comment); i += 2u64; continue }
+        if more && b == '/' && next == '/' { put(mut out, i, to, .Comment); i = to; continue }
+        if b == '"' || b == '\'' {
+            let (e, closed) = text_end(line, i + 1u64, b, '\\', 0u8)
+            if !closed || e > to { s.cut = true }
+            e = std.num.min<u64>(e, to)
+            put(mut out, i, e, .StringLit)
+            i = e
+            continue
+        }
+        if b == '{' { if s.depth < 255u8 { s.depth += 1u8 }; s.value = false; put(mut out, i, i + 1u64, .Punctuation); i += 1u64; continue }
+        if b == '}' { if s.depth > 0u8 { s.depth -= 1u8 }; s.value = false; put(mut out, i, i + 1u64, .Punctuation); i += 1u64; continue }
+        if b == ';' { s.value = false; put(mut out, i, i + 1u64, .Punctuation); i += 1u64; continue }
+        if b == '@' && is_name_byte(next) {
+            let e = std.num.min<u64>(name_end(line, i + 1u64), to)
+            // Less has variables with this mark.
+            let variable = s.value || byte_at(line, blank_end(line, e)) == ':'
+            put(mut out, i, e, if variable { .Parameter } else { .Keyword })
+            s.value = true
+            i = e
+            continue
+        }
+        if s.value {
+            i = value_end(line, i, to, mut out)
+            continue
+        }
+        if is_property(line, i, to, if s.lines { inside && is_blank(byte_at(line, blank_end(line, name_end(line, i)) + 1u64)) } else { s.depth > 0u8 }) {
+            let e = std.num.min<u64>(name_end(line, i + 1u64), to)
+            put(mut out, i, e, if b == '$' { .Parameter } else { .Property })
+            let colon = blank_end(line, e)
+            if colon < to && line.byte(colon) == ':' { put(mut out, e, colon, .Space); put(mut out, colon, colon + 1u64, .Punctuation); e = colon + 1u64; s.value = true }
+            i = e
+            continue
+        }
+        i = selector_end(line, i, to, mut out)
+    }
+    if s.lines && !line[..to].trim().ends_with(",") { s.value = false }
+}
+
+/// Colors the next piece of a value and returns its end.
+fn value_end(line: str, i: u64, to: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let b = line.byte(i)
+    let next = if i + 1u64 < to { line.byte(i + 1u64) } else { 0u8 }
+    let e = i + 1u64
+    let tone: syntax.Tone = .Operator
+    if b == '#' && is_word_byte(next) { e = word_end(line, e); tone = .Number }
+    else if is_digit(b) || ((b == '.' || b == '-' || b == '+') && is_digit(next)) || (b == '-' && next == '.') {
+        while e < to && (is_word_byte(line.byte(e)) || line.byte(e) == '.') { e += 1u64 }
+        if e < to && line.byte(e) == '%' { e += 1u64 }
+        tone = .Number
+    }
+    else if b == '$' { e = name_end(line, e); tone = .Parameter }
+    else if b == '!' { e = name_end(line, e); tone = .Keyword }
+    else if is_letter(b) || b == '-' && is_name_byte(next) {
+        e = name_end(line, e)
+        if e < to && line.byte(e) == '(' {
+            if is_at(line, i, "url(") && e == i + 3u64 && byte_at(line, e + 1u64) != '"' && byte_at(line, e + 1u64) != '\'' {
+                put(mut out, i, e, .Function)
+                put(mut out, e, e + 1u64, .Punctuation)
+                let close = find_mark(line, e, ")") ?? to
+                put(mut out, e + 1u64, std.num.min<u64>(close, to), .StringLit)
+                return std.num.min<u64>(std.num.max<u64>(close, e + 1u64), to)
+            }
+            tone = .Function
+        } else { tone = if b == '-' { .Property } else { .Constant } }
+    }
+    else if b == '(' || b == ')' || b == ',' || b == ':' || b == '[' || b == ']' { tone = .Punctuation }
+    e = std.num.min<u64>(e, to)
+    put(mut out, i, e, tone)
+    e
+}
+
+/// Colors the next piece of what a rule is for and returns its end.
+fn selector_end(line: str, i: u64, to: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let b = line.byte(i)
+    let next = if i + 1u64 < to { line.byte(i + 1u64) } else { 0u8 }
+    let e = i + 1u64
+    let tone: syntax.Tone = .Operator
+    if (b == '.' || b == '#' || b == '%') && is_name_byte(next) { e = name_end(line, e); tone = .Type }
+    else if b == ':' { while e < to && line.byte(e) == ':' { e += 1u64 }; e = name_end(line, e); tone = .Function }
+    else if b == '[' {
+        put(mut out, i, e, .Punctuation)
+        let end = std.num.min<u64>(name_end(line, e), to)
+        put(mut out, e, end, .Property)
+        return end
+    }
+    else if is_digit(b) { while e < to && (is_word_byte(line.byte(e)) || line.byte(e) == '.') { e += 1u64 }; if e < to && line.byte(e) == '%' { e += 1u64 }; tone = .Number }
+    else if is_name_byte(b) { e = name_end(line, e); tone = .Keyword }
+    else if b == ',' || b == '(' || b == ')' || b == ']' { tone = .Punctuation }
+    e = std.num.min<u64>(e, to)
+    put(mut out, i, e, tone)
+    e
+}

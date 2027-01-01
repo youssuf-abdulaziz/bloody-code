@@ -3,6 +3,7 @@ Package {
     version: "0.0.1"
     caps: []
     deps: [
+        Dep { name: "ide_syntax" },
         Dep { name: "ide_text" },
         Dep { name: "ide_theme" },
         Dep { name: "syntax", source: .Blood },

@@ -1,0 +1,381 @@
+namespace ide_syntax
+
+/// Lexes all lines, makes sure that the spans cover each of them, and returns the tone of the first `word`
+/// after `mark`.
+fn tone(language: str, text: str, mark: str, word: str) -> syntax.Tone {
+    let l = start(language)
+    let found: Option<syntax.Tone> = .None
+    let passed = mark.len() == 0u64
+    for line in text.split("\n") {
+        let spans: Vec<syntax.Span> = []
+        lex_line(mut l, line, mut spans)
+        covers(line, spans)
+        let from = 0u64
+        if !passed && spot(line, 0u64, mark) is .Some(k) { passed = true; from = k + mark.len() }
+        if passed && found is .None && spot(line, from, word) is .Some(k) {
+            for s in spans { if s.start <= k && k < s.end { found = .Some(s.tone) } }
+        }
+    }
+    match found { .Some(t) => t, .None => { assert mark == "the word is not in the text"; .Plain } }
+}
+
+fn spot(line: str, from: u64, word: str) -> Option<u64> {
+    for k in from..line.len() { if line.is_char_boundary(k) && line[k..].starts_with(word) { return .Some(k) } }
+    .None
+}
+
+fn covers(line: str, spans: Vec<syntax.Span>) {
+    let at = 0u64
+    for s in spans { assert s.start == at && s.end > s.start && line.is_char_boundary(s.end); at = s.end }
+    assert at == line.len()
+}
+
+const PAGE: str = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <style>
+    /* look */
+    .card:hover, a { color: #ff0000; margin: 0 1.5rem; }
+    @media (max-width: 600px) { .card { display: none } }
+  </style>
+  <script type="module">
+    const url = `a $${1 + 2}`; // fine
+    if (a < b) { start("</b>") }
+  </script>
+  <script type="application/json">{ "a": true }</script>
+</head>
+<body class="big
+  wide" data-x=12 disabled>
+  <!-- a comment
+  of two lines --> <my-part></my-part> 3 &lt; 4 &amp; it
+  <br/>
+</body>
+"""
+
+test "a page has the colors of its markup, its styles and its scripts" {
+    assert tone("html", PAGE, "", "DOCTYPE") == .Keyword
+    assert tone("html", PAGE, "", "head") == .Keyword
+    assert tone("html", PAGE, "", "lang") == .Property
+    assert tone("html", PAGE, "", "en") == .StringLit
+    assert tone("html", PAGE, "", "look") == .Comment
+    assert tone("html", PAGE, "", "card") == .Type
+    assert tone("html", PAGE, "", "hover") == .Function
+    assert tone("html", PAGE, "", "color") == .Property
+    assert tone("html", PAGE, "", "ff0000") == .Number
+    assert tone("html", PAGE, "", "1.5rem") == .Number
+    assert tone("html", PAGE, "", "@media") == .Keyword
+    assert tone("html", PAGE, "@media", "card") == .Type
+    assert tone("html", PAGE, "@media", "display") == .Property
+    assert tone("html", PAGE, "", "const") == .Keyword
+    assert tone("html", PAGE, "", "fine") == .Comment
+    assert tone("html", PAGE, "if (a", "b>") == .StringLit
+    assert tone("html", PAGE, "json", "true") == .Constant
+    assert tone("html", PAGE, "</head", "body") == .Keyword
+    assert tone("html", PAGE, "", "wide") == .StringLit
+    assert tone("html", PAGE, "", "12") == .StringLit
+    assert tone("html", PAGE, "", "disabled") == .Property
+    assert tone("html", PAGE, "", "of two") == .Comment
+    assert tone("html", PAGE, "of two", "my-part") == .Type
+    assert tone("html", PAGE, "", "&lt;") == .Constant
+    assert tone("html", PAGE, "amp;", "it") == .Plain
+}
+
+const PART: str = """
+<script setup lang="ts">
+import Card from './Card.vue'
+const props = defineProps<{ name: string }>()
+</script>
+
+<template>
+  <Card :title="name + 'x'" @click="go(1)" v-if="a &&
+    b === null" class="plain">{{ name.length }} text</Card>
+</template>
+
+<style lang="scss" scoped>
+$$main: #fff; // note
+.card { &:hover { color: $$main; } }
+</style>
+"""
+
+test "Vue has code in its attributes and between braces" {
+    assert tone("vue", PART, "", "import") == .Keyword
+    assert tone("vue", PART, "", "string") != .Plain
+    assert tone("vue", PART, "template", "Card") == .Type
+    assert tone("vue", PART, "", ":title") == .Property
+    assert tone("vue", PART, "name +", "'x'") == .StringLit
+    assert tone("vue", PART, "go(", "1") == .Number
+    assert tone("vue", PART, "b ===", "null") == .Constant
+    assert tone("vue", PART, "", "plain") == .StringLit
+    assert tone("vue", PART, "plain", "{{") == .Punctuation
+    assert tone("vue", PART, "length", "text") == .Plain
+    assert tone("vue", PART, "", "note") == .Comment
+    assert tone("vue", PART, "color:", "$$main") == .Parameter
+    assert tone("vue", PART, "</style", ">") == .Punctuation
+}
+
+const SERVER: str = """
+<h1 class="<?= $$kind ?>">Hi</h1>
+<?php
+namespace App\\Models;
+// ends here ?> <b>bold</b> <?php
+# also
+#[Route('/a')]
+final class User extends Model implements Other
+{
+    private ?string $$name = null;
+    /* two
+       lines */
+    public function full(int $$n): string
+    {
+        return $$this->name . "a {$$n} \\" b
+            still" . User::MAX . strtoupper('x') . $$this->join();
+    }
+}
+$$text = <<<EOT
+  plain for EOT here
+  EOT . 'after';
+if (true): ?>
+  <script>let a = <?php echo 1; ?> + 2;</script>
+<?php endif;
+"""
+
+test "PHP changes between the page and the code" {
+    assert tone("php", SERVER, "", "h1") == .Keyword
+    assert tone("php", SERVER, "", "<?=") == .Keyword
+    assert tone("php", SERVER, "", "$$kind") == .Variable
+    assert tone("php", SERVER, "kind ?>", "\"") == .StringLit
+    assert tone("php", SERVER, "", "Hi") == .Plain
+    assert tone("php", SERVER, "", "namespace") == .Keyword
+    assert tone("php", SERVER, "", "ends here") == .Comment
+    assert tone("php", SERVER, "here ?>", "bold") == .Plain
+    assert tone("php", SERVER, "", "also") == .Comment
+    assert tone("php", SERVER, "#[", "Route") == .Type
+    assert tone("php", SERVER, "Route(", "'/a'") == .StringLit
+    assert tone("php", SERVER, "", "final") == .Keyword
+    assert tone("php", SERVER, "class ", "User") == .Type
+    assert tone("php", SERVER, "", "?string") == .Operator
+    assert tone("php", SERVER, "private ?", "string") == .Type
+    assert tone("php", SERVER, "$$name =", "null") == .Constant
+    assert tone("php", SERVER, "", "lines") == .Comment
+    assert tone("php", SERVER, "", "full") == .Function
+    assert tone("php", SERVER, "", "$$this") == .Keyword
+    assert tone("php", SERVER, "this->", "name") == .Property
+    assert tone("php", SERVER, "", "still") == .StringLit
+    assert tone("php", SERVER, "", "strtoupper") == .Function
+    assert tone("php", SERVER, "", "join") == .Function
+    assert tone("php", SERVER, "", "plain for EOT") == .StringLit
+    assert tone("php", SERVER, "", "'after'") == .StringLit
+    assert tone("php", SERVER, "'after'", ";") == .Punctuation
+    assert tone("php", SERVER, "if (", "true") == .Constant
+    assert tone("php", SERVER, "true", "script") == .Keyword
+    assert tone("php", SERVER, "", "let") == .Keyword
+    assert tone("php", SERVER, "", "echo") == .Keyword
+    assert tone("php", SERVER, "echo 1", "2") == .Number
+    assert tone("php", SERVER, "", "endif") == .Keyword
+}
+
+test "styles know what a rule is for from what it says" {
+    let text = "a:hover,\nb::before { background: url(http://x.y/a.png) no-repeat }\n:root { --main: 1px; width: calc(1px + var(--main)) !important }\n/* a\n} */ p > a[href^='x'] {\n  transition: color 1s,\n    top 2s;\n  font-family: Arial }"
+    assert tone("css", text, "", "hover") == .Function
+    assert tone("css", text, "", "before") == .Function
+    assert tone("css", text, "", "http:") == .StringLit
+    assert tone("css", text, "", "no-repeat") == .Constant
+    assert tone("css", text, "", "--main") == .Property
+    assert tone("css", text, "", "calc") == .Function
+    assert tone("css", text, "", "!important") == .Keyword
+    assert tone("css", text, "", "} */") == .Comment
+    assert tone("css", text, "*/ ", "p") == .Keyword
+    assert tone("css", text, "", "href") == .Property
+    assert tone("css", text, "", "'x'") == .StringLit
+    assert tone("css", text, "", "transition") == .Property
+    assert tone("css", text, "1s,", "top") == .Constant
+    assert tone("css", text, "", "font-family") == .Property
+    let more = "// note\n$$a: 1px;\n.a { b:hover { top: $$a } #{$$a}-x: 1; &:hover { left: 0 } @include big($$a); }"
+    assert tone("scss", more, "", "note") == .Comment
+    assert tone("scss", more, ".a {", "b") == .Keyword
+    assert tone("scss", more, "hover {", "top") == .Property
+    assert tone("scss", more, "&:hover {", "left") == .Property
+    assert tone("scss", more, "", "@include") == .Keyword
+    assert tone("css", "// note", "", "note") != .Comment
+}
+
+test "code of other languages" {
+    let go = "package main\nvar s = `a\nb`\nfunc (s *T) Run(n int) error { return fmt.Errorf(\"x\", nil, 0x1F, 'a') } // end"
+    assert tone("go", go, "", "package") == .Keyword
+    assert tone("go", go, "", "b`") == .StringLit
+    assert tone("go", go, "", "Run") == .Function
+    assert tone("go", go, "", "int") == .Type
+    assert tone("go", go, "", "nil") == .Constant
+    assert tone("go", go, "", "0x1F") == .Number
+    assert tone("go", go, "", "end") == .Comment
+    let java = "@Override\npublic final class A<T> { static int MAX = 1_000; String s = \"\"\"\n  hi \"x\"\n  \"\"\"; void run() { this.size = 1.5e-3f; } }"
+    assert tone("java", java, "", "@Override") == .Function
+    assert tone("java", java, "", "class") == .Keyword
+    assert tone("java", java, "", "MAX") == .Constant
+    assert tone("java", java, "", "hi") == .StringLit
+    assert tone("java", java, "", "void") == .Type
+    assert tone("java", java, "", "size") == .Property
+    assert tone("java", java, "", "1.5e-3f") == .Number
+    let cs = "#region A\nvar p = @\"c:\\\"; var q = $$\"{p}\"; async Task<int> Go() => await x?.Y();"
+    assert tone("csharp", cs, "", "#region") == .Keyword
+    assert tone("csharp", cs, "", "c:") == .StringLit
+    assert tone("cs", cs, "q = ", "$$") == .StringLit
+    assert tone("cs", cs, "", "async") == .Keyword
+    assert tone("cs", cs, "", "Go") == .Function
+    let ruby = "=begin\nnote\n=end\nclass A\n  attr_reader :name\n  def ok? = @name =~ /a\\/b/i\n  x = <<~TXT\n    if text\n  TXT\n  puts a / b / c, nil\nend"
+    assert tone("ruby", ruby, "", "note") == .Comment
+    assert tone("rb", ruby, "", "class") == .Keyword
+    assert tone("rb", ruby, "", ":name") == .Constant
+    assert tone("rb", ruby, "", "ok?") == .Function
+    assert tone("rb", ruby, "", "@name") == .Property
+    assert tone("rb", ruby, "=~ ", "/a") == .StringLit
+    assert tone("rb", ruby, "", "if text") == .StringLit
+    assert tone("rb", ruby, "a / b", "/") == .Operator
+    assert tone("rb", ruby, "c, ", "nil") == .Constant
+    let lua = "--[[ a\nb ]] local x = [==[ c ]] d\n]==] -- e\nreturn nil"
+    assert tone("lua", lua, "", "b ]]") == .Comment
+    assert tone("lua", lua, "", "local") == .Keyword
+    assert tone("lua", lua, "c ]]", "d") == .StringLit
+    assert tone("lua", lua, "", "return") == .Keyword
+    assert tone("lua", lua, "", "e") == .Comment
+    let shell = "<# a\n#> function Get-It { param($$Name) Write-Host \"x\" -Force $$true }\n$$t = @\"\n if \"\n\"@"
+    assert tone("ps1", shell, "", "a") == .Comment
+    assert tone("ps1", shell, "", "function") == .Keyword
+    assert tone("ps1", shell, "", "Get-It") == .Function
+    assert tone("ps1", shell, "", "Write-Host") == .Function
+    assert tone("ps1", shell, "", "-Force") == .Operator
+    assert tone("ps1", shell, "", "$$true") == .Constant
+    assert tone("ps1", shell, "@\"", "if") == .StringLit
+    assert tone("scala", "/* a /* b */ c */ val x = 1", "", "c") == .Comment
+    assert tone("scala", "/* a /* b */ c */ val x = 1", "", "val") == .Keyword
+    assert tone("dart", "var s = r'a\\'; final x = '''a\nb''';", "", "final") == .Keyword
+    assert tone("gradle", "plugins { id 'java' }", "", "'java'") == .StringLit
+}
+
+test "Markdown has the colors of the code in it" {
+    let text = "---\ntitle: x\n---\n# Head `x`\n- a **b c** [link](http://x.y) `co<de`\n> said\n\n```js\nconst a = 1 // no\n```\nafter __x\n~~~~ php\n<?php echo 1;\n~~~\n~~~~\n<!-- a\nb --> end\n***\n1. one"
+    assert tone("md", text, "", "title") != .Plain
+    assert tone("md", text, "", "Head") == .Keyword
+    assert tone("md", text, "", "- a") == .Operator
+    assert tone("md", text, "", "b c") == .Type
+    assert tone("md", text, "](", "http") == .Info
+    assert tone("md", text, "", "co<de") == .StringLit
+    assert tone("md", text, "", "said") == .Plain
+    assert tone("md", text, "", "const") == .Keyword
+    assert tone("md", text, "", "no") == .Comment
+    assert tone("md", text, "", "after") == .Plain
+    assert tone("md", text, "", "echo") == .Keyword
+    assert tone("md", text, "<!-- a", "b --") == .Comment
+    assert tone("md", text, "", "end") == .Plain
+    assert tone("md", text, "", "***") == .Operator
+    assert tone("md", text, "", "1.") == .Operator
+}
+
+test "a lexer says what is open and which language comes next" {
+    let l = start("php")
+    let out: Vec<syntax.Span> = []
+    assert !l.is_open() && l.next_part() == .Markup && l.is_mixed()
+    lex_line(mut l, "<p>", mut out)
+    assert !l.is_open() && l.next_part() == .Markup
+    lex_line(mut l, "<?php $$a = 'x", mut out)
+    assert l.is_open() && l.next_part() == .Php
+    lex_line(mut l, "'; ?><script>/*", mut out)
+    assert l.is_open() && l.next_part() == .Script
+    lex_line(mut l, "*/</script><style>", mut out)
+    assert !l.is_open() && l.next_part() == .Style
+    let js = start("js")
+    assert !js.is_open() && !js.is_mixed() && js.next_part() == .Own
+    lex_line(mut js, "let a = `x", mut out)
+    assert js.is_open()
+}
+
+test "any bytes in any language are covered by spans" {
+    let marks: Vec<str> = ["<", ">", "?", "php", "=", "\"", "'", "`", "/", "*", "{", "}", "-", "#", "\\", "ä", "日", " ", "a", "1", "$$", "@", ":", ".", "<<<EOT", "script", "style", "</", "!", "[", "]", "(", ")", "~", "|", ";", "%", "&", "\t", "<?php ", "{{", "```", "😀"]
+    let seed = 12345u64
+    for language in ["html", "vue", "php", "xml", "css", "scss", "go", "java", "cs", "rb", "dart", "scala", "groovy", "lua", "ps1", "md", "ts", "jsx", "sh"] {
+        let l = start(language)
+        for _ in 0u64..300u64 {
+            let line = ""
+            seed = (seed * 1_103_515_245u64 + 12_345u64) % 2_147_483_648u64
+            let count = seed / 1_000u64 % 14u64
+            for _ in 0u64..count { seed = (seed * 1_103_515_245u64 + 12_345u64) % 2_147_483_648u64; line.push(marks[seed / 1_000u64 % marks.len()]) }
+            let spans: Vec<syntax.Span> = []
+            lex_line(mut l, line, mut spans)
+            covers(line, spans)
+        }
+    }
+}
+
+test "a long line of open marks does not take long" {
+    for (language, mark) in [("md", "[a]("), ("md", "**a __b "), ("md", "`a ``b "), ("html", "<a<"), ("vue", "{{"), ("php", "<?php \""), ("rb", "/a "), ("css", "a:b{")] {
+        let line = mark.repeat(20_000u64)
+        let l = start(language)
+        let spans: Vec<syntax.Span> = []
+        let from = std.perf.now_ns()
+        lex_line(mut l, line, mut spans)
+        covers(line, spans)
+        assert std.perf.now_ns() - from < 1_000_000_000u64
+    }
+}
+
+test "a string with quotes, code or a pattern in it does not go on in the next line" {
+    let wrong = ""
+    for (language, line) in [
+        ("cs", "var q = \"a\".Replace(@\"\"\"\", \"\");"), ("cs", "var q = @\"\"\"C:\\a b\"\" /x\";"), ("cs", "var q = $$\"{a[\"x\"]} {{ it's\" + $$@\"{b}\";"),
+        ("rb", "  validates :a, format: { with: /\\A[^\"]+\\z/ }"), ("rb", "x = { :format => /['\"]/ }"), ("rb", "a = %q(it's (not) b) + %w[a' b].x"), ("rb", "assert_match /can't be/, a.b"), ("rb", "foo %w[don't]"), ("rb", "a = b / c + '/'"), ("rb", "a = %r{^['\"]?x}"), ("rb", "puts \"a #{ok ? \"it's\" : \"no\"} b\""),
+        ("ps1", "$$x = $$y.Replace(\"`\"\", \"\")"), ("ps1", "$$x = 'C:\\x\\'"), ("ps1", "$$x = \"$$($$a[\"b\"]) c\""), ("makefile", "$$(error Don't do that)"),
+        ("groovy", "if (name ==~ /src\\/*/) {"), ("groovy", "a = \"$${b(\"it's\")}\""), ("dart", "var a = '$${b['c']}';"), ("ini", "; it's a comment"),
+        ("php", "<?php $$a = \"{$$b[\"c\"]} d\";"),
+    ] {
+        let l = start(language)
+        let spans: Vec<syntax.Span> = []
+        lex_line(mut l, line, mut spans)
+        covers(line, spans)
+        if l.ending() != .Closed { wrong.push("${language}: ${line}; ") }
+    }
+    assert wrong == ""
+    assert tone("rb", "x = <<~sql\n  don't\nsql\ndef after; end", "", "def") == .Keyword
+    assert tone("rb", "x = %w[a\n  b]\ndef after; end", "", "b]") == .StringLit
+    assert tone("rb", "x = a % (b)", "", "(b") == .Punctuation
+}
+
+test "PHP in a string of a script or a style does not end the string" {
+    let text = "<script>\nvar url = '<?= base_url(\"x\") ?>'; alert(1);\ngo(\"<?php echo $$u; ?>\", 1);\nlet b = <?= 1 ?> + 2; // <?= 3 ?> c\n</script><style>\n.a { background: url('<?= $$u ?>'); color: red; }\n.b { top: 0 }\n</style>"
+    assert tone("php", text, "", "base_url") == .Function
+    assert tone("php", text, "?>'", ";") == .Punctuation
+    assert tone("php", text, "", "alert") == .Function
+    assert tone("php", text, "?>\", ", "1") == .Number
+    assert tone("php", text, "1 ?> + ", "2") == .Number
+    assert tone("php", text, "3 ?>", " c") == .Comment
+    assert tone("php", text, "", "color") == .Property
+    assert tone("php", text, "", ".b") == .Type
+    assert tone("php", text, "", "top") == .Property
+    assert tone("php", "<script>\nlet a = '<?php\necho 1; ?>'; b(2)\n</script><p>x", "</", "p>") == .Keyword
+}
+
+test "templates have code in braces, between marks and in indented styles" {
+    let text = "{#if a > 1}\n<button on:click={() => { count += 1 }} class=\"big\" disabled={a > 1}>{count + 2} it</button>\n{/if}"
+    assert tone("svelte", text, "", "#if") == .Keyword
+    assert tone("astro", "{a && <p>it's</p>} and don't\n<b>", "", "b>") == .Keyword
+    assert tone("svelte", "{s.replace(/{/g, '')}\n<b>", "", "b>") == .Keyword
+    assert tone("md", "```astro\n---\nconst a = 1\n---\n<A x={a}/>\n```\nIt's **text**\n```js\nlet b = 1\n```", "", "let") == .Keyword
+    assert tone("md", "```php\n<p>Don't</p>\n<?php echo 1; ?>\n```", "", "echo") == .Keyword
+    assert tone("conf", "  proxy_pass http://127.0.0.1:80;", "", "proxy") == .Plain
+    assert tone("svelte", text, "+= ", "1") == .Number
+    assert tone("svelte", text, "", "class") == .Property
+    assert tone("svelte", text, "", "disabled") == .Property
+    assert tone("svelte", text, "count + ", "2") == .Number
+    assert tone("svelte", text, "2}", "it") == .Plain
+    assert tone("astro", "---\nimport A from 'a'\n---\n<A x={1} />", "", "import") == .Keyword
+    assert tone("astro", "---\nimport A from 'a'\n---\n<A x={1} />", "", "A x") == .Type
+    assert tone("php", "<p>\n@php\n  $$a = 1;\n@endphp\n<b>", "", "$$a") == .Variable
+    assert tone("php", "<p>\n@php\n  $$a = 1;\n@endphp\n<b>", "<", "b>") == .Keyword
+    assert tone("md", "```php\nfunction a() { return '<b>'; }\n```", "", "function") == .Keyword
+    let sass = ".a\n  color: red\n  &:hover\n    top: 1px\nli\n  left: 0"
+    assert tone("sass", sass, "", "color") == .Property
+    assert tone("sass", sass, "", "top") == .Property
+    assert tone("sass", sass, "1px", "li") == .Keyword || tone("sass", sass, "", "li") == .Keyword
+    assert tone("vue", "<style lang=\"sass\">\n${sass}\n</style>", "", "left") == .Property
+    assert tone("ini", "[a]\nb = 1", "", "b") == .Property
+}

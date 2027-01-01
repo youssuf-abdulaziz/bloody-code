@@ -46,6 +46,7 @@ Phase 0 ran six feasibility spikes on Windows 11 x64 with Blood `0.0.26`. Full r
 | `pkg/ide_editor` | Viewport geometry, incremental highlighting, bracket matching, and the document renderer with selection, find, bracket, current-line and diagnostic decorations |
 | `pkg/ide_lsp` | Runs a language server and speaks its protocol: problems, hover help, definitions and symbols |
 | `pkg/ide_search` | Finding and replacing text, plain or with regular expressions, in short steps |
+| `pkg/ide_syntax` | Colors for the languages that Blood's own `syntax` doesn't know, such as PHP, Vue, HTML and CSS, and for files with several languages in them |
 | `pkg/ide_theme` | Blood Dark/Light tokens and the syntax color for each token kind |
 | `pkg/ide_terminal` | Integrated terminal session: shell choice, process lifetime, theme colors |
 | `apps/cli` | The command `bloody-code` for terminals, which starts the app |

@@ -1,5 +1,11 @@
 # Changelog
 
+## Not released yet
+
+- **Languages:** colors for PHP, Vue, Svelte, Astro, HTML, XML, CSS, SCSS, Less, Markdown, Go, Java, C#, Ruby, Dart, Scala, Groovy, Lua and PowerShell, beside JavaScript, TypeScript, React, Python, Rust, C, C++ and others that had them. Scripts, styles and PHP inside of a page have their own colors, and so has code in Markdown.
+- **Languages:** in a page, a Vue or a PHP file, `Ctrl+/` writes the comment that fits the line, and quotes close in scripts, styles, PHP and attributes.
+- **Languages:** files such as `Dockerfile`, `Makefile`, `.env.local`, `Gemfile` and `tsconfig.json` are known by their name.
+
 ## 0.1.1 (2027-01-01)
 
 - **Safety:** on Windows a saved file keeps its own access rules and its hidden flag. When that is not possible, the app asks before it saves.

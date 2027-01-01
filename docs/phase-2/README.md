@@ -8,23 +8,23 @@ Phase 1 is [not closed yet](../phase-1/README.md#what-is-left): what is left the
 
 ## Where it stands
 
-What version 0.1.1 does in a file of each language. Opening, editing, finding, folding by indentation, completing words from the file and the terminal work in every language. Comments and brackets work in most. In Vue, `Ctrl+/` always writes an HTML comment, and in languages without colors the app also counts brackets inside of strings.
+What `main` does in a file of each language; version 0.1.1 has colors only for the first, fifth and last row. Opening, editing, finding, folding by indentation, completing words from the file and the terminal work in every language. So do comments and brackets; in a page, a Vue or a PHP file, `Ctrl+/` writes the comment of the part that the line belongs to. In languages without colors the app also counts brackets inside of strings.
 
 | Language | Colors | Errors, help, definitions, outline | Completion that knows the code |
 |---|---|---|---|
 | JavaScript, TypeScript, React (`.jsx`, `.tsx`) | Yes | No | No |
-| Vue | No | No | No |
-| PHP | No | No | No |
-| HTML, CSS, Markdown | No | No | No |
+| Vue, Svelte | Yes | No | No |
+| PHP | Yes, in Blade only the HTML and the PHP in tags or between `@php` and `@endphp` | No | No |
+| HTML, XML, CSS, SCSS, Less, Markdown | Yes | No | No |
 | Python, Rust, C, C++, Kotlin, Swift, SQL, shell, JSON, YAML, TOML | Yes | No | No |
-| Go, Java, C#, Ruby and others | No | No | No |
+| Go, Java, C#, Ruby, Dart, Scala, Groovy, Lua, PowerShell | Yes | No | No |
 | Blood | Yes | Yes | No, its server can't yet |
 
 ## The plan
 
 In this order, because each step is useful by itself and the next one builds on it.
 
-1. **Colors** for PHP, Vue, HTML, CSS and Markdown, then Go, Java, C#, Ruby and others. Right names in the status bar, and right comments in files with several languages.
+1. **Colors** for PHP, Vue, HTML, CSS and Markdown, then Go, Java, C#, Ruby and others. Right names in the status bar, and right comments in files with several languages. *Done; the lexers are in [`pkg/ide_syntax`](../../pkg/ide_syntax/README.md). They look at single words and marks, not at the grammar, so step 6 will still be better in rare places.*
 2. **Language servers for any language.** Today the app knows one server, `blood lsp`. Then it runs one for each language of a project, side by side, with a list of known servers and settings for others. JavaScript, TypeScript and React come first, then PHP, Vue, Python and the rest. Errors, help, definitions and the outline come with it. Vue needs its own server and TypeScript's together. What is special about Blood in `apps/ide/language.blood` moves into one entry of that list.
 3. **Completion from the server,** with help for the parameters of a call, and imports.
 4. **Rename, references, formatting and quick fixes.**

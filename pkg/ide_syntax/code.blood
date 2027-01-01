@@ -1,0 +1,457 @@
+namespace ide_syntax
+
+// Languages that are made of words, strings and comments. They differ in which words and marks they have.
+
+@derive(Copy, Eq, Show)
+enum Open {
+    Nothing,
+    /// A comment from `/*`, `<#` or `=begin`.
+    Comment,
+    /// A string until `end`.
+    Text,
+    /// A string until three times `end`.
+    Triple,
+    /// A string until a line that starts with the label, whose hash is in `n`.
+    Here,
+    /// Lua's `[[` or `--[[`, with `n` equal signs.
+    Long,
+    LongComment,
+    /// PowerShell's string from `@"` until `"@`.
+    AtText,
+    /// Ruby's `%w[`, with `n` brackets of this kind, until `end`.
+    Group,
+    /// A string that ended with its line, although its quote is missing.
+    Cut,
+}
+
+/// What a line leaves open for the next one.
+@derive(Copy, Eq)
+struct Code {
+    open: Open = .Nothing
+    end: u8 = 0
+    /// What keeps the next character from ending a string, or 0.
+    escape: u8 = 0
+    n: u64 = 0
+}
+
+fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Bytes of other scripts count as letters, so no character is ever cut.
+fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b >= 128u8 }
+
+fn is_word_byte(b: u8) -> bool { is_letter(b) || is_digit(b) }
+
+fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' }
+
+fn byte_at(line: str, i: u64) -> u8 { if i < line.len() { line.byte(i) } else { 0u8 } }
+
+/// Whether `mark`, in small letters, is at `i`, in letters of any size.
+fn is_at(line: str, i: u64, mark: str) -> bool {
+    if i + mark.len() > line.len() { return false }
+    for k in 0u64..mark.len() {
+        let b = line.byte(i + k)
+        if (if b >= 'A' && b <= 'Z' { b + 32u8 } else { b }) != mark.byte(k) { return false }
+    }
+    true
+}
+
+/// Adds a span, or makes the last one longer when it has the same tone.
+fn put(mut out: Vec<syntax.Span>, start: u64, end: u64, tone: syntax.Tone) {
+    if start >= end { return }
+    let n = out.len()
+    if n > 0u64 && out[n - 1u64].tone == tone && out[n - 1u64].end == start { out[n - 1u64].end = end; return }
+    out.push(syntax.Span { start, end, tone })
+}
+
+fn word_end(line: str, from: u64) -> u64 {
+    let i = from
+    while i < line.len() && is_word_byte(line.byte(i)) { i += 1u64 }
+    i
+}
+
+fn blank_end(line: str, from: u64) -> u64 {
+    let i = from
+    while i < line.len() && is_blank(line.byte(i)) { i += 1u64 }
+    i
+}
+
+/// What starts code in a string with `"`, as one byte: `#` for `#{`, `$` for `${`, `(` for `$(`, `{` for PHP's
+/// `{$`, `c` for the `{` of C#, and 0 for none.
+fn hole_of(t: Tongue, quote: u8, mark: u8) -> u8 {
+    if quote != '"' && t != .Dart { return 0u8 }
+    match t { .Ruby => '#', .Dart | .Groovy | .Scala => '$', .PowerShell => '(', .Php => '{', .CSharp => if mark == '$' { 'c' } else { 0u8 }, _ => 0u8 }
+}
+
+/// The line up to some thousand bytes after `i`, so that a long line is not read again and again.
+fn near(line: str, i: u64) -> str {
+    let e = std.num.min<u64>(line.len(), i + 4_000u64)
+    while !line.is_char_boundary(e) { e -= 1u64 }
+    line[..e]
+}
+
+/// Where the code in a string ends that starts at `i`, if it does soon.
+fn hole_end(whole: str, i: u64, hole: u8) -> Option<u64> {
+    let line = near(whole, i)
+    let close = if hole == '(' { ')' } else { '}' }
+    let open = if hole == '(' { '(' } else { '{' }
+    let k = if hole == '{' || hole == 'c' { i + 1u64 } else { i + 2u64 }
+    let depth = 1u64
+    while k < line.len() {
+        let b = line.byte(k)
+        if b == '"' || b == '\'' { let (e, closed) = text_end(line, k + 1u64, b, '\\', 0u8); if !closed { return .None }; k = e; continue }
+        if b == open { depth += 1u64 }
+        if b == close { depth -= 1u64; if depth == 0u64 { return .Some(k + 1u64) } }
+        k += 1u64
+    }
+    .None
+}
+
+fn is_hole(line: str, i: u64, hole: u8) -> bool {
+    let b = line.byte(i)
+    let next = byte_at(line, i + 1u64)
+    match hole { '#' => b == '#' && next == '{', '$' => b == '$' && next == '{', '(' => b == '$' && next == '(', '{' => b == '{' && next == '$', 'c' => b == '{', _ => false }
+}
+
+/// The end of a string whose first quote is before `from`. `closed` is false when the line ends first.
+fn text_end(line: str, from: u64, quote: u8, escape: u8, hole: u8) -> (u64, bool) {
+    let i = from
+    let holes = hole != 0u8
+    while i < line.len() {
+        let b = line.byte(i)
+        if escape != 0u8 && b == escape { i += 2u64; continue }
+        // Code in a string can have strings of its own.
+        if holes && is_hole(line, i, hole) {
+            if hole == 'c' && byte_at(line, i + 1u64) == '{' { i += 2u64; continue }
+            if hole_end(line, i, hole) is .Some(e) { i = e; continue }
+            holes = false
+        }
+        if b == quote {
+            // Without `\` a quote inside is written twice.
+            if escape != '\\' && quote != '`' && byte_at(line, i + 1u64) == quote { i += 2u64; continue }
+            return (i + 1u64, true)
+        }
+        i += 1u64
+    }
+    (line.len(), false)
+}
+
+fn triple_end(line: str, from: u64, quote: u8, escape: u8) -> Option<u64> {
+    let i = from
+    while i < line.len() {
+        if escape != 0u8 && line.byte(i) == escape { i += 2u64; continue }
+        if line.byte(i) == quote && byte_at(line, i + 1u64) == quote && byte_at(line, i + 2u64) == quote {
+            i += 3u64
+            // Quotes right before the end belong to the text.
+            while byte_at(line, i) == quote { i += 1u64 }
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// The end of a group in brackets, and how many of them are open at the end of the line.
+fn group_end(line: str, from: u64, close: u8, open: u64) -> (u64, u64) {
+    let start = match close { ')' => '(', ']' => '[', '}' => '{', '>' => '<', _ => 0u8 }
+    let depth = open
+    let i = from
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == '\\' { i += 2u64; continue }
+        if b == close { depth -= 1u64; if depth == 0u64 { return (i + 1u64, 0u64) } } else if b == start && start != 0u8 { depth += 1u64 }
+        i += 1u64
+    }
+    (line.len(), depth)
+}
+
+/// The bracket that closes a literal such as `%w[a b]` of Ruby at `i`, and where its text starts.
+fn percent_group(line: str, i: u64) -> Option<(u8, u64)> {
+    if !starts_value(line, i) { return .None }
+    let at = i + 1u64
+    match byte_at(line, at) { 'q' | 'Q' | 'w' | 'W' | 'i' | 'I' | 'r' | 'x' | 's' => at += 1u64, _ => {} }
+    let b = byte_at(line, at)
+    let close = match b { '(' => ')', '[' => ']', '{' => '}', '<' => '>', '|' | '!' | '/' => if at > i + 1u64 { b } else { 0u8 }, _ => 0u8 }
+    if close == 0u8 { .None } else { .Some((close, at + 1u64)) }
+}
+
+fn find_mark(line: str, from: u64, mark: str) -> Option<u64> {
+    let i = from
+    while i + mark.len() <= line.len() { if is_at(line, i, mark) { return .Some(i) }; i += 1u64 }
+    .None
+}
+
+fn hash_of(line: str, from: u64, to: u64) -> u64 {
+    let h = 7u64
+    for i in from..to { h = (h * 131u64 + line.byte(i).to_u64()) % 1_000_000_007u64 }
+    h
+}
+
+/// `n` equal signs between two brackets of Lua, from the first bracket on.
+fn long_bracket(line: str, at: u64, bracket: u8) -> Option<(u64, u64)> {
+    if byte_at(line, at) != bracket { return .None }
+    let i = at + 1u64
+    while byte_at(line, i) == '=' { i += 1u64 }
+    if byte_at(line, i) == bracket { .Some((i - at - 1u64, i + 1u64)) } else { .None }
+}
+
+/// A label of a string over several lines, after `<<`: where it ends and its hash.
+fn here_label(t: Tongue, line: str, at: u64) -> Option<(u64, u64)> {
+    let i = at
+    if t == .Php {
+        if byte_at(line, i) != '<' { return .None }
+        i = blank_end(line, i + 1u64)
+    } else if byte_at(line, i) == '~' || byte_at(line, i) == '-' { i += 1u64 }
+    let marked = t == .Ruby && i > at
+    let quote = byte_at(line, i)
+    let quoted = quote == '"' || quote == '\''
+    if quoted { i += 1u64 }
+    let end = word_end(line, i)
+    if end == i || is_digit(line.byte(i)) { return .None }
+    // `a <<b` of Ruby adds to a list.
+    if t == .Ruby && !quoted && !marked && !(line.byte(i) >= 'A' && line.byte(i) <= 'Z') { return .None }
+    if quoted && byte_at(line, end) != quote { return .None }
+    .Some((if quoted { end + 1u64 } else { end }, hash_of(line, i, end)))
+}
+
+/// Goes on with what is open. Returns where it ends, or the end of the line.
+fn Code.go_on(mut c: Code, t: Tongue, line: str, at: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let n = line.len()
+    let end: Option<u64> = match c.open {
+        .Nothing | .Cut => .Some(at)
+        .Group => { let (e, left) = group_end(line, at, c.end, c.n); c.n = left; if left == 0u64 { .Some(e) } else { .None } }
+        .Comment => {
+            if t == .Ruby { if at == 0u64 && is_at(line, 0u64, "=end") { c = Code {} }; put(mut out, at, n, .Comment); return n }
+            let close = if t == .PowerShell { "#>" } else { "*/" }
+            let i = at
+            let found: Option<u64> = .None
+            while i < n {
+                if is_at(line, i, close) { i += 2u64; if c.n <= 1u64 { found = .Some(i); break }; c.n -= 1u64; continue }
+                if (t == .Scala || t == .Dart) && is_at(line, i, "/*") { c.n += 1u64; i += 2u64; continue }
+                i += 1u64
+            }
+            found
+        }
+        .Text => { let (e, closed) = text_end(line, at, c.end, c.escape, c.n.to_u8()); if closed { .Some(e) } else { .None } }
+        .Triple => triple_end(line, at, c.end, c.escape)
+        .Here => {
+            let first = blank_end(line, at)
+            let last = word_end(line, first)
+            if at == 0u64 && last > first && hash_of(line, first, last) == c.n { .Some(last) } else { .None }
+        }
+        .Long | .LongComment => {
+            let i = at
+            let found: Option<u64> = .None
+            while i < n { if long_bracket(line, i, ']') is .Some((k, e)) { if k == c.n { found = .Some(e); break } }; i += 1u64 }
+            found
+        }
+        .AtText => if at == 0u64 && byte_at(line, 0u64) == c.end && byte_at(line, 1u64) == '@' { .Some(2u64) } else { .None }
+    }
+    let tone: syntax.Tone = if c.open == .Comment || c.open == .LongComment { .Comment } else { .StringLit }
+    if end is .Some(e) { c = Code {}; put(mut out, at, e, tone); return e }
+    put(mut out, at, n, tone)
+    n
+}
+
+fn number_end(line: str, from: u64) -> u64 {
+    let i = from
+    while i < line.len() {
+        let b = line.byte(i)
+        // `1..5` is a range, and `1.to_s` a call.
+        if b == '.' { if !is_digit(byte_at(line, i + 1u64)) { break } } else if (b == '+' || b == '-') { let e = line.byte(i - 1u64); if !((e == 'e' || e == 'E') && byte_at(line, from + 1u64) != 'x') { break } } else if !is_word_byte(b) { break }
+        i += 1u64
+    }
+    i
+}
+
+/// Whether `/` starts a pattern of Ruby or Groovy and not a division.
+fn starts_pattern(t: Tongue, line: str, at: u64) -> bool {
+    if t == .Groovy { let i = at; while i > 0u64 && is_blank(line.byte(i - 1u64)) { i -= 1u64 }; return i > 0u64 && line.byte(i - 1u64) == '~' }
+    t == .Ruby && byte_at(line, at + 1u64) != ' ' && byte_at(line, at + 1u64) != '=' && starts_value(line, at)
+}
+
+/// Whether a value and not an operator is expected at `at`, in Ruby.
+fn starts_value(line: str, at: u64) -> bool {
+    let i = at
+    while i > 0u64 && is_blank(line.byte(i - 1u64)) { i -= 1u64 }
+    if i == 0u64 { return true }
+    let b = line.byte(i - 1u64)
+    // `assert_match /a/` and `foo %w[a]`, but not `a / b` and `a % b`.
+    if i < at && is_letter(b) && !is_blank(byte_at(line, at + 1u64)) && (line.byte(at) == '/' || is_letter(byte_at(line, at + 1u64))) { return true }
+    b == '(' || b == ',' || b == '=' || b == '~' || b == '!' || b == '|' || b == '&' || b == '{' || b == '[' || b == ';' || b == ':' || b == '>' || b == '?' || b == '+' || b == '<' || line[..i].ends_with("if") || line[..i].ends_with("return") || line[..i].ends_with("puts") || line[..i].ends_with("when") || line[..i].ends_with("unless")
+}
+
+fn Tongue.has_line_comment(t: Tongue, line: str, i: u64) -> bool {
+    let b = line.byte(i)
+    let next = byte_at(line, i + 1u64)
+    match t {
+        // `#[` is an attribute.
+        .Php => (b == '/' && next == '/') || (b == '#' && next != '[')
+        .Ruby | .Make => b == '#'
+        .PowerShell => b == '#' && next != '>'
+        .Lua => b == '-' && next == '-'
+        _ => b == '/' && next == '/'
+    }
+}
+
+/// Whether a string without its closing quote goes on in the next line.
+fn spans_lines(t: Tongue, quote: u8, raw: bool) -> bool { t == .Php || t == .Ruby || t == .PowerShell || quote == '`' || (t == .CSharp && raw) }
+
+/// Which tone a word has. `before` is the byte in front of it, without blanks.
+fn tone_of(t: Tongue, line: str, start: u64, end: u64, defines: bool) -> syntax.Tone {
+    let word = line[start..end]
+    let first = line.byte(start)
+    let after = blank_end(line, end)
+    let before = if start > 0u64 { line.byte(start - 1u64) } else { 0u8 }
+    let arrow = start > 1u64 && ((before == '>' && line.byte(start - 2u64) == '-') || (before == ':' && line.byte(start - 2u64) == ':'))
+    let dotted = before == '.' && !(start > 1u64 && line.byte(start - 2u64) == '.')
+    let member = (t == .Php && arrow) || (t != .Php && dotted) || (t == .Lua && before == ':')
+    if !member {
+        if t == .Php && before == '\\' && !(byte_at(line, end) == '(') { return .Type }
+        if t.reserves(word) {
+            // `name: value` of a call, and a key of a hash.
+            if (t == .Ruby || t == .Dart || t == .Php || t == .CSharp) && byte_at(line, end) == ':' && byte_at(line, end + 1u64) != ':' && word != "default" && word != "else" { return .Property }
+            return .Keyword
+        }
+        if is_value_word(t, word) { return .Constant }
+        if is_type_word(t, word) { return .Type }
+    }
+    if byte_at(line, after) == '(' || defines { return if first >= 'A' && first <= 'Z' && !member && !defines && t != .Go && t != .CSharp { .Type } else { .Function } }
+    if first >= 'A' && first <= 'Z' && t != .Go && t != .Lua && t != .PowerShell {
+        let shouts = end - start > 1u64
+        for i in start..end { let b = line.byte(i); if b >= 'a' { shouts = false; break } }
+        if shouts { return .Constant }
+        return if member && t != .Ruby { .Property } else { .Type }
+    }
+    if member { return .Property }
+    if t == .PowerShell && word.len() < end { .Variable } else { .Variable }
+}
+
+/// Colors a line from `at` on. In PHP it stops after `?>`, and the second value is true then.
+fn Code.lex(mut c: Code, t: Tongue, line: str, at: u64, mut out: Vec<syntax.Span>) -> (u64, bool) {
+    let n = line.len()
+    let i = at
+    if c.open == .Cut { c = Code {} }
+    // A string that starts on the next line.
+    let here: Option<u64> = .None
+    let defines = false
+    while i < n {
+        if c.open != .Nothing { i = c.go_on(t, line, i, mut out); continue }
+        let b = line.byte(i)
+        let next = byte_at(line, i + 1u64)
+        if is_blank(b) { let e = blank_end(line, i); put(mut out, i, e, .Space); i = e; continue }
+        if t == .Php && b == '?' && next == '>' { put(mut out, i, i + 2u64, .Keyword); return (i + 2u64, true) }
+        if t == .Php && b == '<' && is_at(line, i, "<?php") { put(mut out, i, i + 5u64, .Keyword); i += 5u64; continue }
+        if t == .Ruby && i == 0u64 && is_at(line, 0u64, "=begin") { c.open = .Comment; put(mut out, 0u64, n, .Comment); i = n; continue }
+        if t == .Lua {
+            let comment = b == '-' && next == '-'
+            if long_bracket(line, if comment { i + 2u64 } else { i }, '[') is .Some((k, e)) {
+                c = Code { open: if comment { .LongComment } else { .Long }, n: k }
+                put(mut out, i, e, if comment { .Comment } else { .StringLit })
+                i = e
+                continue
+            }
+        }
+        if (t != .Ruby && t != .Lua && t != .PowerShell && t != .Make && b == '/' && next == '*' && !starts_pattern(t, line, i)) || (t == .PowerShell && b == '<' && next == '#') {
+            c = Code { open: .Comment, n: 1u64 }
+            put(mut out, i, i + 2u64, .Comment)
+            i += 2u64
+            continue
+        }
+        if t.has_line_comment(line, i) {
+            // The end of PHP also ends such a comment.
+            let e = if t == .Php { find_mark(line, i, "?>") ?? n } else { n }
+            put(mut out, i, e, .Comment)
+            i = e
+            continue
+        }
+        if (t == .Php || t == .Ruby) && b == '<' && next == '<' && here is .None {
+            if here_label(t, line, i + 2u64) is .Some((e, label)) { here = .Some(label); put(mut out, i, e, .StringLit); i = e; continue }
+        }
+        if t == .PowerShell && b == '@' && (next == '"' || next == '\'') && blank_end(line, i + 2u64) == n {
+            c = Code { open: .AtText, end: next }
+            put(mut out, i, n, .StringLit)
+            i = n
+            continue
+        }
+        // Strings. Letters and marks in front of the quote belong to it.
+        let q = i
+        let raw = false
+        if t == .CSharp { while byte_at(line, q) == '$' || byte_at(line, q) == '@' { if line.byte(q) == '@' { raw = true }; q += 1u64 } }
+        if t == .Dart && b == 'r' { q += 1u64; raw = true }
+        let quote = byte_at(line, q)
+        let is_text = (t != .Make && (quote == '"' || quote == '\'')) || (quote == '`' && (t == .Go || t == .Php || t == .Ruby))
+        if is_text {
+            let triple = byte_at(line, q + 1u64) == quote && byte_at(line, q + 2u64) == quote && quote != '`' && t != .Php && t != .Go && t != .Ruby && t != .Lua && t != .PowerShell && !(t == .CSharp && raw) && (quote == '"' || t == .Dart || t == .Groovy)
+            if triple {
+                c = Code { open: .Triple, end: quote, escape: if t != .CSharp && t != .Scala && !raw { '\\' } else { 0u8 } }
+                put(mut out, i, q + 3u64, .StringLit)
+                i = q + 3u64
+                continue
+            }
+            let escape = if t == .PowerShell { if quote == '"' { '`' } else { 0u8 } } else if raw || quote == '`' { 0u8 } else { '\\' }
+            let hole = if t == .Dart && raw { 0u8 } else { hole_of(t, quote, if t == .CSharp && q > i && (b == '$' || line.byte(q - 1u64) == '$') { '$' } else { b }) }
+            let (e, closed) = text_end(line, q + 1u64, quote, escape, hole)
+            put(mut out, i, e, .StringLit)
+            if !closed { c = if spans_lines(t, quote, raw) { Code { open: .Text, end: quote, escape, n: hole.to_u64() } } else { Code { open: .Cut } } }
+            i = e
+            defines = false
+            continue
+        }
+        if t == .Ruby && b == '%' {
+            if percent_group(line, i) is .Some((close, from)) {
+                let (e, left) = group_end(line, from, close, 1u64)
+                if left > 0u64 { c = Code { open: .Group, end: close, n: left } }
+                put(mut out, i, e, .StringLit)
+                i = e
+                continue
+            }
+        }
+        if b == '/' && starts_pattern(t, line, i) {
+            let (e, closed) = text_end(line, i + 1u64, '/', '\\', 0u8)
+            if closed { let last = word_end(line, e); put(mut out, i, last, .StringLit); i = last; continue }
+        }
+        if b == '$' && (t == .Php || t == .PowerShell || t == .Ruby || t == .Make) && is_letter(next) {
+            let e = word_end(line, i + 1u64)
+            let word = line[i + 1u64..e]
+            put(mut out, i, e, if word == "this" { .Keyword } else if t == .PowerShell && (word.lower() == "true" || word.lower() == "false" || word.lower() == "null") { .Constant } else { .Variable })
+            i = e
+            continue
+        }
+        if t == .Ruby && ((b == '@' && (is_letter(next) || next == '@')) || (b == ':' && is_letter(next) && !(i > 0u64 && line.byte(i - 1u64) == ':'))) {
+            let e = word_end(line, if next == '@' { i + 2u64 } else { i + 1u64 })
+            put(mut out, i, e, if b == ':' { .Constant } else { .Property })
+            i = e
+            continue
+        }
+        // Annotations.
+        if b == '@' && is_letter(next) && (t == .Java || t == .Dart || t == .Scala || t == .Groovy) {
+            let e = word_end(line, i + 1u64)
+            let word = line[i + 1u64..e]
+            put(mut out, i, e, if word == "interface" { .Keyword } else { .Function })
+            i = e
+            continue
+        }
+        if t == .CSharp && b == '#' && blank_end(line, 0u64) == i { let e = word_end(line, i + 1u64); put(mut out, i, e, .Keyword); i = e; continue }
+        if is_digit(b) { let e = number_end(line, i); put(mut out, i, e, .Number); i = e; continue }
+        if is_letter(b) {
+            let e = word_end(line, i)
+            // Commands of PowerShell are named with a dash.
+            if t == .PowerShell { while byte_at(line, e) == '-' && is_letter(byte_at(line, e + 1u64)) { e = word_end(line, e + 1u64) } }
+            if t == .Ruby && (byte_at(line, e) == '?' || byte_at(line, e) == '!') && byte_at(line, e + 1u64) != '=' { e += 1u64 }
+            let tone = tone_of(t, line, i, e, defines)
+            if t == .PowerShell && tone == .Variable && line[i..e].contains("-") { tone = .Function }
+            let word = line[i..e]
+            defines = tone == .Keyword && (word == "function" || word == "func" || word == "def" || word == "fn")
+            put(mut out, i, e, tone)
+            i = e
+            continue
+        }
+        if t == .PowerShell && b == '-' && is_letter(next) { let e = word_end(line, i + 1u64); put(mut out, i, e, .Operator); i = e; continue }
+        if !(b == '&') { defines = false }
+        let is_mark = b == '(' || b == ')' || b == '[' || b == ']' || b == '{' || b == '}' || b == ';' || b == ',' || b == '.'
+        put(mut out, i, i + 1u64, if is_mark { .Punctuation } else { .Operator })
+        i += 1u64
+    }
+    if here is .Some(label) { if c.open == .Nothing { c = Code { open: .Here, n: label } } }
+    (n, false)
+}
