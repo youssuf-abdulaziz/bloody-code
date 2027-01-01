@@ -170,9 +170,13 @@ h3 { font: inherit; }
 .files td span { color: var(--dim); white-space: nowrap; margin-left: .6ch; }
 
 footer { padding: 24px 24px 56px; text-align: center; color: var(--dim); font-size: 13.5px; }
-footer svg { width: 84px; height: 70px; fill: #a81a2e; filter: url(#ink); }
+footer > svg { width: 84px; height: 70px; fill: #a81a2e; filter: url(#ink); }
 footer p { margin-top: .8em; }
 footer a { text-decoration: none; }
+footer .maker { margin-top: 1.4em; color: #fff; font-size: clamp(17px, 1.6vw, 20px); }
+footer .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 2.4ch; margin-top: .5em; list-style: none; font-size: 15px; }
+footer .links a { display: inline-block; padding: .55em 0; }
+footer .project { margin-top: 2.6em; }
 footer a:hover { color: #fff; }
 
 /* One moment of motion: the blocks are printed as the page opens. */

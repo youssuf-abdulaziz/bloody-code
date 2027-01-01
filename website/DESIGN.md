@@ -12,6 +12,8 @@ The page looks like a sibling of [blood-lang.org](https://blood-lang.org), the s
 
 **Layout.** The name of a section and two short sentences stand at the left (260 px), the proof at the right. Below 960 px they stack. Each section shows something at work: a measurement, a keyboard, a table of languages, a crash to try.
 
+**Signature.** The foot of the page names who made the app, with the name in a red block and the links below it. It comes after the downloads, so it never competes with them.
+
 **Motion.** The red blocks are printed once when the page opens, and bars when their tab opens. Nothing moves when the system asks for less motion.
 
 **Not here.** Cards, icons above headings, gradients on text, rounded boxes, praise without proof, numbers of other products that we did not measure ourselves.
