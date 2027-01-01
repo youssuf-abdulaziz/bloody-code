@@ -20,7 +20,7 @@ Bloody Code is a small native code editor that works the way people know from VS
 
 ## Positioning
 
-A small, fast, native editor for all languages, with the shortcuts, command names and settings of VS Code. That it is written in Blood is a detail, and it is not presented as an editor for Blood.
+A small, fast, native editor for all languages, with the shortcuts, command names and settings of VS Code. It is written in Blood, and the top of the page says so, but it is not presented as an editor for Blood.
 
 ## Capabilities and Constraints
 
@@ -33,7 +33,7 @@ A small, fast, native editor for all languages, with the shortcuts, command name
 ## Brand Commitments
 
 - The name is Bloody Code. The logo is `assets/logo-mark.svg`.
-- The line from Youssef: "Stupidly fast code editor that you already know."
+- The line from Youssef: "Stupidly fast code editor that you already know. Written in Blood". Keep "stupidly fast" and "written in Blood" at the top, and no "for all your languages" (Youssef, 2027-01-01). Languages have their own section further down, as on the site of VS Code.
 - The page matches the look of blood-lang.org (Youssef, 2027-01-01).
 
 ## Evidence on Hand
