@@ -130,7 +130,23 @@ jobs:
           set -euo pipefail
           version=${GITHUB_REF_NAME#v}
           [ "$(sed -n 's/^const APP_VERSION: str = "\(.*\)"$/\1/p' apps/ide/diary.blood)" = "$version" ]
-          # What the changelog says about this version.
-          awk -v v="$version" '/^## /{on = index($0, "## " v " ") == 1; next} on' CHANGELOG.md > notes.md
-          { echo; echo "How to install, update and remove it: [docs/install.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/install.md)"; } >> notes.md
+          # Which file is for whom, and then what the changelog says about this version.
+          docs=https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs
+          cat > notes.md <<END
+          | | Install | Portable, unpack and run |
+          |---|---|---|
+          | **Windows 10 and 11** | \`bloody-code-$version-windows-x64-setup.exe\` | \`bloody-code-$version-windows-x64-portable.zip\` |
+          | **Ubuntu 22.04, Debian 12 and newer** | \`bloody-code_${version}_amd64.deb\` | \`bloody-code-$version-linux-x64-portable.tar.gz\` |
+          | **Other Linux** (glibc 2.35 or newer) | \`bloody-code-$version-linux-x64.tar.gz\`, then \`./install.sh\` | the same |
+
+          Every download has the command \`bloody-code\` for terminals. The Windows programs are not signed yet, so Windows may warn: choose **More info**, then **Run anyway**.
+
+          [How to install, update and remove it]($docs/install.md) · [User guide]($docs/user-guide.md)
+
+          ## What is new
+
+          END
+          awk -v v="$version" '/^## /{on = index($0, "## " v " ") == 1; next} on' CHANGELOG.md > new.md
+          grep -q '^- ' new.md
+          cat new.md >> notes.md
           gh release create "$GITHUB_REF_NAME" files/* --draft --verify-tag --title "Bloody Code $version" --notes-file notes.md

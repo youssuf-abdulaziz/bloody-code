@@ -1,6 +1,6 @@
 Package {
     name: "ide"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "ide.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     ffi: Ffi {

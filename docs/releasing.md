@@ -2,7 +2,7 @@
 
 1. **Version.** Change it in `apps/ide/diary.blood` (`APP_VERSION`), `apps/cli/args.blood` (`VERSION`), `apps/ide/package.blood` and `apps/cli/package.blood`. In `CHANGELOG.md`, give the version its date.
 2. **Test.** `blood check`, `blood test` and `blood lint` on Windows and Linux, and the [acceptance script](mvp.md) for a larger release.
-3. **Tag.** `git tag v0.1.0 && git push origin v0.1.0` on `main`. The workflow [release.yml](../.github/workflows/release.yml) builds both systems with the scripts below and puts the files into a draft release.
+3. **Tag.** `git tag v0.1.0 && git push origin v0.1.0` on `main`. The workflow [release.yml](../.github/workflows/release.yml) builds both systems with the scripts below and puts the files into a draft release, with the text from `CHANGELOG.md`.
 4. **Try the files** of the draft on both systems: the setup program, the portable versions, the `.deb` and the installer.
 5. **Publish** the draft.
 
