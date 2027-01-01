@@ -7,13 +7,13 @@
 
 # Bloody Code
 
-A small, fast, native code editor for all your languages that works the way you know from VS Code.
+A stupidly fast code editor that you already know. Written in [Blood](https://github.com/anomalyco/blood), free and open source.
 
 ![Bloody Code with a React component, the file tree and passing tests in the terminal](docs/images/editor.png)
 
 - **Familiar.** The shortcuts, command names, settings and `.vscode/settings.json` of VS Code.
 - **Native.** One program of a few megabytes that opens in under a second.
-- **For every language.** That is the goal: everything VS Code supports. Today it has colors for JavaScript, TypeScript, React, Python, Rust, C, C++, Swift, Kotlin, SQL, shell, JSON, YAML and TOML. PHP, Vue, HTML, CSS and others open as plain text for now. Errors while you type, help and go to definition work only for [Blood](https://github.com/anomalyco/blood) so far, the language the app is written in.
+- **Languages.** The goal is everything VS Code supports. Version 0.1 has colors for JavaScript, TypeScript, React, Python, Rust, C, C++, Swift, Kotlin, SQL, shell, JSON, YAML and TOML. PHP, Vue, HTML, CSS and others open as plain text for now. Errors while you type, help and go to definition work only for Blood so far.
 - **Careful with your work.** Files are saved in one step, and unsaved text comes back after a crash.
 
 Bloody Code is young: this is version 0.1. There are no extensions, no search across files, no debugger and no Git view yet. The [roadmap](docs/roadmap.md) says what comes next.
