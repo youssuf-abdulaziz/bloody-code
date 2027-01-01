@@ -87,14 +87,23 @@
 <section class="band" id="versus">
   <div class="rail">
     <h2>NEXT TO VS CODE</h2>
-    <p>{{LEAD}}</p>
+    <p>starts <b class="stamp">6 TIMES FASTER</b> and takes a fifth of the memory.</p>
+    <p>VS Code does much more, with extensions, Git and a debugger.</p>
     <p><a class="red" href="https://github.com/youssuf-abdulaziz/bloody-code/blob/main/docs/benchmarks/vs-code.md">how we measured<svg class="out" aria-hidden="true"><use href="#out"/></svg></a></p>
   </div>
   <div class="body">
     <table class="chart versus"><thead><tr><th scope="col">editor</th><th scope="col">less is better</th><th scope="col">measured</th></tr></thead>
-{{ROWS}}
+      <tbody><tr class="what"><th colspan="3" scope="rowgroup">start, until the text is there</th></tr>
+        <tr><th scope="row">Bloody Code</th><td data-bar="200/1215"></td><td>200 ms</td></tr>
+        <tr><th scope="row">VS Code</th><td data-plain data-bar="1215/1215"></td><td>1,215 ms</td></tr></tbody>
+      <tbody><tr class="what"><th colspan="3" scope="rowgroup">memory, with a folder and three files open</th></tr>
+        <tr><th scope="row">Bloody Code</th><td data-bar="163/856"></td><td>163 MB</td></tr>
+        <tr><th scope="row">VS Code</th><td data-plain data-bar="856/856"></td><td>856 MB</td></tr></tbody>
+      <tbody><tr class="what"><th colspan="3" scope="rowgroup">size on disk</th></tr>
+        <tr><th scope="row">Bloody Code</th><td data-bar="7.4/1076"></td><td>7.4 MB</td></tr>
+        <tr><th scope="row">VS Code</th><td data-plain data-bar="1076/1076"></td><td>1,076 MB</td></tr></tbody>
     </table>
-    <p class="note">{{NOTE}}</p>
+    <p class="note">medians of 10 starts and 5 memory readings, with the same three plain text files open and no added extensions. Bloody Code 0.1.1 and VS Code 1.136.2, measured on 1 January 2027 on one fast Windows 11 laptop, an Intel Core Ultra 9 275HX.</p>
   </div>
 </section>
 
@@ -157,7 +166,7 @@
       <tr><th scope="row">JavaScript, TypeScript, React</th><td>yes</td><td class="no">not yet</td></tr>
       <tr><th scope="row">Python, Rust, C, C++, Swift, Kotlin</th><td>yes</td><td class="no">not yet</td></tr>
       <tr><th scope="row">SQL, shell, JSON, YAML, TOML</th><td>yes</td><td class="no">not yet</td></tr>
-      <tr><th scope="row">PHP, Vue, HTML, CSS</th><td class="no">not yet</td><td class="no">not yet</td></tr>
+      <tr><th scope="row">PHP, Vue, HTML, CSS, Markdown</th><td class="no">not yet</td><td class="no">not yet</td></tr>
       <tr><th scope="row">Go, Java, C#, Ruby and others</th><td class="no">not yet</td><td class="no">not yet</td></tr>
       <tr><th scope="row">Blood</th><td>yes</td><td>yes</td></tr>
     </tbody></table>

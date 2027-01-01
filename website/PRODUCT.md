@@ -28,7 +28,7 @@ A small, fast, native editor for all languages, with the shortcuts, command name
 - Version 0.1: no extensions, search across files, debugger, Git view or changeable shortcuts. Syntax colors for the languages `pkg/syntax` of Blood knows (JavaScript, TypeScript, JSX, Python, Rust, C, C++, Objective-C, Swift, Kotlin, SQL, shell, JSON, YAML, TOML, diffs, Blood), not for PHP, Vue, HTML or CSS. Errors, help and definitions for Blood only. The table on the page follows what is built.
 - The Windows programs are not signed.
 - No telemetry and no updates by itself.
-- It is not called a drop-in replacement before 1.0 (`docs/roadmap.md`, product principle 6).
+- It is not called a drop-in replacement before 1.0 (the product principles in `docs/roadmap.md`).
 
 ## Brand Commitments
 
