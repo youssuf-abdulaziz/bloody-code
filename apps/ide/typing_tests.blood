@@ -398,7 +398,7 @@ test "Enter keeps the indentation after strings and attributes of any language" 
     for (path, before, line, col) in [
         ("/a.vue", "<template>\n  <a\n", "    :key=\"item.id\"", 4u64), ("/a.vue", "<script>\n", "  import { ref } from 'vue'", 2u64), ("/a.html", "<p\n", "    class=\"flex", 4u64),
         ("/a.html", "<p class=\"a\n", "      items", 6u64), ("/a.php", "<p\n", "    class=\"<?= $$b ?>\"", 4u64), ("/a.php", "<script>\n", "    var u = '<?= $$u ?>';", 4u64),
-        ("/a.ps1", "", "    $$p = 'C:\\x\\'", 4u64), ("/a.cs", "", "    var a = @\"C:\\x\\\"", 4u64), ("/a.rb", "", "    x = <<~SQL", 4u64),
+        ("/a.ps1", "", "    $$p = 'C:\\x\\'", 4u64), ("/a.cs", "", "    var a = @\"C:\\x\\\"", 4u64), ("/a.rb", "", "    x = <<~SQL", 4u64), ("/a.rb", "  X = %w[\n", "    a", 4u64), ("/a.cs", "var a = \"\"\"\n", "    x", 4u64), ("/a.scala", "", "  val d = 'sym", 2u64),
     ] {
         let d = Document.new(path, "${before}${line}")
         d.caret = pos(d.buffer.line_count() - 1u64, line.len())
@@ -406,6 +406,11 @@ test "Enter keeps the indentation after strings and attributes of any language" 
         d.new_line()
         assert d.caret.col == col
     }
+    let d = Document.new("/a.rb", "  X = %w[]")
+    d.caret = pos(0u64, 9u64)
+    d.anchor = d.caret
+    d.new_line()
+    assert d.buffer.text() == "  X = %w[\n    \n  ]" && d.caret == pos(1u64, 4u64)
 }
 
 test "quotes close in the code of a page, and comments fit it" {
@@ -418,7 +423,7 @@ test "quotes close in the code of a page, and comments fit it" {
         d.type_char("'")
         assert d.buffer.text().len() == text.len() + 2u64
     }
-    for (path, text, line, want) in [("/a.blade.php", "@php\n$$a = 1;\n@endphp", 1u64, "// $$a = 1;"), ("/a.astro", "---\na()\n---", 1u64, "// a()"), ("/a.php", "<?php\na();", 0u64, "// <?php")] {
+    for (path, text, line, want) in [("/a.blade.php", "@php\n$$a = 1;\n@endphp", 1u64, "// $$a = 1;"), ("/a.astro", "---\na()\n---", 1u64, "// a()"), ("/a.svelte", "<p on:click={() => {\na = 1;\n}}>", 1u64, "// a = 1;"), ("/a.php", "<?php\na();", 0u64, "// <?php")] {
         let d = Document.new(path, text)
         d.caret = pos(line, 0u64)
         d.anchor = if line == 0u64 { pos(1u64, 4u64) } else { d.caret }

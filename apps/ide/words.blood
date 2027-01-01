@@ -86,7 +86,7 @@ fn Document.language_title(d: Document) -> str {
         "env" | "dotenv" => "Dotenv"
         "ini" | "cfg" | "conf" | "properties" | "editorconfig" => "INI"
         "dockerfile" => "Dockerfile"
-        "makefile" | "mk" => "Makefile"
+        "makefile" | "mk" | "mak" => "Makefile"
         "cmake" => "CMake"
         "sql" => "SQL"
         "py" | "pyi" | "pyw" | "python" => "Python"

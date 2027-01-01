@@ -196,12 +196,19 @@ pub fn HighlightCache.ending_before(c: HighlightCache, line: u64) -> ide_syntax.
 /// What the place at `col` in `line`, whose text is `text`, belongs to in a file with several languages.
 pub fn HighlightCache.part_at(c: HighlightCache, line: u64, text: str, col: u64) -> ide_syntax.Part {
     let part = c.part_before(line)
+    if part == .Own { part } else if c.state_at(line, text, col) is .Some(l) { l.next_part() } else { part }
+}
+
+/// How `line` would end if it ended at `col`.
+pub fn HighlightCache.ending_at(c: HighlightCache, line: u64, text: str, col: u64) -> ide_syntax.Ending { if c.state_at(line, text, col) is .Some(l) { l.ending() } else { .Unknown } }
+
+fn HighlightCache.state_at(c: HighlightCache, line: u64, text: str, col: u64) -> Option<ide_syntax.Lexer> {
     // A line this long has no code that people type.
-    if part == .Own || col > 100_000u64 { return part }
+    if line > c.valid || line >= c.states.len() || col > 100_000u64 { return .None }
     let l = c.states[line].clone()
     let spans: Vec<syntax.Span> = []
     ide_syntax.lex_line(mut l, text[..col], mut spans)
-    l.next_part()
+    .Some(l)
 }
 
 fn HighlightCache.resize_storage(mut c: HighlightCache, count: u64) {

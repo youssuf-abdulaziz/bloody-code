@@ -40,7 +40,13 @@ fn Lexer.lex_expression(mut l: Lexer, line: str, i: u64, mut out: Vec<syntax.Spa
     if l.end == '{' {
         while e < n {
             let b = line.byte(e)
-            if b == '"' || b == '\'' || b == '`' { let (k, closed) = text_end(line, e + 1u64, b, '\\', 0u8); if closed { e = k; continue } }
+            let before = e
+            while before > i && is_blank(line.byte(before - 1u64)) { before -= 1u64 }
+            let last = if before > 0u64 { line.byte(before - 1u64) } else { 0u8 }
+            // The text between tags has apostrophes, and a pattern starts where a value does.
+            let quote = b == '"' || b == '`' || (b == '\'' && !(e > 0u64 && is_word_byte(line.byte(e - 1u64))))
+            let pattern = b == '/' && (last == '(' || last == ',' || last == '=' || last == ':' || last == '!' || last == '&' || last == '|' || last == '?' || last == '{')
+            if quote || pattern { let (k, closed) = text_end(near(line, e), e + 1u64, b, '\\', 0u8); if closed { e = k; continue } }
             if b == '{' && l.braces < 255u8 { l.braces += 1u8 }
             if b == '}' { l.braces -= 1u8; if l.braces == 0u8 { break } }
             e += 1u64

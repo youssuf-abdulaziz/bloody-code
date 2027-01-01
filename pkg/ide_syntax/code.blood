@@ -82,8 +82,16 @@ fn hole_of(t: Tongue, quote: u8, mark: u8) -> u8 {
     match t { .Ruby => '#', .Dart | .Groovy | .Scala => '$', .PowerShell => '(', .Php => '{', .CSharp => if mark == '$' { 'c' } else { 0u8 }, _ => 0u8 }
 }
 
-/// Where the code in a string ends that starts at `i`, if it does on this line.
-fn hole_end(line: str, i: u64, hole: u8) -> Option<u64> {
+/// The line up to some thousand bytes after `i`, so that a long line is not read again and again.
+fn near(line: str, i: u64) -> str {
+    let e = std.num.min<u64>(line.len(), i + 4_000u64)
+    while !line.is_char_boundary(e) { e -= 1u64 }
+    line[..e]
+}
+
+/// Where the code in a string ends that starts at `i`, if it does soon.
+fn hole_end(whole: str, i: u64, hole: u8) -> Option<u64> {
+    let line = near(whole, i)
     let close = if hole == '(' { ')' } else { '}' }
     let open = if hole == '(' { '(' } else { '{' }
     let k = if hole == '{' || hole == 'c' { i + 1u64 } else { i + 2u64 }
@@ -267,6 +275,8 @@ fn starts_value(line: str, at: u64) -> bool {
     while i > 0u64 && is_blank(line.byte(i - 1u64)) { i -= 1u64 }
     if i == 0u64 { return true }
     let b = line.byte(i - 1u64)
+    // `assert_match /a/` and `foo %w[a]`, but not `a / b` and `a % b`.
+    if i < at && is_letter(b) && !is_blank(byte_at(line, at + 1u64)) && (line.byte(at) == '/' || is_letter(byte_at(line, at + 1u64))) { return true }
     b == '(' || b == ',' || b == '=' || b == '~' || b == '!' || b == '|' || b == '&' || b == '{' || b == '[' || b == ';' || b == ':' || b == '>' || b == '?' || b == '+' || b == '<' || line[..i].ends_with("if") || line[..i].ends_with("return") || line[..i].ends_with("puts") || line[..i].ends_with("when") || line[..i].ends_with("unless")
 }
 

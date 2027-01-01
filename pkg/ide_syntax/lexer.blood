@@ -72,6 +72,8 @@ pub struct Lexer {
     priv fence: u8 = 0
     priv fence_len: u8 = 0
     priv first: bool = false
+    /// 1 before the first line of a file or block that may choose its language, 2 between the `---` of Astro.
+    priv border: u8 = 0
     priv known: syntax.Lexer
 }
 
@@ -103,7 +105,7 @@ pub fn start(language: str) -> Lexer {
     match name {
         "html" | "htm" | "xhtml" | "shtml" | "hbs" | "handlebars" | "ejs" => mixed_lexer(.Html)
         "svelte" => mixed_lexer(.Braces)
-        "astro" => { let l = mixed_lexer(.Braces); l.first = true; l }
+        "astro" => { let l = mixed_lexer(.Braces); l.border = 1u8; l }
         "ini" | "cfg" | "conf" | "env" | "properties" | "editorconfig" | "dotenv" => mixed_lexer(.Ini)
         "makefile" | "mk" | "mak" => code_lexer(.Make)
         "xml" | "svg" | "xsd" | "xsl" | "xslt" | "xaml" | "csproj" | "fsproj" | "vbproj" | "props" | "targets" | "plist" | "rss" | "atom" | "wsdl" | "resx" => mixed_lexer(.Xml)
@@ -149,7 +151,9 @@ pub enum Ending {
 
 fn known_ending(k: syntax.Lexer) -> Ending { if k.state() is .Normal { .Unknown } else { .Open } }
 
-fn Code.ending(c: Code) -> Ending { match c.open { .Nothing => .Closed, .Cut => .Cut, .Here => .Indented, _ => .Open } }
+fn Code.ending(c: Code, t: Tongue) -> Ending {
+    match c.open { .Nothing => .Closed, .Cut => .Cut, .Here | .Group => .Indented, .Triple => if t == .CSharp || t == .Java { .Indented } else { .Open }, _ => .Open }
+}
 
 fn Style.ending(s: Style) -> Ending { if s.comment { .Open } else if s.cut { .Cut } else { .Closed } }
 
@@ -157,12 +161,12 @@ pub fn Lexer.ending(l: Lexer) -> Ending {
     match l.part {
         .Own => {
             if l.text && l.fence == 0u8 { return if l.place == .Comment { .Open } else { .Closed } }
-            match l.kind { .Code => l.code.ending(), .Style => l.style.ending(), .Ini => .Closed, _ => known_ending(l.known) }
+            match l.kind { .Code => l.code.ending(l.tongue), .Style => l.style.ending(), .Ini => .Closed, _ => known_ending(l.known) }
         }
         .Markup => match l.place { .Comment | .Cdata => .Open, .Value => .Indented, .Expression => known_ending(l.known), _ => .Closed }
         .Script => known_ending(l.known)
         .Style => l.style.ending()
-        .Php => l.code.ending()
+        .Php => l.code.ending(.Php)
     }
 }
 
@@ -170,7 +174,7 @@ pub fn Lexer.ending(l: Lexer) -> Ending {
 pub fn Lexer.is_open(l: Lexer) -> bool { let e = l.ending(); e == .Open || e == .Indented }
 
 /// What the next line of the file belongs to.
-pub fn Lexer.next_part(l: Lexer) -> Part { l.part }
+pub fn Lexer.next_part(l: Lexer) -> Part { if l.part == .Markup && l.place == .Expression { .Script } else { l.part } }
 
 /// Whether a file in this language has several languages in it.
 pub fn Lexer.is_mixed(l: Lexer) -> bool { l.kind == .Html || l.kind == .Xml || l.kind == .Vue || l.kind == .Php || l.kind == .Braces }
@@ -244,12 +248,17 @@ fn Lexer.lex_part(mut l: Lexer, line: str, at: u64, to: u64, mut out: Vec<syntax
 /// Lines that change the language by themselves: `@php` and `@endphp` of Blade, and `---` of Astro.
 fn Lexer.lex_border(mut l: Lexer, line: str, mut out: Vec<syntax.Span>) -> bool {
     let word = line.trim()
-    if word.len() == 0u64 || word.len() > 7u64 { l.first = l.first && word.len() == 0u64; return false }
-    let first = std.mem.replace(mut l.first, false)
+    if word.len() == 0u64 { return false }
+    let first = l.border == 1u8
+    if first {
+        l.border = 0u8
+        // PHP in Markdown mostly comes without `<?php`.
+        if l.kind == .Php { l.part = if word.byte(0u64) == '<' { .Markup } else { .Php } }
+    }
     if l.kind == .Php && word == "@php" && l.part == .Markup && l.place == .Text { l.back = .Markup; l.part = .Php; l.code = Code {} }
     else if l.kind == .Php && word == "@endphp" && l.part == .Php { l.part = .Markup; l.place = .Text }
-    else if l.kind == .Braces && word == "---" && first { l.part = .Script; l.fence = '-'; l.known = syntax.start("ts") }
-    else if l.kind == .Braces && word == "---" && l.part == .Script && l.fence == '-' { l.part = .Markup; l.place = .Text; l.fence = 0u8 }
+    else if l.kind == .Braces && word == "---" && first { l.part = .Script; l.border = 2u8; l.known = syntax.start("ts") }
+    else if l.kind == .Braces && word == "---" && l.part == .Script && l.border == 2u8 { l.part = .Markup; l.place = .Text; l.border = 0u8 }
     else { return false }
     put(mut out, 0u64, line.len(), .Keyword)
     true
@@ -314,7 +323,8 @@ fn lex_setting(line: str, mut out: Vec<syntax.Span>) {
     if b == '[' { put(mut out, i, n, .Type); return }
     let e = i
     while e < n && line.byte(e) != '=' && line.byte(e) != ':' { e += 1u64 }
-    if e == n { put(mut out, i, n, .Plain); return }
+    // A file with statements, such as one for nginx.
+    if e == n || (line[i..e].trim().contains(" ") && (line.byte(e) == ':' || line.trim().ends_with(";") || line.trim().ends_with("{"))) { put(mut out, i, n, .Plain); return }
     put(mut out, i, e, .Property)
     put(mut out, e, e + 1u64, .Operator)
     let from = blank_end(line, e + 1u64)

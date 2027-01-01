@@ -323,7 +323,7 @@ test "a string with quotes, code or a pattern in it does not go on in the next l
     let wrong = ""
     for (language, line) in [
         ("cs", "var q = \"a\".Replace(@\"\"\"\", \"\");"), ("cs", "var q = @\"\"\"C:\\a b\"\" /x\";"), ("cs", "var q = $$\"{a[\"x\"]} {{ it's\" + $$@\"{b}\";"),
-        ("rb", "  validates :a, format: { with: /\\A[^\"]+\\z/ }"), ("rb", "x = { :format => /['\"]/ }"), ("rb", "a = %q(it's (not) b) + %w[a' b].x"), ("rb", "a = %r{^['\"]?x}"), ("rb", "puts \"a #{ok ? \"it's\" : \"no\"} b\""),
+        ("rb", "  validates :a, format: { with: /\\A[^\"]+\\z/ }"), ("rb", "x = { :format => /['\"]/ }"), ("rb", "a = %q(it's (not) b) + %w[a' b].x"), ("rb", "assert_match /can't be/, a.b"), ("rb", "foo %w[don't]"), ("rb", "a = b / c + '/'"), ("rb", "a = %r{^['\"]?x}"), ("rb", "puts \"a #{ok ? \"it's\" : \"no\"} b\""),
         ("ps1", "$$x = $$y.Replace(\"`\"\", \"\")"), ("ps1", "$$x = 'C:\\x\\'"), ("ps1", "$$x = \"$$($$a[\"b\"]) c\""), ("makefile", "$$(error Don't do that)"),
         ("groovy", "if (name ==~ /src\\/*/) {"), ("groovy", "a = \"$${b(\"it's\")}\""), ("dart", "var a = '$${b['c']}';"), ("ini", "; it's a comment"),
         ("php", "<?php $$a = \"{$$b[\"c\"]} d\";"),
@@ -357,6 +357,11 @@ test "PHP in a string of a script or a style does not end the string" {
 test "templates have code in braces, between marks and in indented styles" {
     let text = "{#if a > 1}\n<button on:click={() => { count += 1 }} class=\"big\" disabled={a > 1}>{count + 2} it</button>\n{/if}"
     assert tone("svelte", text, "", "#if") == .Keyword
+    assert tone("astro", "{a && <p>it's</p>} and don't\n<b>", "", "b>") == .Keyword
+    assert tone("svelte", "{s.replace(/{/g, '')}\n<b>", "", "b>") == .Keyword
+    assert tone("md", "```astro\n---\nconst a = 1\n---\n<A x={a}/>\n```\nIt's **text**\n```js\nlet b = 1\n```", "", "let") == .Keyword
+    assert tone("md", "```php\n<p>Don't</p>\n<?php echo 1; ?>\n```", "", "echo") == .Keyword
+    assert tone("conf", "  proxy_pass http://127.0.0.1:80;", "", "proxy") == .Plain
     assert tone("svelte", text, "+= ", "1") == .Number
     assert tone("svelte", text, "", "class") == .Property
     assert tone("svelte", text, "", "disabled") == .Property
