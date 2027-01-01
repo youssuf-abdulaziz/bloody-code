@@ -1,0 +1,447 @@
+namespace ide
+
+// What the language servers offer while typing. It shows in the list of `suggest.blood`, in place of the words
+// of the file, which only show when no server has something.
+
+/// How long typing pauses before a server is asked.
+const ASK_LIST_AFTER_NS: u64 = 60_000_000u64
+/// How long until the words of the file show while a server still thinks.
+const LIST_PATIENCE_NS: u64 = 600_000_000u64
+/// How long an import for a name that was taken is waited for.
+const CHOICE_NS: u64 = 5_000_000_000u64
+const MAX_OFFERS: u64 = 500u64
+
+/// A question for a list that waits for its answer.
+@derive(Copy)
+struct OfferAsk {
+    run: u64
+    id: u64
+    /// Where the caret was on its line, as the server counts.
+    at: u64
+}
+
+/// Something a server offers.
+struct Offer {
+    run: u64
+    item: ide_lsp.Item
+    /// Where the text begins that it takes the place of, on the line of the caret, and how far that goes on
+    /// behind the caret.
+    from: u64
+    past: u64
+}
+
+/// An item that was taken, while its server looks for what else it changes.
+struct Chosen {
+    run: u64
+    id: u64
+    since: u64
+    doc: u64
+    /// Where it was put in, and the text before that, which has to be the same when the answer comes.
+    at: ide_text.Position
+    before: str
+    /// The text in the lines after it, and how many lines there were, before it was put in.
+    behind: str
+    lines: u64
+    label: str
+    /// The name that was put in, and the revision of the text right after it.
+    name: str
+    revision: u64
+}
+
+/// What an item is, for the list.
+fn kind_name(kind: u64) -> str {
+    match kind { 2 => "method", 3 => "function", 4 => "constructor", 5 => "field", 6 => "variable", 7 => "class", 8 => "interface", 9 => "module", 10 => "property", 11 => "unit", 12 => "value", 13 => "enum", 14 => "keyword", 15 => "snippet", 16 => "color", 17 => "file", 18 => "reference", 19 => "folder", 20 => "enum member", 21 => "constant", 22 => "struct", 23 => "event", 24 => "operator", 25 => "type parameter", _ => "" }
+}
+
+/// Names that are waited for at once.
+const MAX_CHOSEN: u64 = 8u64
+
+/// Languages with `-` inside of names.
+fn has_joined_names(title: str) -> bool { match title { "CSS" | "SCSS" | "Less" | "HTML" | "Vue" | "Svelte" => true, _ => false } }
+
+/// Whether the server in use can be asked what fits in the shown file. With `mark` only if it wants to be
+/// asked after that.
+fn App.can_list(s: App, mark: str) -> bool {
+    if !s.serves(s.active) || s.language.phase != .Ready || s.language.told_at(s.docs[s.active].id) is .None { return false }
+    let .Some(c) = s.language.completes else { return false }
+    if mark.len() == 0u64 { return true }
+    let d = s.docs[s.active]
+    let part = d.cache.part_at(d.caret.line, d.buffer.line(d.caret.line), d.caret.col)
+    let code = part == .Script || part == .Php
+    // In the code of a page these signs mean something else, such as `i--` and `case 1:`. An entry would be
+    // taken in place of a new line then.
+    if code && mark != "." && (mark == "-" || s.language.lane == HTML_LANE || s.language.lane == VUE_LANE) { return false }
+    c.marks.contains(mark) || (mark == "-" && has_joined_names(d.language_title()))
+}
+
+/// Where the second server of the shown file is, which only Vue has.
+fn App.second_server(s: App) -> Option<u64> {
+    if s.docs[s.active].is_vue() { for n in 0u64..s.others.len() { if s.others[n].lane == VUE_LANE { return .Some(n) } } }
+    .None
+}
+
+/// Whether some server can be asked.
+fn App.has_lister(mut s: App, mark: str) -> bool {
+    if s.can_list(mark) { return true }
+    let .Some(n) = s.second_server() else { return false }
+    s.change_places(n)
+    let can = s.can_list(mark)
+    s.change_places(n)
+    can
+}
+
+/// Asks the servers of the shown file what fits at the caret. False when there is none to ask.
+fn App.ask_lists(mut s: App, mark: str) -> bool {
+    s.drop_listings()
+    s.suggest.sent_at = now()
+    s.suggest.sent_col = s.docs[s.active].caret.col
+    s.ask_list(mark)
+    if s.second_server() is .Some(n) {
+        s.change_places(n)
+        s.ask_list(mark)
+        s.change_places(n)
+    }
+    s.suggest.listings.len() > 0u64
+}
+
+fn App.ask_list(mut s: App, mark: str) {
+    if !s.can_list(mark) { return }
+    let i = s.active
+    let .Some(k) = s.language.told_at(s.docs[i].id) else { return }
+    let changed = s.send_change(k, i)
+    s.language.last_id += 1u64
+    let id = s.language.last_id
+    let known = s.language.completes is .Some(c) && c.marks.contains(mark)
+    let at = s.spot_of(s.docs[i].caret)
+    s.language.say(ide_lsp.complete(id, s.language.told[k].uri, at, if known { mark } else { "" }))
+    s.suggest.listings.push(OfferAsk { run: s.language.run, id, at: at.character })
+    // What is wrong in the text is asked for after a pause, as for every other change.
+    if changed { s.language.unchecked = .Some(s.docs[i].id); s.language.told[k].latest_at = now() }
+}
+
+/// Calls off the questions that wait.
+fn App.drop_listings(mut s: App) {
+    for l in move std.mem.take(mut s.suggest.listings) {
+        if s.language.run == l.run { s.language.say(ide_lsp.cancel(l.id)) }
+        for n in 0u64..s.others.len() { if s.others[n].run == l.run { s.others[n].say(ide_lsp.cancel(l.id)) } }
+    }
+}
+
+/// Takes what the server in use offers. False when it was not asked for that.
+fn App.take_items(mut s: App, id: u64, partly: bool, move items: Vec<ide_lsp.Item>) -> bool {
+    let run = s.language.run
+    let rest: Vec<OfferAsk> = []
+    let mine: Option<u64> = .None
+    for l in s.suggest.listings { if l.run == run && l.id == id { mine = .Some(l.at) } else { rest.push(l) } }
+    let .Some(asked_at) = mine else { return false }
+    s.suggest.listings = move rest
+    if s.suggest_is_old() { s.close_suggest(); return true }
+    let i = s.active
+    let caret = s.docs[i].caret
+    let line = s.docs[i].buffer.line(caret.line).clone()
+    // What was chosen with the arrows stays chosen.
+    let chosen = if s.suggest.open && s.suggest.at > 0u64 { s.suggest.name_of(s.suggest.at) } else { "" }
+    // In place of what the same server said before.
+    let offers: Vec<Offer> = []
+    for o in move std.mem.take(mut s.suggest.offers) { if o.run != run { offers.push(move o) } }
+    let resolves = s.language.completes is .Some(c) && c.resolves
+    for item in move items {
+        let from = s.suggest.start.col
+        let past = 0u64
+        if item.over is .Some((a, b)) {
+            if a.line != caret.line || b.line != caret.line { continue }
+            from = s.language.place_in(s.docs[i], a).col
+            // The server knows the caret where it was then, and the text behind it is still the same.
+            let behind = if b.character > asked_at { b.character - asked_at } else { 0u64 }
+            past = if s.language.utf8 { std.num.min<u64>(behind, line.len() - caret.col) } else { column_after(line[caret.col..], behind) }
+            if from > caret.col { continue }
+        }
+        if !resolves { item.raw = "" }
+        offers.push(Offer { run, item, from, past })
+    }
+    offers.sort_by(|a, b| if a.item.order < b.item.order { .Less } else if b.item.order < a.item.order { .Greater } else { .Equal })
+    s.suggest.offers = move offers
+    let more: Vec<u64> = []
+    for r in s.suggest.partly { if r != run { more.push(r) } }
+    if partly { more.push(run) }
+    s.suggest.partly = move more
+    if s.suggest.offers.len() > 0u64 {
+        s.show_offers()
+        if chosen.len() > 0u64 { for k in 0u64..s.suggest.list.len() { if s.suggest.name_of(k) == chosen { s.suggest.at = k; s.suggest.first = k - std.num.min<u64>(k, SUGGEST_ROWS - 1u64); break } } }
+        return true
+    }
+    // What it offered before is gone.
+    if s.suggest.rows.len() > 0u64 { s.suggest.rows.clear(); s.suggest.list.clear(); s.suggest.open = false }
+    if s.suggest.listings.len() == 0u64 && !s.suggest.open { s.open_words() }
+    true
+}
+
+/// What tells an entry of the list from others with the same label.
+fn Suggest.name_of(g: Suggest, i: u64) -> str {
+    if i >= g.list.len() { return "" }
+    if i >= g.rows.len() || g.rows[i] >= g.offers.len() { return g.list[i].clone() }
+    let o = g.offers[g.rows[i]]
+    "${o.run}\n${o.item.label}\n${o.item.note}\n${o.item.text}"
+}
+
+/// Shows what the servers offer.
+fn App.show_offers(mut s: App) {
+    s.drop_help()
+    s.suggest.open = true
+    s.fill_suggest(s.typed_part())
+}
+
+/// What is typed of the word at the caret.
+fn App.typed_part(s: App) -> str {
+    let d = s.docs[s.active]
+    d.buffer.line(s.suggest.start.line)[s.suggest.start.col..s.suggest.end.col].clone()
+}
+
+/// Shows the words of the file, because no server has something, or none has answered yet. After a mark there
+/// are none. Questions that wait go on waiting.
+fn App.open_words(mut s: App) {
+    let asked = s.suggest.asked
+    let fits = asked || (s.suggest.mark is .None && letters_in(s.typed_part()) >= SUGGEST_LETTERS)
+    if fits && !s.suggest.worded {
+        let i = s.active
+        s.suggest.words = s.docs[i].words_near()
+        s.fill_suggest(s.typed_part())
+        if s.suggest.open { s.drop_help() }
+        if s.suggest.is_live() { s.suggest.worded = true }
+    } else if s.suggest.listings.len() == 0u64 { s.close_suggest() }
+    if asked && !s.suggest.is_live() { s.status = NO_WORDS }
+}
+
+/// The offers that fit what is typed, the best first.
+fn App.fitting_offers(s: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let caret = s.suggest.end.col
+    let line = s.docs[s.active].buffer.line(s.suggest.end.line)
+    let m = fuzzy.Matcher.new(.Insensitive)
+    let found: Vec<Ranked> = []
+    for i in 0u64..s.suggest.offers.len() {
+        let from = s.suggest.offers[i].from
+        // What it takes the place of was deleted.
+        if from > caret || (from < line.len() && is_inside_char(line.byte(from))) { continue }
+        let typed = line[from..caret]
+        let score = if typed.len() == 0u64 { Option.Some(0i64) } else { fit_score(mut m, typed, s.suggest.offers[i].item.filter) }
+        if score is .Some(n) { found.push(Ranked { index: i, score: n, len: 0u64 }) }
+    }
+    found.sort_by(|a, b| ranked_order(a, b))
+    for f in found { if out.len() == MAX_OFFERS { break }; out.push(f.index) }
+    out
+}
+
+/// Whether what is typed is all of an offer that changes nothing else, so that Enter begins a new line.
+fn App.is_all_typed(s: App) -> bool {
+    let line = s.docs[s.active].buffer.line(s.suggest.end.line)
+    for k in s.suggest.rows { let o = s.suggest.offers[k]; if !s.brings_import(o) && !o.item.snippet && o.past == 0u64 && o.item.edits.len() == 0u64 && o.item.text == line[o.from..s.suggest.end.col] { return true } }
+    false
+}
+
+/// Whether the name is from another file. TypeScript's server says so with a note, and has the import later.
+fn App.brings_import(s: App, o: Offer) -> bool { o.item.raw.len() > 0u64 && o.item.note.len() > 0u64 && ((s.language.run == o.run && s.language.lane == TYPESCRIPT_LANE) || s.others.any(|l| l.run == o.run && l.lane == TYPESCRIPT_LANE)) }
+
+/// Puts an offer in place of what was typed of it.
+fn App.take_offer(mut s: App, index: u64) {
+    if index >= s.suggest.offers.len() { return }
+    let o = s.suggest.offers[index]
+    let (run, from, past, item) = (o.run, o.from, o.past, o.item.clone())
+    s.close_suggest()
+    let i = s.active
+    let was = s.docs[i].caret
+    let first = s.docs[i].buffer.stats().undo
+    let asks = item.raw.len() > 0u64 && item.edits.len() == 0u64
+    s.docs[i].buffer.end_typing()
+    let all = s.docs[i].apply_edits(pos(was.line, from), pos(was.line, std.num.min<u64>(was.col + past, s.docs[i].buffer.line_len(was.line))), item.edits, s.counts_bytes(run), 0u64)
+    let caret = s.docs[i].caret
+    let start = pos(caret.line, caret.col - (was.col - from))
+    let r = ide_editor.Range { start, end: pos(caret.line, std.num.min<u64>(caret.col + past, s.docs[i].buffer.line_len(caret.line))) }
+    let (before, behind) = if asks { (s.docs[i].text_up_to(start), s.docs[i].text_below(start.line)) } else { ("", "") }
+    let lines = s.docs[i].buffer.line_count()
+    let text = item.text.replace("\r", "")
+    if item.snippet { s.docs[i].insert_body(r, text) } else { s.docs[i].change(r, text.replace("\n", "\n${indent_of(s.docs[i].buffer.line(start.line)[..start.col])}")) }
+    // One step to undo.
+    s.docs[i].buffer.join_since(first)
+    s.docs[i].colored = false
+    s.reveal_caret()
+    if !all { s.status = no_import(item.label) }
+    let chosen = Chosen { run, id: 0u64, since: now(), doc: s.docs[i].id, at: start, before, behind, lines, label: item.label, name: s.docs[i].name_at(start), revision: s.docs[i].buffer.revision() }
+    if asks { s.ask_choice(run, item.raw, move chosen) }
+    if item.more { s.await_list("") }
+}
+
+fn no_import(label: str) -> str { "The import for ${label} could not be added here" }
+
+/// Whether the characters of a server are bytes.
+fn App.counts_bytes(s: App, run: u64) -> bool {
+    for o in s.others { if o.run == run { return o.utf8 } }
+    s.language.utf8
+}
+
+/// Waits for a pause, and then asks the servers for a list although no letter was typed.
+fn App.await_list(mut s: App, mark: str) {
+    let d = s.docs[s.active]
+    let r = d.typed_word()
+    let next = Suggest { since: .Some(now()), mark: .Some(mark.clone()), doc: d.id, revision: d.buffer.revision(), start: r.start, end: r.end }
+    s.suggest = move next
+}
+
+/// After a character that is not of a word was typed. Servers want to be asked after some of them.
+fn App.follow_mark(mut s: App, text: str) {
+    s.close_suggest()
+    if text.len() == 0u64 || text.byte(text.len() - 1u64) <= 32u8 || text.byte(text.len() - 1u64) >= 128u8 { return }
+    let mark = text[text.len() - 1u64..].clone()
+    let i = s.active
+    let at = s.docs[i].caret
+    if s.docs[i].anchor != at || at.col == 0u64 || !s.has_lister("") { return }
+    s.docs[i].know_place()
+    if s.docs[i].cache.tone_at(at.line, at.col - 1u64) is .Comment || !s.has_lister(mark) { return }
+    s.await_list(mark)
+}
+
+fn App.keep_chosen(mut s: App, move chosen: Chosen) {
+    let list: Vec<Chosen> = []
+    for c in move std.mem.take(mut s.chosen) { if now() - c.since < CHOICE_NS { list.push(move c) } }
+    // The oldest one goes.
+    while list.len() >= MAX_CHOSEN { list = list[1u64..].to_vec() }
+    list.push(move chosen)
+    s.chosen = move list
+}
+
+/// Asks the server of an item what else it changes, such as the imports.
+fn App.ask_choice(mut s: App, run: u64, raw: str, move chosen: Chosen) {
+    if s.language.run == run {
+        s.language.last_id += 1u64
+        chosen.id = s.language.last_id
+        s.language.say(ide_lsp.choose(chosen.id, raw))
+        s.keep_chosen(move chosen)
+        return
+    }
+    for n in 0u64..s.others.len() {
+        if s.others[n].run != run { continue }
+        s.others[n].last_id += 1u64
+        chosen.id = s.others[n].last_id
+        s.others[n].say(ide_lsp.choose(chosen.id, raw))
+        s.keep_chosen(move chosen)
+        return
+    }
+}
+
+/// Carries out what else the item changes that was taken, if the text around it is still the same.
+fn App.take_choice(mut s: App, id: u64, edits: Vec<ide_lsp.Edit>) {
+    let run = s.language.run
+    let rest: Vec<Chosen> = []
+    let mine: Option<Chosen> = .None
+    for c in move std.mem.take(mut s.chosen) { if c.run == run && c.id == id { mine = .Some(move c) } else { rest.push(move c) } }
+    s.chosen = move rest
+    let .Some(c) = move mine else { return }
+    if edits.len() == 0u64 { return }
+    let .Some(i) = s.index_of(c.doc) else { return }
+    let count = s.docs[i].buffer.line_count()
+    // The lines after it are counted from the end, because what was put in can have several.
+    let same = now() - c.since < CHOICE_NS && count >= c.lines && c.at.col <= s.docs[i].buffer.line_len(c.at.line) && s.docs[i].text_up_to(c.at) == c.before && s.docs[i].text_below(c.at.line + count - c.lines) == c.behind
+    // It was undone.
+    if same && s.docs[i].name_at(c.at).len() < c.name.len() { return }
+    if !same { s.status = no_import(c.label); return }
+    let latest = s.docs[i].buffer.revision() == c.revision
+    let steps = s.docs[i].buffer.stats().undo
+    let end = s.docs[i].buffer.line_len(c.at.line + count - c.lines)
+    if !s.docs[i].apply_edits(c.at, pos(c.at.line + count - c.lines, end), edits, s.language.utf8, count - c.lines) { s.status = no_import(c.label) }
+    // It goes back together with the name, when nothing was typed since.
+    s.docs[i].buffer.join_since(if latest && steps > 0u64 { steps - 1u64 } else { steps })
+    s.docs[i].colored = false
+    if i == s.active { s.reveal_caret() }
+}
+
+/// The name that begins at a place.
+fn Document.name_at(d: Document, at: ide_text.Position) -> str {
+    let line = d.buffer.line(at.line)
+    let end = at.col
+    while end < line.len() && is_word_byte(line.byte(end)) { end += 1u64 }
+    line[at.col..end].clone()
+}
+
+fn Document.text_up_to(mut d: Document, at: ide_text.Position) -> str {
+    let end = d.buffer.offset_of(at.line, at.col)
+    d.text_before(0u64, end)
+}
+
+/// The lines after a line.
+fn Document.text_below(d: Document, line: u64) -> str {
+    let out = ""
+    for i in line + 1u64..d.buffer.line_count() { out.push(d.buffer.line(i)); out.push("\n") }
+    out
+}
+
+/// Where a place is after changes, each with its start, its end and the bytes put in.
+fn moved_by(at: u64, list: Vec<(u64, u64, str)>) -> u64 {
+    let (put, out) = (0u64, 0u64)
+    for (from, to, text) in list { if to <= at { put += text.len(); out += to - from } else if from < at { out += at - from } }
+    at - out + put
+}
+
+/// Makes changes that a server names, all before `start` or after `end`, and keeps the caret, the brackets
+/// that were added by themselves and the places of a snippet where they are in the text. Lines after `end`
+/// are `down` further down than the server knows. False when some had to be left out.
+fn Document.apply_edits(mut d: Document, start: ide_text.Position, end: ide_text.Position, edits: Vec<ide_lsp.Edit>, utf8: bool, down: u64) -> bool {
+    let list: Vec<(u64, u64, str)> = []
+    let all = true
+    for e in edits {
+        let a = d.place_of(e.start, utf8)
+        let b = d.place_of(e.end, utf8)
+        if before(start, b) {
+            a = d.place_of(ide_lsp.Spot { line: e.start.line + down, character: e.start.character }, utf8)
+            b = d.place_of(ide_lsp.Spot { line: e.end.line + down, character: e.end.character }, utf8)
+            if !before(end, a) { all = false; continue }
+        }
+        if before(b, a) { all = false; continue }
+        list.push((d.buffer.offset_of(a.line, a.col), d.buffer.offset_of(b.line, b.col), e.text.replace("\r", "")))
+    }
+    if list.len() == 0u64 { return all }
+    // Several at one place are in the order of the server, and what takes the place of text is after them.
+    let order: Vec<u64> = []
+    for k in 0u64..list.len() { order.push(k) }
+    order.sort_by(|x, y| {
+        let (a, b) = (list[x].0, list[y].0)
+        let (p, q) = (list[x].1 > a, list[y].1 > b)
+        if a != b { if a > b { .Less } else { .Greater } } else if p != q { if p { .Less } else { .Greater } } else if x > y { .Less } else { .Greater }
+    })
+    let done: Vec<(u64, u64, str)> = []
+    let least = std.u64.MAX
+    for k in order {
+        // They must not overlap.
+        if list[k].1 > least { all = false; continue }
+        least = list[k].0
+        done.push(list[k].clone())
+    }
+    let caret = d.buffer.offset_of(d.caret.line, d.caret.col)
+    let anchor = d.buffer.offset_of(d.anchor.line, d.anchor.col)
+    let closers: Vec<(u64, u64)> = []
+    for c in d.closers { closers.push((d.buffer.offset_of(c.line, c.open), d.buffer.offset_of(c.line, c.col))) }
+    let filling = move std.mem.take(mut d.filling)
+    let first = d.buffer.stats().undo
+    let was = d.caret
+    d.buffer.end_typing()
+    for (from, to, text) in done {
+        let at = d.buffer.position_of(from)
+        let _ = d.buffer.replace(at.line, at.col, to - from, text)
+    }
+    let to = d.buffer.position_of(moved_by(caret, done))
+    // Undoing it leaves the caret where it is in the text.
+    d.buffer.join_since(first)
+    d.buffer.set_carets(was, to)
+    d.buffer.set_first_caret(first, was)
+    let other = d.buffer.position_of(moved_by(anchor, done))
+    d.edited(to)
+    d.anchor = other
+    for (open, close) in closers {
+        let (a, b) = (d.buffer.position_of(moved_by(open, done)), d.buffer.position_of(moved_by(close, done)))
+        if a.line == b.line { d.closers.push(Closer { line: a.line, open: a.col, col: b.col }) }
+    }
+    let .Some(f) = move filling else { return all }
+    for s in f.stops { for (from, to, _) in done { if from < s.at + s.len && to > s.at { return all } } }
+    for k in 0u64..f.stops.len() { f.stops[k].at = moved_by(f.stops[k].at, done) }
+    d.hold(move f)
+    all
+}

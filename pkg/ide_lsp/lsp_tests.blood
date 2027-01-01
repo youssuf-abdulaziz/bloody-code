@@ -219,3 +219,18 @@ test "a server that hangs does not stop the others" {
         std.sync.Channel.release(move answers)
     }
 }
+
+test "what fits at a place is read in all its forms" {
+    let whole = "{\"id\":9,\"result\":{\"isIncomplete\":true,\"items\":[{\"label\":\"$$a\",\"kind\":6,\"detail\":\"int\\nmore\",\"textEdit\":{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"$$a;\"},\"command\":{\"command\":\"editor.action.triggerSuggest\"}},{\"no\":1},{\"label\":\"b\",\"insertText\":\"b()\",\"insertTextFormat\":2,\"filterText\":\"bb\",\"sortText\":\"0\",\"labelDetails\":{\"description\":\"./lib\"},\"additionalTextEdits\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"import\"}]}]}}"
+    let .Items { id, partly, items } = Event.read(whole)? else { assert false; return }
+    assert id == 9u64 && partly && items.len() == 2u64
+    let (a, b) = (items[0].clone(), items[1].clone())
+    assert a.text == "$$a;" && a.note == "int" && a.more && !a.snippet && a.filter == "$$a" && a.over is .Some((x, y)) && x.character == 1u64 && y.character == 2u64
+    assert b.text == "b()" && b.note == "./lib" && b.snippet && b.filter == "bb" && b.order == "0" && b.over is .None && b.edits[0].text == "import" && b.raw.starts_with("{\"label\":\"b\"")
+    assert Event.read("{\"id\":9,\"result\":[{\"label\":\"c\"}]}")? is .Items { partly: p, items: list, .. } && !p && list[0].text == "c"
+    assert Event.read("{\"id\":9,\"result\":{\"label\":\"c\",\"additionalTextEdits\":null}}")? is .Chosen { edits, .. } && edits.len() == 0u64
+    // The report about problems has items too.
+    assert Event.read("{\"id\":9,\"result\":{\"kind\":\"full\",\"items\":[]}}")? is .Report { .. }
+    assert Event.read("{\"id\":1,\"result\":{\"capabilities\":{\"completionProvider\":{\"triggerCharacters\":[\".\"],\"resolveProvider\":true}}}}")? is .Ready { completes: .Some(c), .. } && c.marks == ["."] && c.resolves
+    assert complete(3u64, "file:///a", Spot { line: 1, character: 2 }, ".").ends_with("\"position\":{\"line\":1,\"character\":2},\"context\":{\"triggerKind\":2,\"triggerCharacter\":\".\"}}}")
+}

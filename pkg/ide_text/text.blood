@@ -20,6 +20,8 @@ pub struct Edit {
     pub selected: Option<(Position, Position)> = .None
     /// The same after the edit, for redoing.
     pub selects: Option<(Position, Position)> = .None
+    /// It is undone and done again together with the edit before it.
+    pub joined: bool = false
 }
 
 /// A part of the text that changes places with the one beside it, both between `start` and `end`.
@@ -595,7 +597,33 @@ fn Edit.reordered(e: Edit, b: TextBuffer, redo: bool) -> Option<Reorder> {
     if (from.1 == end && into.0 == start) || (from.0 == start && into.0 != start) { .Some(Reorder { start, end, from, into }) } else { .None }
 }
 
+/// Says where the caret was before the edit that `index` others came before.
+pub fn TextBuffer.set_first_caret(mut b: TextBuffer, index: u64, before: Position) {
+    if index >= b.undo.len() { return }
+    let e = b.undo[index].clone()
+    let after = if e.carets is .Some(c) { c.1 } else { Position { line: e.line, col: e.col } }
+    b.undo[index].carets = .Some((before, after))
+}
+
+/// Makes the edits after the first `count` ones a single step for undoing. Not across the text that was saved.
+pub fn TextBuffer.join_since(mut b: TextBuffer, count: u64) {
+    b.typing = false
+    for i in count + 1u64..b.undo.len() { if b.saved != .Some(i) { b.undo[i].joined = true } }
+}
+
 pub fn TextBuffer.undo(mut b: TextBuffer) -> bool {
+    let joined = b.undo.len() > 0u64 && b.undo[b.undo.len() - 1u64].joined
+    if !undo_edit(mut b) { return false }
+    let several = joined
+    while joined && b.undo.len() > 0u64 {
+        joined = b.undo[b.undo.len() - 1u64].joined
+        let _ = undo_edit(mut b)
+    }
+    if several { b.history_change = .None }
+    true
+}
+
+priv fn undo_edit(mut b: TextBuffer) -> bool {
     b.typing = false
     if b.undo.len() == 0 {
         return false
@@ -611,6 +639,14 @@ pub fn TextBuffer.undo(mut b: TextBuffer) -> bool {
 }
 
 pub fn TextBuffer.redo(mut b: TextBuffer) -> bool {
+    if !redo_edit(mut b) { return false }
+    let several = false
+    while b.redo.len() > 0u64 && b.redo[b.redo.len() - 1u64].joined { several = true; let _ = redo_edit(mut b) }
+    if several { b.history_change = .None }
+    true
+}
+
+priv fn redo_edit(mut b: TextBuffer) -> bool {
     b.typing = false
     if b.redo.len() == 0 {
         return false

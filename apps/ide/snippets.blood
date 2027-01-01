@@ -52,36 +52,14 @@ struct Filling {
     after: str = ""
 }
 
+/// How deep places can be inside of each other.
+const MAX_PLACES_DEEP: u64 = 8u64
+
 /// The text of a snippet and its places. `indent` is one level, and `start` goes before each further line.
 fn expand(body: str, indent: str, start: str) -> (str, Vec<Blank>) {
     let out = ""
     let stops: Vec<Blank> = []
-    let i = 0u64
-    while i < body.len() {
-        let b = body.byte(i)
-        if b == '\t' { out.push(indent); i += 1u64; continue }
-        if b == '\n' { out.push("\n"); out.push(start); i += 1u64; continue }
-        let open = i + 1u64 < body.len() && body.byte(i + 1u64) == '{'
-        let k = if open { i + 2u64 } else { i + 1u64 }
-        if b != '$' || k >= body.len() || !is_digit(body.byte(k)) {
-            let end = after_char(body, i)
-            out.push(body[i..end])
-            i = end
-            continue
-        }
-        let order = 0u64
-        while k < body.len() && k < i + 6u64 && is_digit(body.byte(k)) { order = order * 10u64 + (body.byte(k) - '0').to_u64(); k += 1u64 }
-        let at = out.len()
-        if open {
-            if k < body.len() && body.byte(k) == ':' { k += 1u64 }
-            let from = k
-            while k < body.len() && body.byte(k) != '}' { k += 1u64 }
-            out.push(body[from..k])
-            if k < body.len() { k += 1u64 }
-        }
-        stops.push(Blank { order, at, len: out.len() - at })
-        i = k
-    }
+    let _ = expand_part(body, 0u64, 0u64, false, indent, start, mut out, mut stops)
     if !stops.any(|s| s.order == 0u64) { stops.push(Blank { order: 0, at: out.len(), len: 0 }) }
     stops.sort_by(|a, b| {
         let x = if a.order == 0u64 { std.u64.MAX } else { a.order }
@@ -89,6 +67,53 @@ fn expand(body: str, indent: str, start: str) -> (str, Vec<Blank>) {
         if x < y { .Less } else if x > y { .Greater } else { .Equal }
     })
     (out, stops)
+}
+
+/// Expands from `i` on, and inside of a place only up to its `}`. Returns where it ended. A place inside of
+/// another one is plain text, because it is gone once somebody types over that. Besides places there
+/// are choices such as `${1|a,b|}`, of which the first is put in, and names such as `${NAME:word}`, which
+/// this app has no value for.
+fn expand_part(body: str, from: u64, deep: u64, inside: bool, indent: str, start: str, mut out: str, mut stops: Vec<Blank>) -> u64 {
+    let i = from
+    while i < body.len() {
+        let b = body.byte(i)
+        if deep > 0u64 && b == '}' { return i }
+        if b == '\t' { out.push(indent); i += 1u64; continue }
+        if b == '\n' { out.push("\n"); out.push(start); i += 1u64; continue }
+        if b == '\\' && i + 1u64 < body.len() && (body.byte(i + 1u64) == '$' || body.byte(i + 1u64) == '}' || body.byte(i + 1u64) == '\\') { out.push(body[i + 1u64..i + 2u64]); i += 2u64; continue }
+        let open = b == '$' && i + 1u64 < body.len() && body.byte(i + 1u64) == '{'
+        let k = if open { i + 2u64 } else { i + 1u64 }
+        let named = k < body.len() && is_word_byte(body.byte(k)) && body.byte(k) < 128u8 && !is_digit(body.byte(k))
+        if b != '$' || k >= body.len() || !(is_digit(body.byte(k)) || named) || deep >= MAX_PLACES_DEEP {
+            let end = after_char(body, i)
+            out.push(body[i..end])
+            i = end
+            continue
+        }
+        let order = 0u64
+        if named { while k < body.len() && body.byte(k) < 128u8 && is_word_byte(body.byte(k)) { k += 1u64 } } else { while k < body.len() && k < i + 6u64 && is_digit(body.byte(k)) { order = order * 10u64 + (body.byte(k) - '0').to_u64(); k += 1u64 } }
+        let at = out.len()
+        let own = stops.len()
+        if !named && !inside { stops.push(Blank { order, at, len: 0u64 }) }
+        if open {
+            if k < body.len() && body.byte(k) == ':' { k = expand_part(body, k + 1u64, deep + 1u64, inside || !named, indent, start, mut out, mut stops) } else if k < body.len() && body.byte(k) == '|' {
+                k += 1u64
+                let first = true
+                while k < body.len() && body.byte(k) != '|' {
+                    if body.byte(k) == ',' { first = false }
+                    let end = after_char(body, k)
+                    if body.byte(k) == '\\' && end < body.len() { k = end; end = after_char(body, k) }
+                    if first { out.push(body[k..end]) }
+                    k = end
+                }
+            }
+            while k < body.len() && body.byte(k) != '}' { k += 1u64 }
+            if k < body.len() { k += 1u64 }
+        }
+        if !named && !inside { stops[own].len = out.len() - at }
+        i = k
+    }
+    i
 }
 
 /// The snippet whose word was just typed.
@@ -114,11 +139,15 @@ fn Document.typed_snippet(mut d: Document) -> Option<u64> {
 }
 
 /// Puts a snippet in place of `r`, and selects the first place to fill in.
-fn Document.insert_snippet(mut d: Document, r: ide_editor.Range, index: u64) {
+fn Document.insert_snippet(mut d: Document, r: ide_editor.Range, index: u64) { d.insert_body(r, SNIPPETS[index].body) }
+
+fn Document.insert_body(mut d: Document, r: ide_editor.Range, body: str) {
     let was = (d.caret, d.anchor)
     let start = indent_of(d.buffer.line(r.start.line)[..r.start.col]).clone()
-    let (text, stops) = expand(SNIPPETS[index].body, d.indent, start)
+    let (text, stops) = expand(body, d.indent, start)
     let from = d.buffer.offset_of(r.start.line, r.start.col)
+    // Typing a bracket that was added before still steps over it.
+    let outer = if text.contains("\n") { Vec.new<Closer>() } else { d.closers_after(r, text.len()) }
     d.buffer.end_typing()
     if !d.buffer.replace(r.start.line, r.start.col, d.count_bytes(r), text) { return }
     let words = stops.map(|s| text[s.at..s.at + s.len].clone())
@@ -133,6 +162,7 @@ fn Document.insert_snippet(mut d: Document, r: ide_editor.Range, index: u64) {
     d.scroll_to(d.buffer.position_of(from + text.len()).line)
     d.filling = .Some(Filling { stops, words })
     d.ended = .None
+    d.closers = move outer
     d.visit(0u64)
 }
 
@@ -142,11 +172,14 @@ fn Document.visit(mut d: Document, on: u64) {
     let s = f.stops[on]
     let from = whole_char(d.buffer, d.buffer.position_of(s.at))
     let to = whole_char(d.buffer, d.buffer.position_of(s.at + s.len))
+    let around: Vec<Closer> = []
+    for c in d.closers { if from.line == to.line && c.line == to.line && c.open < from.col && c.col >= to.col && (c.open + 1u64 != from.col || c.col != to.col) { around.push(c) } }
     d.select(from, to)
     d.scroll_to(to.line)
     // The bracket or quote after the place is stepped over when it is typed.
     let line = d.buffer.line(to.line)
-    if from.line == to.line && from.col > 0u64 && to.col < line.len() && closer_of(line.byte(from.col - 1u64)) == .Some(line.byte(to.col)) { d.closers = [Closer { line: to.line, open: from.col - 1u64, col: to.col }] }
+    if from.line == to.line && from.col > 0u64 && to.col < line.len() && closer_of(line.byte(from.col - 1u64)) == .Some(line.byte(to.col)) { around.push(Closer { line: to.line, open: from.col - 1u64, col: to.col }) }
+    d.closers = move around
     f.on = on
     if on + 1u64 < f.stops.len() { d.hold(move f) }
 }

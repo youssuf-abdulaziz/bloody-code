@@ -130,11 +130,15 @@ struct Language {
     forwarded: Vec<(u64, str, u64)> = []
     /// It said something about problems by itself since it started.
     heard: bool = false
+    /// What it can say while somebody types.
+    completes: Option<ide_lsp.Completes> = .None
     /// It tells problems only when it is asked. These questions wait for an answer.
     pulls: bool = false
     pulled: Vec<Pulled> = []
     /// It wants to be asked again.
     anew: bool = false
+    /// A document whose text was sent with a question, and not looked at for problems yet.
+    unchecked: Option<u64> = .None
     /// The number of the server, counted up with every start.
     run: u64 = 0
     root: str = ""
@@ -218,10 +222,12 @@ fn column_after(text: str, units: u64) -> u64 {
 }
 
 /// A place from the server, moved into the text when it lies outside.
-fn Language.place_in(l: Language, d: Document, at: ide_lsp.Spot) -> ide_text.Position {
+fn Language.place_in(l: Language, d: Document, at: ide_lsp.Spot) -> ide_text.Position { d.place_of(at, l.utf8) }
+
+fn Document.place_of(d: Document, at: ide_lsp.Spot, utf8: bool) -> ide_text.Position {
     if at.line >= d.buffer.line_count() { let last = d.buffer.line_count() - 1u64; return pos(last, d.buffer.line_len(last)) }
     let text = d.buffer.line(at.line)
-    let col = if l.utf8 { std.num.min<u64>(at.character, text.len()) } else { column_after(text, at.character) }
+    let col = if utf8 { std.num.min<u64>(at.character, text.len()) } else { column_after(text, at.character) }
     while col > 0u64 && col < text.len() && is_inside_char(text.byte(col)) { col -= 1u64 }
     pos(at.line, col)
 }
@@ -459,11 +465,13 @@ fn Language.forget_checks(mut l: Language) {
     l.checked = false
     l.pulled.clear()
     l.anew = false
+    l.unchecked = .None
 }
 
 /// Sends a question after what the server has to look at. It answers in order, so the answer means that it
 /// looked. One check at a time: what it complains of names no file.
 fn App.await_check(mut s: App, k: u64) {
+    s.language.unchecked = .None
     if s.language.pulls { s.pull_problems(k); return }
     s.language.last_id += 1u64
     s.language.sent_at = now()
@@ -475,7 +483,7 @@ fn App.await_check(mut s: App, k: u64) {
 /// break another. The one that changed goes first.
 fn App.pull_problems(mut s: App, first: u64) {
     s.language.sent_at = now()
-    s.language.pulled.clear()
+    for p in move std.mem.take(mut s.language.pulled) { s.language.say(ide_lsp.cancel(p.id)) }
     for n in 0u64..s.language.told.len() {
         let k = if n == 0u64 { first } else if n <= first { n - 1u64 } else { n }
         s.language.last_id += 1u64
@@ -506,6 +514,13 @@ fn Language.is_free(l: Language) -> bool { l.sent_at == 0u64 || now() - l.sent_a
 
 /// Sends the text of a document that the server has in an older version. False when it has this one.
 fn App.tell_change(mut s: App, k: u64, i: u64) -> bool {
+    let changed = s.send_change(k, i)
+    if changed { s.await_check(k) }
+    changed
+}
+
+/// The same without the question what is wrong in it, which has to follow.
+fn App.send_change(mut s: App, k: u64, i: u64) -> bool {
     let revision = s.docs[i].buffer.revision()
     if s.language.told[k].revision == revision { return false }
     s.language.told[k].version += 1u64
@@ -513,7 +528,6 @@ fn App.tell_change(mut s: App, k: u64, i: u64) -> bool {
     s.language.told[k].latest = revision
     let body = ide_lsp.did_change(s.language.told[k].uri, s.language.told[k].version, s.docs[i].buffer.text())
     s.language.say(body)
-    s.await_check(k)
     true
 }
 
@@ -557,6 +571,11 @@ fn App.tell_files(mut s: App) {
         due = .Some((k, i))
     }
     if !s.language.is_free() { return }
+    if due is .None && s.language.unchecked is .Some(id) {
+        let .Some(k) = s.language.told_at(id) else { s.language.unchecked = .None; return }
+        if time - s.language.told[k].latest_at >= TELL_AFTER_NS { s.await_check(k) }
+        return
+    }
     if due is .Some((k, i)) {
         let saved = s.language.told[k].disk != s.docs[i].disk
         s.language.told[k].disk = s.docs[i].disk
@@ -768,7 +787,8 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
     if answer.body.len() > 0u64 { s.trace("Received", answer.body) }
     if s.return_answer(answer.answers, answer.body) { return }
     match move answer.event {
-        .Ready { utf8, version, pulls } => {
+        .Ready { utf8, version, pulls, completes } => {
+            s.language.completes = completes
             s.language.version = version.clone()
             s.language.compared = false
             s.language.note = ""
@@ -789,7 +809,11 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
             let fits = s.answers(s.language.help, id)
             if s.language.help is .Some(q) && q.id == id { s.language.help = .None; if fits { s.show_help(q.at, text) } }
         }
+        .Items { id, partly, items } => { let _ = s.take_items(id, partly, move items) }
+        .Chosen { id, edits } => s.take_choice(id, edits)
         .Places { id, places } => {
+            // Nothing fits at the caret.
+            if places.len() == 0u64 && s.take_items(id, false, []) { return }
             // An empty list can also be the answer about folding, or about a file without symbols.
             s.end_check(id)
             if s.asked_symbols(id) { s.take_symbols([]) }
@@ -806,6 +830,7 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
         }
         .Symbols { id, symbols } => { if s.asked_symbols(id) { s.take_symbols(move symbols) } }
         .Nothing { id } => {
+            if s.take_items(id, false, []) { return }
             if s.language.pulls { s.take_report(id, .None) } else { s.end_check(id) }
             if s.asked_symbols(id) { s.take_symbols([]) }
             if s.language.help is .Some(q) && q.id == id { s.language.help = .None }

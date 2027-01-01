@@ -37,7 +37,7 @@ Help > Keyboard Shortcuts shows them in the app. They cannot be changed yet.
 | `Ctrl+N`, `Ctrl+O`, `Ctrl+K Ctrl+O` | New file, open a file, open a folder (the last two only on Windows) |
 | `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+W` | Save, save as (only on Windows), close |
 | `Ctrl+F`, `Ctrl+H`, `F3` | Find, replace, next match |
-| `Ctrl+/`, `Ctrl+Space` | Comment lines, offer words |
+| `Ctrl+/`, `Ctrl+Space` | Comment lines, offer what fits here |
 | `Ctrl+Shift+[`, `Ctrl+Shift+]` | Fold, unfold |
 | `F12`, `Alt+Left`, `Alt+Right` | Go to definition, back, forward |
 | `F8`, `Ctrl+Shift+M` | Next problem, all problems |
@@ -46,7 +46,7 @@ Help > Keyboard Shortcuts shows them in the app. They cannot be changed yet.
 
 ## Errors and help in your language
 
-Errors, help on a name, `F12` and the outline come from language servers, which are programs of their own. The app uses the one in your project, or the one on your computer:
+Errors, help on a name, `F12`, the outline and the list of what fits while you type come from language servers, which are programs of their own. The app uses the one in your project, or the one on your computer:
 
 | Language | To get it |
 |---|---|
@@ -61,6 +61,8 @@ Errors, help on a name, `F12` and the outline come from language servers, which 
 | C, C++, Objective-C | clangd, a part of LLVM |
 
 Those from npm need [Node.js](https://nodejs.org), except TypeScript 7. Open the folder of your project, not only a file. The first time, the app asks whether servers may run in that folder, because some run code from it. Say yes only to projects you trust. The answer counts for the folders in it too. In the list of commands, "Allow Language Servers in This Folder" and "Turn Off Language Servers in This Folder" change it later, and "Restart Language Server" looks again for a server that you installed in the meantime. Packages of a Python environment are only found when `pyrightconfig.json` names it.
+
+The list shows after the first letter of a name, and after signs such as `.`. `Enter` or `Tab` takes the chosen entry, and `Escape` closes the list. A name from another file brings its import along, when the server knows it. If an entry has places to fill in, `Tab` goes to the next one. Without a server, or when it has nothing to offer, the list has the words of the file.
 
 ## Blood projects
 

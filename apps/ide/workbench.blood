@@ -210,6 +210,8 @@ struct App {
     decision: Option<bool> = .None
     help: Help = Help {}
     suggest: Suggest = Suggest {}
+    /// Offers of servers that were taken, while these look for the imports.
+    chosen: Vec<Chosen> = []
     /// When a word of that list was clicked.
     word_clicked: u64 = 0
     /// The top of that word, from the top of the editor.
@@ -902,7 +904,7 @@ fn editor_input(mut s: App, msg: Msg) {
         .EditorText { text } => {
             if s.status == NO_WORDS { s.status = "" }
             s.type_keys(text)
-            if text.len() > 0u64 && is_word_byte(text.byte(text.len() - 1u64)) { s.follow_suggest(true) } else { s.close_suggest() }
+            if text.len() > 0u64 && is_word_byte(text.byte(text.len() - 1u64)) { s.follow_suggest(true) } else { s.follow_mark(text) }
         }
         .EditorComposing { text } => { let i = s.active; s.docs[i].decorations.preedit = text.clone() }
         .EditorBlur => s.finish_composing()

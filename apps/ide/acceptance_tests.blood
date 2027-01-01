@@ -38,7 +38,7 @@ struct Beside {
 
 /// What the script waits for.
 @derive(Copy, Eq, Show)
-enum Until { Checked, Marked, Clean, Declared, Helped, Landed, Finished { log: Log } }
+enum Until { Checked, Marked, Clean, Declared, Listed, Helped, Landed, Finished { log: Log } }
 
 fn Bench.reached(b: Bench, until: Until) -> bool {
     let d = b.s.docs[b.s.active]
@@ -47,6 +47,7 @@ fn Bench.reached(b: Bench, until: Until) -> bool {
         .Marked => d.decorations.diagnostics.len() > 0u64
         .Clean => d.decorations.diagnostics.len() == 0u64 && b.s.language.counts().0 == 0u64 && b.s.language.is_free()
         .Declared => d.symbols.list.len() > 0u64
+        .Listed => b.s.suggest.open && b.s.suggest.rows.len() > 0u64
         .Helped => b.s.help.shown is .Some(h) && h.text.len() > 0u64
         .Landed => b.s.language.jump is .None && b.s.requests.len() == 0u64
         .Finished { log } => b.s.logs[log.index()].run > 0u64 && !b.s.logs[log.index()].running && b.s.tool_acts.len() == 0u64
@@ -61,6 +62,7 @@ fn Bench.live(mut b: Bench, beside: Beside, until: Until) -> bool needs { std.sy
         b.read_tree()
         let _ = b.s.tend_tools()
         let _ = b.s.tend_language()
+        let _ = b.s.want_suggest()
         let _ = b.s.swap_language(beside.asks, beside.answers)
         let _ = b.s.swap_tools(beside.checks, beside.tests, beside.says)
         if b.reached(until) { b.serve_all(); return true }

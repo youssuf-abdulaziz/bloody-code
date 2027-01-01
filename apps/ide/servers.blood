@@ -6,6 +6,7 @@ namespace ide
 /// The lane of Blood's own server, which comes with the toolchain and never runs code of a project.
 const BLOOD_LANE: u64 = 0u64
 const TYPESCRIPT_LANE: u64 = 1u64
+const HTML_LANE: u64 = 5u64
 const RUST_LANE: u64 = 8u64
 /// Vue's server knows templates and styles, and TypeScript's knows the code in them, with a plugin. So a Vue file
 /// belongs to both: TypeScript's is the one in use, and Vue's runs beside it.
