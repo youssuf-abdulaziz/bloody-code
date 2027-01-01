@@ -51,7 +51,7 @@ Errors, help on a name, `F12` and the outline come from language servers, which 
 | Language | To get it |
 |---|---|
 | JavaScript, TypeScript, React | `npm install -g typescript` (version 7 or later), or `typescript-language-server` beside an older TypeScript |
-| Vue | `npm install -g @vue/language-server typescript-language-server`, and a TypeScript before version 7 in the project |
+| Vue | `npm install -g @vue/language-server typescript-language-server`, and a TypeScript before version 7 in the project. Version 3 of Vue's server is needed |
 | PHP | `npm install -g intelephense` (free to use, with paid extras and a license of its own) |
 | Python | `npm install -g pyright` |
 | CSS, SCSS, Less, HTML | `npm install -g vscode-langservers-extracted` |

@@ -340,13 +340,12 @@ test "Vue's server runs beside TypeScript's, and asks it through the app" {
         // TypeScript 7 runs here, which cannot learn Vue.
         let _ = b.s.tend_language()
         assert b.s.status == vue_hint() && !b.sent().contains("c.vue") && b.s.others.len() == 1u64
-        b.s.language.vue = true
+        b.s.language.beside = ["node", "vue.js", "--stdio"]
         let _ = b.s.tend_language()
         assert b.sent().contains("\"languageId\":\"vue\"")
         // Node is missing in this test, so the start is done by hand.
         b.s.turn_to_lane(VUE_LANE)
         b.s.language.phase = .Starting
-        b.s.language.vue = true
         b.s.language.root = "/web"
         b.s.language.run = 50u64
         b.hear(.Ready { utf8: false, version: "", pulls: false })
@@ -355,7 +354,7 @@ test "Vue's server runs beside TypeScript's, and asks it through the app" {
         b.s.turn_to_lane(TYPESCRIPT_LANE)
         let id = b.s.language.forwarded[0].0
         assert b.sent().contains("typescript.tsserverRequest")
-        b.s.hear_server(ide_lsp.Answer { run: b.s.language.run, event: .Nothing { id }, body: "{\"id\":${id},\"result\":{\"body\":[1]}}" })
+        b.s.hear_server(ide_lsp.Answer { run: b.s.language.run, event: .Nothing { id }, answers: .Some(id), body: "{\"id\":${id},\"result\":{\"body\":[1]}}" })
         assert b.s.language.forwarded.len() == 0u64
         b.s.turn_to_lane(VUE_LANE)
         assert b.sent().contains("[[7,[1]]]")
@@ -368,5 +367,81 @@ test "Vue's server runs beside TypeScript's, and asks it through the app" {
         b.s.restart_language()
         b.s.turn_to_lane(VUE_LANE)
         assert b.s.language.phase == .Off && b.s.language.out[b.s.language.out.len() - 1u64] is .Stop && b.s.problem_count() == 0u64
+    }
+}
+
+/// A project in `/web` with TypeScript 7, and a package of it with Vue and an older one. Node is in `/bin`.
+fn many_projects() -> Bench needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = web_project()?
+    put_file("/web/node_modules/typescript/package.json", "{\"version\":\"7.1.2\"}")?
+    put_file("/web/shop/src/c.vue", "<template></template>\n")?
+    let own = "/web/shop/node_modules"
+    put_file("${own}/vue/package.json", "{}")?
+    put_file("${own}/typescript/package.json", "{\"version\":\"5.9.3\"}")?
+    put_file("${own}/typescript/lib/tsserver.js", "")?
+    put_file("${own}/typescript-language-server/lib/cli.mjs", "")?
+    put_file("${own}/@vue/language-server/package.json", "{\"version\":\"3.4.5\"}")?
+    put_file("${own}/@vue/language-server/bin/vue-language-server.js", "")?
+    b.s.trusted = [Trust { folder: "/web", on: true }]
+    b.s.trusts_read = true
+    b
+}
+
+test "what makes TypeScript's server know Vue is found, and both servers use the project's TypeScript" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let _ = many_projects()?
+        let own: Vec<str> = ["/web/shop/node_modules"]
+        let .Some(found) = find_vue("node", "/web/shop/a.ts", own, []) else { assert false; return }
+        assert found.options.replace("\\\\", "/").contains("\"path\":\"/web/shop/node_modules/typescript/lib/tsserver.js\"")
+        assert found.beside.len() == 4u64 && found.beside[3].replace("\\", "/") == "--tsdk=/web/shop/node_modules/typescript/lib"
+        // A project without Vue is left alone, but a Vue file is always one.
+        let none: Vec<str> = ["/web/node_modules"]
+        assert find_vue("node", "/web/a.ts", none, own) is .None
+        // The project's own TypeScript is too new, and another one does not take its place.
+        assert find_vue("node", "/web/c.vue", none, own) is .None
+        assert find_vue("node", "/other/c.vue", [], own) is .Some(_)
+        // Version 2 works in another way.
+        put_file("/web/shop/node_modules/@vue/language-server/package.json", "{\"version\":\"2.2.12\"}")?
+        assert find_vue("node", "/web/shop/c.vue", own, []) is .None
+    }
+}
+
+test "a Vue file brings its project's servers, whichever file was shown first" {
+    let vars = std.sys.EnvMap.from([("PATH", "/bin")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move vars), ide_dialogs.Dialogs.Memory } {
+        let b = many_projects()?
+        put_file(if std.os.target() is .Windows { "/bin/node.exe" } else { "/bin/node" }, "")?
+        let _ = b.s.tend_language()
+        b.hear(.Ready { utf8: false, version: "", pulls: true })
+        assert !b.s.language.knows_vue()
+        b.s.open_path("/web/shop/src/c.vue")
+        let _ = b.s.tend_language()
+        assert b.s.language.knows_vue() && b.s.language.phase == .Starting && b.starts().len() == 2u64
+        b.hear(.Ready { utf8: false, version: "", pulls: false })
+        let _ = b.s.tend_language()
+        let n = b.s.others.len() - 1u64
+        assert b.s.others[n].lane == VUE_LANE && b.s.others[n].phase == .Starting
+        // Vue's server says no, which the outline tells.
+        b.s.hear_server(ide_lsp.Answer { run: b.s.others[n].run, event: .Stopped { why: "it is too old" } })
+        assert b.s.others[n].phase == .Failed && b.s.symbols_message() == b.s.others[n].why && b.s.others[n].why.contains("too old")
+        // It ends when TypeScript's goes to another folder.
+        b.s.others[n].phase = .Ready
+        b.s.start_language("/web/shop")
+        assert b.s.others[n].phase == .Off
+    }
+}
+
+test "an answer for Vue's server does not go to the one started after it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        let b = web_project()?
+        b.s.turn_to_lane(TYPESCRIPT_LANE)
+        b.s.language.phase = .Ready
+        b.s.language.run = 1u64
+        b.s.language.forwarded = [(5u64, "1", 2u64), (6u64, "1", 3u64)]
+        b.s.others.push(Language { lane: VUE_LANE, phase: .Ready, run: 3u64 })
+        let n = b.s.others.len() - 1u64
+        assert b.s.return_answer(.Some(5u64), "{}") && b.s.others[n].out.len() == 0u64
+        assert b.s.return_answer(.Some(6u64), "{}") && b.s.others[n].out.len() == 1u64
+        assert !b.s.return_answer(.Some(7u64), "{}") && !b.s.return_answer(.None, "{}")
     }
 }

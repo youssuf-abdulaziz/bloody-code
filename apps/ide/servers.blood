@@ -12,6 +12,8 @@ const RUST_LANE: u64 = 8u64
 const VUE_LANE: u64 = 10u64
 
 const VUE_PACKAGE: str = "@vue/language-server"
+/// The first version of it that works together with TypeScript's server.
+const VUE_VERSION: u64 = 3u64
 /// The file with the folders the user was asked about.
 const TRUST_NAME: str = "folders.json"
 const TRUST_VERSION: u64 = 1u64
@@ -24,9 +26,10 @@ const MAX_ASKED: u64 = 90u64
 struct Launcher {
     program: str
     args: Vec<str>
-    /// What the server gets at its start, as JSON, and whether that makes it know Vue.
+    /// What the server gets at its start, as JSON.
     options: str = ""
-    vue: bool = false
+    /// How Vue's server is started beside it, the program first. Empty when this one does not know Vue.
+    beside: Vec<str> = []
 }
 
 /// A server that is installed with npm: the package, and the script in it that Node runs.
@@ -99,7 +102,6 @@ fn node_server(lane: u64) -> Option<NodeServer> {
         4 => .Some(NodeServer { package: "vscode-langservers-extracted", script: "bin/vscode-css-language-server" })
         5 => .Some(NodeServer { package: "vscode-langservers-extracted", script: "bin/vscode-html-language-server" })
         6 => .Some(NodeServer { package: "svelte-language-server", script: "bin/server.js" })
-        10 => .Some(NodeServer { package: VUE_PACKAGE, script: "bin/vue-language-server.js" })
         _ => .None
     }
 }
@@ -210,18 +212,60 @@ fn first_with(folders: Vec<str>, parts: str) -> Option<str> needs { std.sys.Fs }
     .None
 }
 
-/// TypeScript's server with what makes it know Vue, for a project that uses Vue. It needs a TypeScript before
-/// version 7, because the plugin does not work with a later one.
-fn find_vue(own: Vec<str>) -> Option<Launcher> needs { std.sys.Fs, std.sys.Env } {
+/// The folder with the program of the nearest TypeScript before version 7. A later one that is nearer counts
+/// as none, because the project's files are written for that.
+fn older_typescript(folders: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    for f in folders {
+        if !is_file(below(f, "typescript/package.json")) { continue }
+        return if is_file(below(f, "typescript/lib/tsserver.js")) { .Some(below(f, "typescript/lib")) } else { .None }
+    }
+    .None
+}
+
+@derive(std.Json)
+struct Package {
+    version: str = ""
+}
+
+/// The first number of an npm package's version, or 0.
+fn major_of(package: str) -> u64 needs { std.sys.Fs } {
+    let found = try { std.json.decode<Package>(std.sys.Fs.read_text(join_path(package, "package.json"))?)?.version } catch {
+        std.sys.IoError { .. } => ""
+        std.Malformed { .. } => ""
+        std.json.Bad { .. } => ""
+    }
+    let n = 0u64
+    for i in 0u64..std.num.min<u64>(found.len(), 6u64) { if is_digit(found.byte(i)) { n = n * 10u64 + (found.byte(i) - '0').to_u64() } else { break } }
+    n
+}
+
+/// TypeScript's server with what makes it know Vue, for a Vue file or a project that uses Vue. `own` are the
+/// project's packages and `everywhere` those of the computer. The plugin needs a TypeScript before version 7.
+/// The project's own decides, so that its files are not checked with another one.
+fn find_vue(node: str, path: str, own: Vec<str>, everywhere: Vec<str>) -> Option<Launcher> needs { std.sys.Fs } {
     // Nuxt can keep Vue where only its own packages find it.
-    if first_with(own, "vue/package.json") is .None && first_with(own, "nuxt/package.json") is .None { return .None }
+    if !path.lower().ends_with(".vue") && first_with(own, "vue/package.json") is .None && first_with(own, "nuxt/package.json") is .None { return .None }
     let all = own.clone()
-    for modules in global_modules() { all.push(modules.clone()) }
-    let plugin = first_with(all, VUE_PACKAGE)?
+    for modules in everywhere { all.push(modules.clone()) }
+    let typescript = older_typescript(all)?
     let script = first_with(all, "typescript-language-server/lib/cli.mjs")?
-    let _ = first_with(all, "typescript/lib/tsserver.js")?
+    for modules in all {
+        let plugin = below(modules, VUE_PACKAGE)
+        let server = below(plugin, "bin/vue-language-server.js")
+        if !is_file(server) || major_of(plugin) < VUE_VERSION { continue }
+        let options = "{${use_typescript(typescript)},\"plugins\":[{\"name\":\"@vue/typescript-plugin\",\"location\":${std.json.encode(plugin)},\"languages\":[\"vue\"],\"configNamespace\":\"typescript\"}]}"
+        return .Some(Launcher { program: node.clone(), args: [script, "--stdio"], options, beside: [node.clone(), server, "--stdio", "--tsdk=${typescript}"] })
+    }
+    .None
+}
+
+/// Tells TypeScript's server which TypeScript to use. By itself it only looks from the root folder upwards.
+fn use_typescript(folder: str) -> str { "\"tsserver\":{\"path\":${std.json.encode(join_path(folder, "tsserver.js"))}}" }
+
+/// `find_vue` with what is installed on this computer.
+fn vue_for(path: str, root: str) -> Option<Launcher> needs { std.sys.Fs, std.sys.Env } {
     let node = std.sys.which("node", .BinaryOnly)?
-    .Some(Launcher { program: node, args: [script, "--stdio"], options: "{\"plugins\":[{\"name\":\"@vue/typescript-plugin\",\"location\":${std.json.encode(plugin)},\"languages\":[\"vue\"],\"configNamespace\":\"typescript\"}]}", vue: true })
+    find_vue(node, path, project_modules(path, root), global_modules())
 }
 
 /// Finds the server for a file: first what the project brings along, then what is installed. Otherwise it says
@@ -236,7 +280,7 @@ fn find_server(lane: u64, path: str, root: str) -> Result<Launcher, str> needs {
     let script: Option<str> = .None
     let older = false
     let own = project_modules(path, root)
-    if lane == TYPESCRIPT_LANE { if find_vue(own) is .Some(found) { return .Ok(found) } }
+    if lane == TYPESCRIPT_LANE { if vue_for(path, root) is .Some(found) { return .Ok(found) } }
     for modules in own {
         if lane == TYPESCRIPT_LANE {
             if typescript_in(modules) is .Some(program) { return .Ok(Launcher { program, args: ["--lsp", "--stdio"] }) }
@@ -251,9 +295,10 @@ fn find_server(lane: u64, path: str, root: str) -> Result<Launcher, str> needs {
         if script is .None && lane == TYPESCRIPT_LANE { for modules in everywhere { if typescript_in(modules) is .Some(program) { return .Ok(Launcher { program, args: ["--lsp", "--stdio"] }) } } }
         for modules in everywhere { if script is .None { script = script_in(modules, server) } }
     }
-    let .Some(at) = script else { return .Err("The ${title} language server was not found. To get it: ${install_hint(lane)}") }
+    let .Some(at) = script else { return .Err(if path.lower().ends_with(".vue") { vue_hint() } else { "The ${title} language server was not found. To get it: ${install_hint(lane)}" }) }
     let .Some(node) = std.sys.which("node", .BinaryOnly) else { return .Err("The ${title} language server needs Node.js, which was not found") }
-    .Ok(Launcher { program: node, args: [at, "--stdio"] })
+    let typescript = if lane == TYPESCRIPT_LANE { older_typescript(own) } else { Option<str>.None }
+    .Ok(Launcher { program: node, args: [at, "--stdio"], options: if typescript is .Some(t) { "{${use_typescript(t)}}" } else { "" } })
 }
 
 fn trust_path(session: str) -> str { if session.len() == 0u64 { "" } else { join_path(folder_of(session), TRUST_NAME) } }
@@ -386,19 +431,21 @@ fn Document.is_vue(d: Document) -> bool { d.language.lower() == "vue" }
 fn App.serves(s: App, i: u64) -> bool {
     let d = s.docs[i]
     if !d.is_served() { return false }
-    if d.is_vue() { s.language.vue } else { d.lane() == .Some(s.language.lane) }
+    if d.is_vue() { s.language.knows_vue() } else { d.lane() == .Some(s.language.lane) }
 }
 
-/// Whether a Vue file is shown, and TypeScript's server runs without what makes it know Vue.
-fn App.lacks_vue(s: App) -> bool { s.docs[s.active].is_vue() && s.language.lane == TYPESCRIPT_LANE && s.language.phase == .Ready && !s.language.vue }
+fn Language.knows_vue(l: Language) -> bool { l.lane == VUE_LANE || l.beside.len() > 0u64 }
+
+/// Whether a Vue file is shown, and TypeScript's server is there without what makes it know Vue.
+fn App.lacks_vue(s: App) -> bool { s.docs[s.active].is_vue() && s.language.lane == TYPESCRIPT_LANE && (s.language.phase == .Ready || (s.language.phase == .Failed && !s.language.refused)) && !s.language.knows_vue() }
 
 /// Why a Vue file gets no help from TypeScript's server.
-fn vue_hint() -> str { "Vue needs its language server, and TypeScript before version 7 in the project. To get the server: ${install_hint(VUE_LANE)}" }
+fn vue_hint() -> str { "Vue needs version 3 of its language server, and TypeScript before version 7 in the project. To get the server: ${install_hint(VUE_LANE)}" }
 
 /// Runs Vue's server beside TypeScript's while a Vue file is shown, and asks it for the outline.
 fn App.tend_vue(mut s: App) needs { std.sys.Fs, std.sys.Env } {
-    if s.lacks_vue() && !std.mem.replace(mut s.language.hinted, true) { s.status = vue_hint() }
-    if s.language.lane != TYPESCRIPT_LANE || s.language.phase != .Ready || !s.language.vue || !s.docs[s.active].is_vue() { return }
+    if s.lacks_vue() { s.look_for_vue() }
+    if s.language.lane != TYPESCRIPT_LANE || s.language.phase != .Ready || !s.language.knows_vue() || !s.docs[s.active].is_vue() { return }
     let root = s.language.root.clone()
     let at: Option<u64> = .None
     for n in 0u64..s.others.len() { if s.others[n].lane == VUE_LANE { at = .Some(n) } }
@@ -409,6 +456,18 @@ fn App.tend_vue(mut s: App) needs { std.sys.Fs, std.sys.Env } {
     s.change_places(n)
 }
 
+/// Starts TypeScript's server anew when the shown Vue file has what it lacks, which another project in the same
+/// folder can bring along. Looked for once for each folder with Vue files.
+fn App.look_for_vue(mut s: App) needs { std.sys.Fs, std.sys.Env } {
+    let folder = folder_of(s.docs[s.active].path)
+    if s.language.searched.contains(folder) { return }
+    let first = s.language.searched.len() == 0u64
+    s.language.searched.push(folder)
+    let real = std.sys.Fs.resolve(s.language.root) ?? ""
+    if real.len() > 0u64 && vue_for(s.shown_in(real), real) is .Some(_) { let root = s.language.root.clone(); s.start_language(root); return }
+    if first { s.status = vue_hint() }
+}
+
 /// Hands questions of Vue's server, which is in use now, to TypeScript's.
 fn App.forward_asks(mut s: App, asks: Vec<ide_lsp.Forward>) {
     for n in 0u64..s.others.len() {
@@ -416,7 +475,7 @@ fn App.forward_asks(mut s: App, asks: Vec<ide_lsp.Forward>) {
         for ask in asks {
             s.others[n].last_id += 1u64
             let id = s.others[n].last_id
-            s.others[n].forwarded.push((id, ask.id.clone()))
+            s.others[n].forwarded.push((id, ask.id.clone(), s.language.run))
             s.others[n].say(ide_lsp.forward(id, ask))
         }
         return
@@ -426,15 +485,16 @@ fn App.forward_asks(mut s: App, asks: Vec<ide_lsp.Forward>) {
 }
 
 /// Hands an answer of TypeScript's server, which is in use now, to Vue's. False when it was not for that.
-fn App.return_answer(mut s: App, body: str) -> bool {
+fn App.return_answer(mut s: App, answers: Option<u64>, body: str) -> bool {
+    let .Some(id) = answers else { return false }
     if s.language.forwarded.len() == 0u64 { return false }
-    let .Some(id) = ide_lsp.answered(body) else { return false }
-    let asked: Option<str> = .None
-    let rest: Vec<(u64, str)> = []
-    for (ours, theirs) in move std.mem.take(mut s.language.forwarded) { if ours == id { asked = .Some(theirs) } else { rest.push((ours, theirs)) } }
+    let asked: Option<(str, u64)> = .None
+    let rest: Vec<(u64, str, u64)> = []
+    for (ours, theirs, run) in move std.mem.take(mut s.language.forwarded) { if ours == id { asked = .Some((theirs, run)) } else { rest.push((ours, theirs, run)) } }
     s.language.forwarded = move rest
-    let .Some(theirs) = move asked else { return false }
-    for n in 0u64..s.others.len() { if s.others[n].lane == VUE_LANE && s.others[n].phase == .Ready { s.others[n].say(ide_lsp.forwarded(theirs, body)) } }
+    let .Some((theirs, run)) = move asked else { return false }
+    // One that was started since then counts its questions anew.
+    for n in 0u64..s.others.len() { if s.others[n].run == run && s.others[n].phase == .Ready { s.others[n].say(ide_lsp.forwarded(theirs, body)) } }
     true
 }
 
