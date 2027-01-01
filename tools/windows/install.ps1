@@ -19,7 +19,7 @@ $exe = Join-Path $Target 'bloody-code.exe'
 # A program that runs cannot be replaced, but it can be renamed. Open windows go on with the old one.
 function Remove-Old([string]$Program) {
     $folder = Split-Path -Parent $Program
-    if (Test-Path -LiteralPath $folder -PathType Container) { Get-ChildItem -LiteralPath $folder -Filter 'bloody-code.exe.old*' -File | Remove-Item -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $folder -PathType Container) { Get-ChildItem -LiteralPath $folder -Filter "$(Split-Path -Leaf $Program).old*" -File | Remove-Item -Force -ErrorAction SilentlyContinue }
 }
 function Copy-Program([string]$Source, [string]$Program) {
     Remove-Old $Program
@@ -38,8 +38,17 @@ function Copy-Program([string]$Source, [string]$Program) {
     Remove-Old $Program
 }
 $bin = Join-Path $Target 'bin'
+$servers = Join-Path $Target 'servers'
 # Nothing to copy when everything was unpacked into the place itself.
 if ((Get-Item -LiteralPath $Target).FullName.TrimEnd('\', '/') -ne (Get-Item -LiteralPath $PSScriptRoot).FullName.TrimEnd('\', '/')) {
+    # The language servers first, so that a new program never looks for them in vain.
+    $parts = Join-Path $PSScriptRoot 'servers'
+    foreach ($file in Get-ChildItem -LiteralPath $parts -Recurse -File) {
+        $to = Join-Path $servers $file.FullName.Substring($parts.Length + 1)
+        if ($file.Extension -eq '.exe') { Copy-Program $file.FullName $to; continue }
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $to -Force
+    }
     Copy-Program $from $exe
     Copy-Program (Join-Path $PSScriptRoot 'bin\bloody-code.exe') (Join-Path $bin 'bloody-code.exe')
     foreach ($file in 'uninstall.ps1', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $Target -Force }
@@ -58,7 +67,7 @@ Set-Key $entry 'DisplayVersion' $version
 Set-Key $entry 'DisplayIcon' $exe
 Set-Key $entry 'InstallLocation' $Target
 Set-Key $entry 'UninstallString' $remove
-Set-Key $entry 'EstimatedSize' ([int]((Get-Item -LiteralPath $exe).Length / 1024)) 'DWord'
+Set-Key $entry 'EstimatedSize' ([int]((Get-ChildItem -LiteralPath $exe, $bin, $servers -Recurse -File | Measure-Object -Property Length -Sum).Sum / 1024)) 'DWord'
 Set-Key $entry 'NoModify' 1 'DWord'
 Set-Key $entry 'NoRepair' 1 'DWord'
 

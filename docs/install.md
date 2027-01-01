@@ -1,6 +1,6 @@
 # Installing
 
-All downloads are on the [releases page](https://github.com/youssuf-abdulaziz/bloody-code/releases/latest). Each contains the app and the command `bloody-code` for terminals. Installed or portable is the same program; they differ in where it keeps your settings.
+All downloads are on the [releases page](https://github.com/youssuf-abdulaziz/bloody-code/releases/latest). Each contains the app, the command `bloody-code` for terminals, and the language servers for JavaScript, TypeScript, HTML, CSS and JSON with the Node.js that runs them, which are most of its size. Installed or portable is the same program; they differ in where it keeps your settings.
 
 | | Installed | Portable |
 |---|---|---|

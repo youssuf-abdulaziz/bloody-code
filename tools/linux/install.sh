@@ -31,7 +31,7 @@ clean() { if [ -e "$new/old" ] && [ ! -e "$to" ]; then mv "$new/old" "$to" || ex
 trap clean EXIT
 trap 'exit 1' HUP INT PIPE TERM
 mkdir "$new/new"
-cp -R "$from/bloody-code" "$from/bin" "$from/lib" "$from/version.txt" "$from/uninstall.sh" "$from/LICENSE" "$from/THIRD-PARTY-NOTICES.md" "$new/new/"
+cp -R "$from/bloody-code" "$from/bin" "$from/lib" "$from/servers" "$from/version.txt" "$from/uninstall.sh" "$from/LICENSE" "$from/THIRD-PARTY-NOTICES.md" "$new/new/"
 if [ -e "$to" ]; then mv "$to" "$new/old"; fi
 mv "$new/new" "$to"
 rm -rf "${new:?}"

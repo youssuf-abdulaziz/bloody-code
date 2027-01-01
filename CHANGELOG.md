@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- **Languages:** errors, help and completion for JavaScript, TypeScript, React, HTML, CSS and JSON work without installing anything and without a question, also in a single file. Their language servers and Node.js come with the app. `package.json` and `tsconfig.json` have help for what goes into them.
 - **Languages:** while you write a call, a box shows how the function is called and which parameter is next (`Ctrl+Shift+Space` brings it back). Another box describes the chosen entry of the list that opens while you type.
 - **Languages:** the list that opens while you type has what the language server offers, such as the members after a dot, with imports and with places to fill in. It also opens after the first letter now. The words of the file show when the server has nothing.
 - **Languages:** errors while you type, help, go to definition and the outline for JavaScript, TypeScript, React, Vue, PHP, Python, CSS, HTML, Svelte, Go, Rust, C and C++, from the same language servers that other editors use. The app finds them in the project or on the computer, runs them side by side, and says how to get one that is missing. It asks once for each folder before it starts one, because they can run code of the project.

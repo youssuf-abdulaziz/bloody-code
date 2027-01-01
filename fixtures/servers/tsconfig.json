@@ -1,0 +1,2 @@
+{ // ok
+ "compilerOptions": { "strict": 3, "allowJs": true, "checkJs": true, "jsx": "preserve", "noEmit": true } }

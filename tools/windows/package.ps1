@@ -1,7 +1,7 @@
 # Builds Bloody Code for Windows x64 and makes two files in dist, each with its SHA-256:
 #   bloody-code-<version>-windows-x64-portable.zip   unpack and run; keeps everything in its own folder
 #   bloody-code-<version>-windows-x64-setup.exe      installs for one user, without administrator rights
-# Needs Blood and LLVM, see the README, and NSIS 3 for the setup program (winget install NSIS.NSIS). With -NoSetup
+# Needs Blood and LLVM, see the README, Node.js 20 or newer, which puts the language servers together, and NSIS 3 for the setup program (winget install NSIS.NSIS). With -NoSetup
 # only the first is made, and the folder for setup.nsi stays; makensis can do the rest on another system. Works in Windows PowerShell 5.1 and PowerShell 7.
 param([string]$Out = '', [switch]$NoSetup)
 $ErrorActionPreference = 'Stop'
@@ -34,9 +34,11 @@ try {
 } finally { Pop-Location }
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $portable 'LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.md') -Destination $portable
+& node (Join-Path $root 'tools\servers\build.mjs') (Join-Path $portable 'servers') win32
+if ($LASTEXITCODE -ne 0) { throw "tools\servers\build.mjs ended with $LASTEXITCODE." }
 Set-Content -LiteralPath (Join-Path $portable 'version.txt') -Value $version -Encoding Ascii
 
-foreach ($file in 'bloody-code.exe', 'bin', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md', 'version.txt') { Copy-Item -LiteralPath (Join-Path $portable $file) -Destination $setup -Recurse }
+foreach ($file in 'bloody-code.exe', 'bin', 'servers', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md', 'version.txt') { Copy-Item -LiteralPath (Join-Path $portable $file) -Destination $setup -Recurse }
 foreach ($file in 'install.ps1', 'uninstall.ps1') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $setup }
 
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.txt') -Destination $portable

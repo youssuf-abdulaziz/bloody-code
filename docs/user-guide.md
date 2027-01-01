@@ -47,7 +47,9 @@ Help > Keyboard Shortcuts shows them in the app. They cannot be changed yet.
 
 ## Errors and help in your language
 
-Errors, help on a name, `F12`, the outline and the list of what fits while you type come from language servers, which are programs of their own. The app uses the one in your project, or the one on your computer:
+Errors, help on a name, `F12`, the outline and the list of what fits while you type come from language servers, which are programs of their own. Those for **JavaScript, TypeScript, React, HTML, CSS, SCSS, Less and JSON come with the app**, so they work at once, also for a single file. `package.json`, `tsconfig.json` and `jsconfig.json` have help for what goes into them, and other JSON files when they name a schema of the project in `$schema`. Schemas on the internet are not fetched yet.
+
+For the other languages the app uses the server in your project, or the one on your computer. The same goes for your own version of those that come along, once you allow it:
 
 | Language | To get it |
 |---|---|
@@ -55,13 +57,13 @@ Errors, help on a name, `F12`, the outline and the list of what fits while you t
 | Vue | `npm install -g @vue/language-server typescript-language-server`, and TypeScript 5.3 to 6 in the project. Version 3 of Vue's server is needed |
 | PHP | `npm install -g intelephense` (free to use, with paid extras and a license of its own) |
 | Python | `npm install -g pyright` |
-| CSS, SCSS, Less, HTML | `npm install -g vscode-langservers-extracted` |
+| CSS, SCSS, Less, HTML, JSON | `npm install -g vscode-langservers-extracted` |
 | Svelte | `npm install -g svelte-language-server` |
 | Go | `go install golang.org/x/tools/gopls@latest` |
 | Rust | `rustup component add rust-analyzer` |
 | C, C++, Objective-C | clangd, a part of LLVM |
 
-Those from npm need [Node.js](https://nodejs.org), except TypeScript 7. Open the folder of your project, not only a file. The first time, the app asks whether servers may run in that folder, because some run code from it. Say yes only to projects you trust. The answer counts for the folders in it too. In the list of commands, "Allow Language Servers in This Folder" and "Turn Off Language Servers in This Folder" change it later, and "Restart Language Server" looks again for a server that you installed in the meantime. Packages of a Python environment are only found when `pyrightconfig.json` names it.
+Those from npm need [Node.js](https://nodejs.org), except TypeScript 7. Open the folder of your project, not only a file. The first time, the app asks whether servers may run in that folder, because some run code from it. Say yes only to projects you trust. The servers that come with the app run no code of a project, so they start without a question. To use the TypeScript of your project instead of version 7, run "Allow Language Servers in This Folder". For JavaScript, TypeScript's server may ask npm, if you have it, for descriptions of the packages that you use, as it does in VS Code. The answer counts for the folders in it too. In the list of commands, "Allow Language Servers in This Folder" and "Turn Off Language Servers in This Folder" change it later, and "Restart Language Server" looks again for a server that you installed in the meantime. Packages of a Python environment are only found when `pyrightconfig.json` names it.
 
 The list shows after the first letter of a name, and after signs such as `.`. `Enter` or `Tab` takes the chosen entry, and `Escape` closes the list. A name from another file brings its import along, when the server knows it. If an entry has places to fill in, `Tab` goes to the next one. A box beside the list describes the chosen entry. Without a server, or when it has nothing to offer, the list has the words of the file.
 

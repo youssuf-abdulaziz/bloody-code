@@ -120,6 +120,11 @@ struct Language {
     /// The user said no to this folder, and whether to ask them anew all the same.
     refused: bool = false
     asks: bool = false
+    /// It came with the app and needs no answer.
+    included: bool = false
+    /// It has not been told its settings yet, and the schemas that it asked for.
+    unset: bool = false
+    wanted: Vec<(str, str)> = []
     /// How Vue's server is started beside it. Empty when this one does not know Vue files.
     beside: Vec<str> = []
     /// The folders where that was looked for since it started.
@@ -320,7 +325,11 @@ fn App.launcher(mut s: App, root: str) -> Option<Launcher> needs { std.sys.Fs, s
     let real = std.sys.Fs.resolve(root) ?? ""
     if real.len() == 0u64 { s.language.why = "${root} cannot be read"; return .None }
     s.language.real = real.clone()
+    let allowed = if s.language.asks { Option<bool>.None } else { s.trusts(real) }
+    let included = included_server(s.language.lane, s.included)
     let found = if s.language.lane == VUE_LANE { s.find_beside() } else { find_server(s.language.lane, s.shown_in(real), real) }
+    // One of the project only runs after a yes. Until then, and when there is none, it is the one of the app.
+    if move included is .Some(own) { if allowed != .Some(true) || found is .Err(_) { s.language.warned = told; return .Some(own) } }
     match move found {
         .Err(why) => {
             s.language.why = why.clone()
@@ -332,7 +341,7 @@ fn App.launcher(mut s: App, root: str) -> Option<Launcher> needs { std.sys.Fs, s
         }
         .Ok(found) => {
             s.language.warned = told
-            match if s.language.asks { Option<bool>.None } else { s.trusts(real) } {
+            match allowed {
                 .Some(true) => .Some(found)
                 .Some(false) => { s.language.refused = true; s.language.why = "Language servers are off in this folder. Restart Language Server asks again."; .None }
                 .None => {
@@ -372,8 +381,9 @@ fn App.start_language(mut s: App, root: str) needs { std.sys.Fs, std.sys.Env } {
     let last = std.mem.replace(mut s.language, Language {})
     s.language = Language { lane, run, root: root.clone(), program: name.clone(), process: last.process, started: now(), warned: last.warned, asks: last.asks && last.root == root, out: move last.out, last_id: last.last_id }
     s.drop_marks(.None)
-    let .Some(Launcher { program, args, options, beside }) = s.launcher(root) else { s.language.out.push(.Stop); return }
+    let .Some(Launcher { program, args, options, beside, included }) = s.launcher(root) else { s.language.out.push(.Stop); return }
     s.language.beside = beside
+    s.language.included = included
     s.drop_remedy(.RestartLanguage { lane })
     s.log(.Server, ["> ${if lane == BLOOD_LANE { "blood" } else { program.clone() }} ${std.text.join(args, " ")}   (in ${root})"])
     // A start is no news.
@@ -560,7 +570,7 @@ fn App.tell_files(mut s: App) {
             // One at a time as they are shown, because the server checks everything for each.
             if i != s.active || s.cycle is .Some(_) || !is_within(s.docs[i].path, s.language.root) || s.docs[i].buffer.byte_len() > MAX_TOLD { continue }
             let uri = ide_lsp.uri_of(s.docs[i].path)
-            s.language.say(ide_lsp.did_open(uri, protocol_name(s.docs[i].language_title()), 1u64, s.docs[i].buffer.text()))
+            s.language.say(ide_lsp.did_open(uri, s.docs[i].protocol(), 1u64, s.docs[i].buffer.text()))
             s.language.told.push(Told { id: s.docs[i].id, path: s.docs[i].path.clone(), uri, revision, latest: revision, disk: s.docs[i].disk })
             s.await_check(s.language.told.len() - 1u64)
             continue
@@ -800,6 +810,7 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
             s.language.pulls = pulls
             s.note(.Info, "language server", "${lane_title(s.language.lane)}: ready after ${since_ms(s.language.started)} ms, version ${version}")
             s.language.say(ide_lsp.initialized())
+            s.language.unset = s.language.lane == JSON_LANE
             s.tell_files()
         }
         .Problems { uri, version, problems } => { s.language.heard = true; s.take_problems(uri, version, move problems, false) }
@@ -840,7 +851,8 @@ fn App.hear_current(mut s: App, move answer: ide_lsp.Answer) {
             if s.language.help is .Some(q) && q.id == id { s.language.help = .None }
             if s.language.jump is .Some(q) && q.id == id { s.language.jump = .None; s.status = "No definition found" }
         }
-        .Asks { id, method, items } => {
+        .Asks { id, method, items, about } => {
+            if method == "vscode/content" { s.language.wanted.push((id, about)); return }
             s.language.say(ide_lsp.reply(id, method, items))
             if method == "workspace/diagnostic/refresh" && s.language.pulls { s.language.anew = true; s.language.heard = true }
         }
@@ -888,12 +900,12 @@ fn App.show_help(mut s: App, at: ide_text.Position, text: str) {
 /// Does what is due for the server in use.
 fn App.tend_server(mut s: App) needs { std.sys.Fs } {
     if s.is_left_behind() {
-        if s.language.phase == .Waiting && s.asked_folder == s.language.real { s.drop_question() }
+        if (s.language.phase == .Waiting || s.language.included) && s.asked_folder == s.language.real { s.drop_question() }
         s.language.asks = false
         s.stop_language()
         return
     }
-    if s.language.phase == .Ready { s.compare_version(); s.tell_note(); s.tell_files() }
+    if s.language.phase == .Ready { s.answer_json(); s.compare_version(); s.tell_note(); s.tell_files() }
 }
 
 /// Does what is due for the servers. Returns true when something on screen changed.

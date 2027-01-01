@@ -41,14 +41,14 @@ fn Bench.starts(mut b: Bench) -> Vec<u64> {
 }
 
 test "every language with a server has a name for it and a way to get it" {
-    for (path, lane, name) in [("a.ts", 1u64, "typescript"), ("a.tsx", 1u64, "typescriptreact"), ("a.mjs", 1u64, "javascript"), ("a.jsx", 1u64, "javascriptreact"), ("a.php", 2u64, "php"), ("a.py", 3u64, "python"), ("a.scss", 4u64, "scss"), ("a.html", 5u64, "html"), ("a.svelte", 6u64, "svelte"), ("a.go", 7u64, "go"), ("a.rs", 8u64, "rust"), ("a.cpp", 9u64, "cpp"), ("a.vue", 1u64, "vue"), ("a.blood", 0u64, "blood")] {
+    for (path, lane, name) in [("a.ts", 1u64, "typescript"), ("a.tsx", 1u64, "typescriptreact"), ("a.mjs", 1u64, "javascript"), ("a.jsx", 1u64, "javascriptreact"), ("a.php", 2u64, "php"), ("a.py", 3u64, "python"), ("a.scss", 4u64, "scss"), ("a.html", 5u64, "html"), ("a.svelte", 6u64, "svelte"), ("a.go", 7u64, "go"), ("a.rs", 8u64, "rust"), ("a.cpp", 9u64, "cpp"), ("a.vue", 1u64, "vue"), ("a.blood", 0u64, "blood"), ("package.json", 11u64, "json"), ("a.jsonc", 11u64, "jsonc"), ("tsconfig.app.json", 11u64, "jsonc"), (".vscode/launch.json", 11u64, "jsonc"), (".eslintrc", 11u64, "jsonc")] {
         let d = Document.new("/w/${path}", "")
-        assert d.lane() == .Some(lane) && protocol_name(d.language_title()) == name
+        assert d.lane() == .Some(lane) && d.protocol() == name
         assert lane < ide_lsp.LANES && lane_title(lane).len() > 0u64
         assert lane == BLOOD_LANE || install_hint(lane).len() > 0u64
     }
-    // Settings of a project are no JavaScript, and a file without a place has no server.
-    for path in ["/w/tsconfig.json", "/w/a.txt", ""] { assert Document.new(path, "").lane() is .None }
+    // A list with one value in each line is no JSON, and a file without a place has no server.
+    for path in ["/w/a.jsonl", "/w/a.json5", "/w/.prettierrc", "/w/a.txt", ""] { assert Document.new(path, "").lane() is .None }
 }
 
 test "no server starts in a new folder before the user agreed" {
@@ -451,5 +451,94 @@ test "an answer for Vue's server does not go to the one started after it" {
         assert b.s.return_answer(.Some(5u64), "{}") && b.s.others[n].out.len() == 0u64
         assert b.s.return_answer(.Some(6u64), "{}") && b.s.others[n].out.len() == 1u64
         assert !b.s.return_answer(.Some(7u64), "{}") && !b.s.return_answer(.None, "{}")
+    }
+}
+
+/// Puts servers where the app has its own.
+fn put_included(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["typescript/tsc", "typescript/tsc.exe", "node", "node.exe", "css.js", "html.js", "json.js"] { put_file("${folder}/${name}", "")? }
+    put_file("${folder}/${JSON_SETTINGS}", "{\"json\":{\"schemas\":[]}}")?
+}
+
+test "a server of the app starts without a question, and the one of the project takes over after a yes" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        put_included("/app/servers")?
+        let b = web_project()?
+        b.s.included = "/app/servers"
+        let _ = b.s.tend_language()
+        assert b.starts() == [1u64] && b.s.notices.len() == 0u64 && b.s.language.included
+        // A no changes nothing for it.
+        b.decide(false)
+        let _ = b.s.tend_language()
+        assert b.starts().len() == 0u64 && b.s.language.phase == .Starting
+        b.decide(true)
+        let _ = b.s.tend_language()
+        assert b.starts() == [1u64] && !b.s.language.included
+        // Languages that it has no server for still need an answer.
+        let b = reopened(mut b, ["/web/src/a.ts"])
+        assert included_server(2u64, "/app/servers") is .None && included_server(1u64, "") is .None
+        // Nothing is installed, so the one of the app is used although the folder is trusted.
+        put_file("/web/a.css", "a { }")?
+        b.s.included = "/app/servers"
+        b.s.tree.root = "/web"
+        b.s.open_path("/web/a.css")
+        b.serve_all()
+        let _ = b.s.tend_language()
+        assert b.s.language.lane == CSS_LANE && b.s.language.included && b.s.trusts("/web") == .Some(true)
+    }
+}
+
+test "a file by itself gets help only from a server of the app" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        put_included("/app/servers")?
+        put_file("/notes/a.html", "<p>")?
+        let b = started(["/notes/a.html"])
+        assert b.s.server_root(HTML_LANE, "/notes/a.html") is .None
+        b.s.included = "/app/servers"
+        b.s.docs[b.s.active].rooted = ""
+        let _ = b.s.tend_language()
+        assert b.starts() == [HTML_LANE] && b.s.language.root == "/notes" && b.s.notices.len() == 0u64
+        assert b.s.server_root(2u64, "/notes/a.php") is .None
+    }
+}
+
+test "a schema comes from the project or is one that allows everything" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, ide_dialogs.Dialogs.Memory } {
+        put_included("/app/servers")?
+        put_file("/web/a.json", "{}")?
+        put_file("/web/my schema.json", "{\"type\":\"object\"}")?
+        put_file("/secret/b.json", "{\"type\":\"array\"}")?
+        let b = started(["/web/a.json"])
+        b.s.tree.root = "/web"
+        b.s.included = "/app/servers"
+        let _ = b.s.tend_language()
+        assert b.s.language.lane == JSON_LANE
+        let _ = b.sent()
+        b.hear(.Ready { utf8: false, version: "", pulls: false, completes: .None, signs: .None })
+        let _ = b.s.tend_language()
+        assert b.sent().contains("didChangeConfiguration\",\"params\":{\"settings\":{\"json\":{\"schemas\":[]}}}")
+        for (uri, want) in [(ide_lsp.uri_of("/web/my schema.json"), "object"), (ide_lsp.uri_of("/secret/b.json"), "\"{}\""), (ide_lsp.uri_of("/web/../secret/b.json"), "\"{}\""), ("file://server/share/x.json", "\"{}\""), ("https://example.com/x.json", "\"{}\""), ("", "\"{}\"")] {
+            b.hear(.Asks { id: "7", method: "vscode/content", items: 0u64, about: uri.clone() })
+            let _ = b.s.tend_language()
+            let said = b.sent()
+            assert said.contains("\"id\":7") && said.contains(want)
+        }
+    }
+}
+
+test "a Vue file asks for the servers of the project, while the one of the app goes on" {
+    provide { std.sys.MemFs, ide_dialogs.Dialogs.Memory, std.sys.Env.Empty } {
+        put_included("/app/servers")?
+        let b = web_project()?
+        put_file("/web/src/c.vue", "<template></template>")?
+        b.s.included = "/app/servers"
+        b.s.open_path("/web/src/c.vue")
+        b.serve_all()
+        let _ = b.s.tend_language()
+        assert b.starts() == [1u64] && b.s.language.included
+        b.hear(.Ready { utf8: false, version: "7.1", pulls: true, completes: .None, signs: .None })
+        let _ = b.s.tend_language()
+        // Nothing for Vue is installed here, which it says.
+        assert b.s.language.lack.len() > 0u64 && b.s.language.phase == .Ready && b.starts().len() == 0u64
     }
 }

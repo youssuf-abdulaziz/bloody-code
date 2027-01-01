@@ -18,7 +18,8 @@ What `main` does in a file of each language; version 0.1.1 has colors only for t
 | HTML, CSS, SCSS, Less | Yes | Errors and the outline; help where the server has some | Yes |
 | XML, Markdown | Yes | No | No |
 | Python, Rust, C, C++, Go | Yes | Yes | Yes |
-| Kotlin, Swift, SQL, shell, JSON, YAML, TOML | Yes | No | No |
+| JSON | Yes | Errors and the outline; help where there is a schema | Yes, from the schema |
+| Kotlin, Swift, SQL, shell, YAML, TOML | Yes | No | No |
 | Java, C#, Ruby, Dart, Scala, Groovy, Lua, PowerShell | Yes | No | No |
 | Blood | Yes | Yes | No, its server can't yet |
 
@@ -29,11 +30,11 @@ In this order, because each step is useful by itself and the next one builds on 
 1. **Colors** for PHP, Vue, HTML, CSS and Markdown, then Go, Java, C#, Ruby and others. Right names in the status bar, and right comments in files with several languages. *Done; the lexers are in [`pkg/ide_syntax`](../../pkg/ide_syntax/README.md). They look at single words and marks, not at the grammar, so step 7 will still be better in rare places.*
 2. **Language servers for any language.** The app runs one for each language of a project, side by side, from a list of known servers in `apps/ide/servers.blood`. Errors, help, definitions and the outline come with it. *Done for JavaScript, TypeScript, React, PHP, Python, CSS, HTML, Svelte, Vue, Go, Rust, C and C++; each was tried on Linux with its real server. For Vue two servers work together. Still to do: settings to change or add a server; telling servers about files that change outside of the editor; Python environments; a try of each on Windows. Rust's server can report no errors at first in a large project, until it has read all of it.*
 3. **Completion from the server,** with imports. *Done for the languages of step 2. So are help for the parameters of a call and the description of the chosen entry. Still to do: choosing between several ways to call a function.*
-4. **What VS Code knows by itself, without installing anything:** JavaScript, TypeScript, React, HTML, CSS and JSON. Their servers come with the app or are fetched by it when somebody agrees; which of the two needs a look at their licenses and size, and at how they run without Node.js. JSON has only colors so far.
+4. **What VS Code knows by itself, without installing anything:** JavaScript, TypeScript, React, HTML, CSS and JSON. Their servers and Node.js are in the packages for Windows and Linux (`tools/servers/build.mjs`), and start without a question because they run no code of a project.
 5. **Rename, references, formatting and quick fixes.**
 6. **Running things:** the scripts of `package.json` and `composer.json`, and other tasks, next to the commands for Blood.
 7. **VS Code's own grammars** (TextMate), which cover many more languages; the rest come with extensions in Phase 4. Each grammar that the app brings along needs a look at its license first. The roadmap had the engine for them in Phase 4.
 
 The rest of the phase, such as several cursors, split editors and search across files, is in the [roadmap](../roadmap.md#phase-2--languages-and-daily-driver-editor).
 
-The app does not bring language servers along. It looks for them in the project and on the computer, and says how to get one that is missing. A server can run code of the project, so the app asks once for each folder before it starts one; `blood lsp` only reads, and starts without a question. For the languages that VS Code knows by itself this changes with step 4. VS Code gets errors, help and completion for nearly all other languages from extensions, and so will this app: more colors and snippets in Phase 4, and what runs code, such as help and completion, in Phases 5 and 6. Until then it talks to the same language servers directly.
+For other languages the app looks for servers in the project and on the computer, and says how to get one that is missing. Such a server can run code of the project, so the app asks once for each folder before it starts one; `blood lsp` only reads, and starts without a question. VS Code gets errors, help and completion for nearly all other languages from extensions, and so will this app: more colors and snippets in Phase 4, and what runs code, such as help and completion, in Phases 5 and 6. Until then it talks to the same language servers directly.

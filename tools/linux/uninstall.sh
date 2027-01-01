@@ -15,5 +15,6 @@ if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-datab
 cd /
 # Only what the installer made, by its names.
 rm -f "${to:?}/bin/bloody-code" "${to:?}/lib/libwgpu_native.so" "${to:?}/bloody-code" "${to:?}/version.txt" "${to:?}/LICENSE" "${to:?}/THIRD-PARTY-NOTICES.md" "${to:?}/uninstall.sh"
+rm -rf "${to:?}/servers"
 rmdir "$to/bin" "$to/lib" "$to" 2>/dev/null || echo "$to has files that are not from the installer. They are still there."
 echo 'Bloody Code is removed. Your settings are still in ~/.config/bloody-code, and unsaved text in ~/.local/state/bloody-code.'

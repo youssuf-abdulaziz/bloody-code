@@ -30,7 +30,10 @@ if (-not $Target) {
 # name. All are looked at before anything is changed, so no window is left without its program.
 # The program itself can be gone, for example into the quarantine of a virus scanner.
 $bin = Join-Path $Target 'bin'
+$servers = Join-Path $Target 'servers'
 $programs = @(Get-ChildItem -LiteralPath $Target, $bin -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'bloody-code.exe*' })
+# Its language servers run only as long as a window is open.
+$programs += @(Get-ChildItem -LiteralPath $servers -Force -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*.exe*' })
 foreach ($program in $programs) {
     try { [IO.File]::Open($program.FullName, 'Open', 'ReadWrite', 'None').Dispose() } catch {
         $why = $_.Exception.GetBaseException()
@@ -79,6 +82,7 @@ if (Test-Path -LiteralPath $Target) {
         $file = Join-Path $Target $file
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
     }
+    if (Test-Path -LiteralPath $servers) { Remove-Item -LiteralPath $servers -Recurse -Force }
     # Only when nothing else is in them.
     foreach ($folder in $bin, $Target) {
         if ((Test-Path -LiteralPath $folder) -and -not (Get-ChildItem -LiteralPath $folder -Force)) { Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue }

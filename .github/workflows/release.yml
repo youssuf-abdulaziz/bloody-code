@@ -44,6 +44,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           tools\windows\package.ps1
 
+      - name: Try the language servers that come with it
+        shell: pwsh
+        run: |
+          $env:BLOODY_CODE_INCLUDED = (Get-Item dist\*-portable\servers).FullName
+          $env:BLOODY_CODE_SERVERS = "$PWD\fixtures\servers"
+          blood test apps/ide -k 'installed language servers'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Install it, ask for the version, and remove it
         shell: pwsh
         run: |
@@ -90,6 +98,13 @@ jobs:
           set -euo pipefail
           blood check
           tools/linux/package.sh
+
+      - name: Try the language servers that come with it
+        run: |
+          set -euo pipefail
+          tar xzf dist/bloody-code-*-portable.tar.gz -C "$RUNNER_TEMP"
+          export BLOODY_CODE_INCLUDED=$(echo "$RUNNER_TEMP"/bloody-code-*-portable/servers)
+          BLOODY_CODE_SERVERS=$PWD/fixtures/servers blood test apps/ide -k 'installed language servers'
 
       - name: Install it, ask for the version, and remove it
         run: |

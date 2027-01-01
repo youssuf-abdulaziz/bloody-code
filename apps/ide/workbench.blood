@@ -266,6 +266,8 @@ struct App {
     folders: Vec<str> = []
     /// Where to write down what is open; empty when nowhere, as in tests.
     session_file: str = ""
+    /// The folder with the language servers that came with the app, or empty.
+    included: str = ""
     /// The window was opened for files, not for a folder or for what was open last.
     for_files: bool = false
     remembered: Option<Space> = .None

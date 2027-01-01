@@ -1,6 +1,6 @@
 # Third-party notices
 
-Bloody Code contains or comes with the software below. Each part keeps its own license.
+Bloody Code contains or comes with the software below. Each part keeps its own license. The folder `servers` of a download has language servers and Node.js, with their licenses in `servers/NOTICES.txt`; they run as programs of their own.
 
 ## Blood
 

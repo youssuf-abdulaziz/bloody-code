@@ -14,3 +14,6 @@ To remove it: delete this folder.
 It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36), a processor
 with AVX2, and a Vulkan driver. When no window opens, bin/bloody-code --wait
 says why.
+
+The folder servers has the language servers for JavaScript, TypeScript, CSS,
+HTML and JSON, and Node.js to run them. Their licenses are in NOTICES.txt there.
